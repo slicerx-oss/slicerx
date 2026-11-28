@@ -266,6 +266,7 @@ pub(crate) fn classify(i: &In<'_>) -> Classes {
 
     // discover_vertical_shells or discover_horizontal_shells.
     let mut band = crate::shells::Band::None;
+    let mut strip = Vec::new();
     let solid = if i.top_layers == 0 && i.bottom_layers == 0 {
         Vec::new()
     } else {
@@ -287,6 +288,7 @@ pub(crate) fn classify(i: &In<'_>) -> Classes {
                     narrow: crate::tower::flag_or(cfg, "detect_narrow_internal_solid_infill", true),
                 };
                 let solid = crate::shells::solid_area(&input);
+                strip = crate::shells::slit_strip(&input);
                 if crate::vshell::wanted_for(cfg) {
                     band = crate::shells::Band::of(&input, solid.clone());
                 }
@@ -402,7 +404,7 @@ pub(crate) fn classify(i: &In<'_>) -> Classes {
     if cfg.sparse_infill_density > 0.0 && !sparse.is_empty() {
         let min_area = crate::motion::raw_f(cfg, "minimum_sparse_infill_area").unwrap_or(15.0);
         let reach = if i.wall_loops > 0 { 0.5 * sp_in } else { 0.0 };
-        let (small, big): (Shapes, Shapes) = sparse.into_iter().partition(|s| {
+        let small_pocket = |s: &<Shapes as IntoIterator>::Item| {
             let one = std::slice::from_ref(s);
             // Growing only adds area, so a piece already bigger than the minimum stays sparse.
             crate::shells::area_mm2(one) <= min_area
@@ -410,9 +412,38 @@ pub(crate) fn classify(i: &In<'_>) -> Classes {
                     let one = one.to_vec();
                     crate::shells::area_mm2(&union(&one, &outside(&one, mm(reach), inner))) <= min_area
                 })
-        });
+        };
+        let (small, big): (Shapes, Shapes) = sparse.into_iter().partition(small_pocket);
         shell = union(&shell, &small);
         sparse = big;
+        // On a step of a sloped top, the sparse strip between the solid under the slope and the line under the slit
+        // of the layer above ([`crate::shells::slit_strip`]) is a pocket of its own: that line parts it from the rest
+        // of the sparse infill, but for necks narrower than a line at the line's ends. It is measured without the
+        // necks. A layer is a step of a slope when its own top (its outline less the layer above's, opened as the
+        // top surfaces are) meets the layer below's own top: the slope goes on down from it. Every other layer,
+        // under a flat top or on one, keeps its pockets as they are.
+        let slope_step = || {
+            let own = |m: i64| -> Option<Shapes> {
+                let here = (i.slice)(m)?;
+                let over = (i.slice)(m + 1)?;
+                let own = crate::shells::opened(&sub(&here, &over), opening);
+                (!own.is_empty()).then_some(own)
+            };
+            match (own(layer), i.layer.checked_sub(1).and_then(|_| own(layer - 1))) {
+                (Some(top), Some(below)) => !meet(&perimeters::offset(&top, mm(opening)), &below).is_empty(),
+                _ => false,
+            }
+        };
+        if !strip.is_empty() && !sparse.is_empty() && slope_step() {
+            let neck = mm(0.25 * sp_solid);
+            let parted = sub(&sparse, &perimeters::offset(&strip, neck));
+            let pockets: Shapes = parted.into_iter().filter(small_pocket).collect();
+            if !pockets.is_empty() {
+                let back = meet(&sparse, &perimeters::offset(&pockets, neck));
+                shell = union(&shell, &back);
+                sparse = sub(&sparse, &back);
+            }
+        }
     }
     Classes {
         top,

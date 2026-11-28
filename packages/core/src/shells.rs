@@ -363,6 +363,9 @@ pub(crate) struct Around {
     /// and the radius `kept` is opened by, mm.
     surfaces: Shapes,
     band_open: f64,
+    /// The strip under a neighbor's slit that `kept` holds ([`Input::slit`]), before the cut to a region: empty where
+    /// no neighbor leaves one.
+    strip: Shapes,
     /// `surfaces` opened as `kept` is, worked out when first asked for (`coverage_band`).
     surfaces_kept: std::sync::OnceLock<Shapes>,
     /// The outline the layers below and above share, read only for small pieces.
@@ -534,12 +537,13 @@ fn around(i: &Input<'_>) -> Around {
     };
     // A band too thin for a concentric bead (or, with narrow detection off, for a line) goes.
     let band_min = if i.narrow { BAND_MIN_NARROW } else { BAND_MIN };
+    let mut strip = Vec::new();
     let kept = match &classic {
         Some(_) if i.surfaces_only => opened(&shell, 0.5 * band_min * i.spacing),
         Some(c) => {
             let kept = opened(&perimeters::union_all(&[&shell, c]), 0.5 * band_min * i.spacing);
             // The strip under a neighbor's slit stays, however thin: it prints one line there.
-            let strip = if slits.is_empty() {
+            strip = if slits.is_empty() {
                 Vec::new()
             } else {
                 opened(&perimeters::intersection(c, &slits), i.opening)
@@ -561,9 +565,23 @@ fn around(i: &Input<'_>) -> Around {
         kept,
         surfaces,
         band_open: 0.5 * band_min * i.spacing,
+        strip,
         surfaces_kept: std::sync::OnceLock::new(),
         object: std::sync::OnceLock::new(),
     }
+}
+
+/// The strip under a neighbor's slit that the shell rule keeps solid on the input's layer, cut to its infill area
+/// ([`Input::slit`]): empty where no neighbor leaves one, and without a slit to read.
+pub(crate) fn slit_strip(i: &Input<'_>) -> Shapes {
+    if i.slit.is_none() || i.inner.is_empty() {
+        return Vec::new();
+    }
+    let around = around_of(i);
+    if around.strip.is_empty() {
+        return Vec::new();
+    }
+    perimeters::intersection(&around.strip, i.inner)
 }
 
 /// What the shell rule reads from the layers around the input's layer, shared through the cache.
