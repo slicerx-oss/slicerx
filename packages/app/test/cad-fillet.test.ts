@@ -8,9 +8,9 @@ import type { MeshHandle, MeshPart } from '@slicerx/contracts'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { applyPush, pickPushFace } from '../src/cad/push'
 import { addEdge, applyEdges, edgeDistance, edgeParams, fitsOf, sameEdge, setLimit, withFits } from '../src/cad/edges'
-import { edgePreview, filletSketch, pickEdge, type EdgePick } from '../src/cad/edge-api'
-import { clearReplayCache, followsOf, stepName } from '@slicerx/cad-history'
-import { runReplay, setParams } from '../src/cad/history/ops'
+import { edgePreview, filletSketch, pickEdge, type EdgePick, type EdgeRef } from '../src/cad/edge-api'
+import { clearReplayCache, followsOf, HISTORY_VERSION, stepName, type History } from '@slicerx/cad-history'
+import { applyHistory, runReplay, setParams } from '../src/cad/history/ops'
 import { fromLoops, rectangle, straightCorners, toLoops, type Entity } from '../src/cad/sketch-model'
 import { toGeom } from '../src/geom/client'
 import { boxMesh } from '../src/plate/mesh-ops'
@@ -101,6 +101,32 @@ describe('fillet and chamfer on a block', () => {
     expect(topZ(after.parts[0]!)).toBeCloseTo(18)
   })
 
+  it('rounds the top edges of a plate with a ring joined on its top, as the tool picks them', async () => {
+    // the join leaves the plate's top in two pieces under one key: around the ring and inside it
+    const frame = { origin: [100, 100, 3] as V3, normal: [0, 0, 1] as V3, u: [1, 0, 0] as V3, v: [0, 1, 0] as V3 }
+    const loops = [{ type: 'circle' as const, center: [0, 0] as [number, number], diameterMm: 12.5 }, { type: 'circle' as const, center: [0, 0] as [number, number], diameterMm: 8.5 }]
+    const ring = { id: 's1', part: 0, transform: T, params: { op: 'shape.extrude' as const, frame, shape: { type: 'sketch' as const, loops }, placement: { center: [0, 0] as [number, number], rotationDeg: 0 }, spec: { distanceMm: 12, operation: 'join' as const } } }
+    const plate = boxMesh(30, 20, 3)
+    set({ plate: [{ ...entry(), parts: [plate] }] })
+    const history: History = { version: HISTORY_VERSION, base: [plate], steps: [ring] }
+    expect((await applyHistory(host, 'a', history)).status.map((s) => s.state)).toEqual(['done'])
+    const part = () => entry().parts[0]!
+    const edges: EdgeRef[] = []
+    for (const at of [[100, 90.2, 3], [100, 109.8, 3], [85.2, 100, 3], [114.8, 100, 3]] as V3[]) {
+      const p = await pickEdge({ mesh: toGeom(part()), transform: T }, { triangle: topAt(part(), at), at })
+      expect(p.supported).toBe(true)
+      expect(p.edge.keys).toHaveLength(2)
+      edges.push(p.edge)
+    }
+    const prev = await edgePreview({ mesh: { mesh: toGeom(part()), transform: T }, edges, profile: { kind: 'fillet', radiusMm: 1 } })
+    expect(prev.cut.indices.length).toBeGreaterThan(0)
+    const r = await applyEdges(host, 'a', 0, edgeParams('fillet', edges, 1, null))
+    expect(r.message).toBe('Rounded 4 edges of Block.')
+    const back = await runReplay({ history: entry().history! })
+    expect(back.status.map((s) => s.state)).toEqual(['done', 'done'])
+    expect(back.status[1]!.note).toBeUndefined()
+  })
+
   it('rounds sketch corners into loops that reopen in sketch mode', async () => {
     const sketch: Entity[] = [rectangle([0, 0], [20, 10])]
     const c = sketch[0]!
@@ -113,6 +139,19 @@ describe('fillet and chamfer on a block', () => {
     expect(chain.kind === 'chain' && chain.segs.filter((s) => s.kind === 'arc')).toHaveLength(2)
   })
 })
+
+/** A triangle of the part's flat top at height `at[2]` under the world point `at` (the part stands at T). */
+function topAt(m: MeshPart, at: V3): number {
+  const [x, y] = [at[0] - 100, at[1] - 100]
+  for (let t = 0; t < m.indices.length / 3; t++) {
+    const v = [0, 1, 2].map((k) => [0, 1, 2].map((c) => m.positions[3 * m.indices[3 * t + k]! + c]!))
+    if (!v.every((p) => Math.abs(p[2]! - at[2]) < 1e-4)) continue
+    const side = (a: number[], b: number[]) => (b[0]! - a[0]!) * (y - a[1]!) - (b[1]! - a[1]!) * (x - a[0]!)
+    const s = [side(v[0]!, v[1]!), side(v[1]!, v[2]!), side(v[2]!, v[0]!)]
+    if (s.every((d) => d >= 0) || s.every((d) => d <= 0)) return t
+  }
+  return -1
+}
 
 /** A triangle of the top face of the pulled block. */
 function findTop(m: MeshPart): number {

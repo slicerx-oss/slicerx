@@ -1084,6 +1084,16 @@ pub(crate) fn resolve_key(mesh: &TriMesh, faces: &Faces, key: u64) -> Result<u32
     Ok(matches[0])
 }
 
+// whether a stored key names a face at all: one that names none is missing, not split.
+#[cfg(feature = "cad")]
+pub(crate) fn key_named(faces: &Faces, key: u64) -> bool {
+    faces
+        .keys
+        .iter()
+        .enumerate()
+        .any(|(i, &k)| k == key && u32::try_from(i).is_ok_and(|id| faces.ids.contains(&id)))
+}
+
 // a keyed face must be one region joined across edges, not disconnected fragments.
 #[cfg(feature = "cad")]
 fn connected_face(mesh: &TriMesh, faces: &Faces, face: u32) -> bool {
