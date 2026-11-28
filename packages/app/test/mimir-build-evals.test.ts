@@ -994,10 +994,12 @@ const SLOW_REPLAYS = new Set(['twisted-vase', 'flared-vase'])
 const slowEvals = process.env['SX_SLOW_EVALS'] === '1'
 
 /**
- * Cases whose recording holds an engine answer that has since been corrected, so they no longer replay. Each is captured
- * again and leaves this list then.
+ * Cases whose recording holds an engine answer that has since been corrected, so they no longer replay. hinged-box: its
+ * request 19, a join whose side lies flush with the box, was refused as unsafe at mesh storage precision when it was
+ * recorded; that join now goes through, so the replay parts from the recording there. Each is captured again and leaves
+ * this list then.
  */
-const PAUSED_REPLAYS = new Set<string>([])
+const PAUSED_REPLAYS = new Set<string>(['hinged-box'])
 
 describe.skipIf(live || !liveEngine)('a question asked after a build', () => {
   beforeAll(async () => setGeomProvider(await wasmGeom()))

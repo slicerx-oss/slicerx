@@ -432,7 +432,14 @@ fn extrude_op(req: &Value, enc: MeshOut, files: FileLoader<'_>) -> Result<Value>
         &at,
         font.as_deref(),
         &spec,
-        world.as_ref().zip(target.as_ref().map(|t| &t.transform)),
+        world
+            .as_ref()
+            .zip(target.as_ref())
+            .map(|(world, t)| face::Stored {
+                world,
+                placed: &t.transform,
+                own: Some(&t.mesh),
+            }),
         pattern.as_ref(),
     )?;
     tool_reply(r, target.as_ref(), spec.operation, enc, boolean::storage_mesh)
@@ -1312,6 +1319,124 @@ mod tests {
         assert_eq!(out["shells"], 1);
     }
 
+    /// one f32 spacing at `v`, and `v` as an f32 keeps it
+    #[allow(clippy::cast_possible_truncation, reason = "parts are stored as f32")]
+    fn f32_at(v: f64) -> (f64, f64) {
+        let f = v as f32;
+        (
+            f64::from(f),
+            f64::from(f32::from_bits(f.to_bits() + 1)) - f64::from(f),
+        )
+    }
+
+    const PLACES: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [100.3, -40.7, 0.0], [237.15, 12.6, 3.3]];
+
+    fn extruded(req: &Value) -> crate::Result<Value> {
+        call("shape.extrude", &req.to_string()).map(|t| serde_json::from_str(&t).unwrap())
+    }
+
+    /// a block joined out of a box's end face at x 18.4, its top at `z` beside the box's top at `top`
+    fn block_beside_top(top: f64, z: f64, at: [f64; 3]) -> crate::Result<Value> {
+        extruded(&json!({
+            "frame": { "origin": [18.4 + at[0], at[1], at[2]], "normal": [1, 0, 0], "u": [0, 1, 0], "v": [0, 0, 1] },
+            "shape": { "type": "rectangle", "widthMm": 20, "heightMm": z - 10.0 },
+            "placement": { "center": [23.5, 10.0 + (z - 10.0) / 2.0] },
+            "spec": { "distanceMm": 43.2, "extent": "oneSide", "operation": "join" },
+            "target": stored_box([0.0, 0.0, 0.0], [18.4, 47.0, top], at),
+        }))
+    }
+
+    /// a disc 0.8 mm thick each way about `mid`, over a box whose top is at `top`
+    fn disc_over_top(top: f64, mid: f64, at: [f64; 3]) -> crate::Result<Value> {
+        extruded(&json!({
+            "frame": { "origin": [20.0 + at[0], 20.0 + at[1], mid + at[2]], "normal": [0, 0, 1], "u": [1, 0, 0], "v": [0, 1, 0] },
+            "shape": { "type": "circle", "diameterMm": 16 }, "placement": {},
+            "spec": { "distanceMm": 0.8, "extent": "symmetric", "operation": "join" },
+            "target": stored_box([0.0, 0.0, 0.0], [40.0, 40.0, top], at),
+        }))
+    }
+
+    /// a 60 mm slat started at `z` across a 40 mm box whose top is at `top`, so it hangs 20 mm past the box
+    fn slat_on_top(top: f64, z: f64, at: [f64; 3]) -> crate::Result<Value> {
+        extruded(&json!({
+            "frame": { "origin": [at[0], 36.0 + at[1], z + at[2]], "normal": [0, 0, 1], "u": [1, 0, 0], "v": [0, 1, 0] },
+            "shape": { "type": "rectangle", "widthMm": 60, "heightMm": 5 }, "placement": { "center": [20, 2.5] },
+            "spec": { "distanceMm": 3.5, "extent": "oneSide", "operation": "join" },
+            "target": stored_box([0.0, 0.0, 0.0], [40.0, 40.0, top], at),
+        }))
+    }
+
+    /// every placement joins into one body of one volume
+    fn joins_everywhere(what: &str, run: impl Fn([f64; 3]) -> crate::Result<Value>) {
+        let volumes: Vec<f64> = PLACES
+            .iter()
+            .map(|&at| {
+                let out = run(at).unwrap_or_else(|e| panic!("{what}, part at {at:?}: {e}"));
+                assert_eq!(out["shells"], 1, "{what}, part at {at:?}");
+                out["volumeMm3"].as_f64().unwrap()
+            })
+            .collect();
+        assert!(
+            volumes.iter().all(|&v| (v - volumes[0]).abs() <= 1e-9 * v),
+            "{what}: {volumes:?}"
+        );
+    }
+
+    #[test]
+    fn a_block_whose_side_is_flush_with_a_stored_face_joins() {
+        // 70.2 is stored a little low and 30.3 a little high: the block's top, drawn at the true height, misses the
+        // box top's f32 copy by a fraction of a spacing
+        for top in [70.2, 30.3] {
+            joins_everywhere(&format!("block beside a top at {top}"), |at| {
+                block_beside_top(top, top, at)
+            });
+        }
+    }
+
+    #[test]
+    fn a_symmetric_disc_whose_end_lands_on_a_stored_face_joins() {
+        for top in [6.2, 54.8] {
+            joins_everywhere(&format!("disc on a top at {top}"), |at| {
+                disc_over_top(top, top + 0.8, at)
+            });
+        }
+        // an end drawn 0.3 spacing into the stored top
+        let (stored, spacing) = f32_at(6.2);
+        joins_everywhere("disc 0.3 spacing into a top at 6.2", |at| {
+            disc_over_top(6.2, stored + 0.8 - 0.3 * spacing, at)
+        });
+    }
+
+    #[test]
+    fn a_slat_started_on_a_stored_face_it_hangs_past_joins() {
+        for top in [54.1, 70.2] {
+            joins_everywhere(&format!("slat on a top at {top}"), |at| slat_on_top(top, top, at));
+        }
+    }
+
+    #[test]
+    fn a_tool_off_a_stored_face_by_more_than_its_rounding_stays_where_it_was_asked() {
+        for k in [0.6, 3.0, 300.0] {
+            for &at in &PLACES {
+                let (stored, spacing) = f32_at(6.2);
+                let disc = disc_over_top(6.2, stored + k * spacing + 0.8, at).unwrap();
+                assert_eq!(disc["shells"], 2, "disc {k} spacings above, part at {at:?}");
+                let (stored, spacing) = f32_at(54.1);
+                let slat = slat_on_top(54.1, stored + k * spacing, at).unwrap();
+                assert_eq!(slat["shells"], 2, "slat {k} spacings above, part at {at:?}");
+                // the block's top is a side of the tool: it keeps the height it was drawn at
+                let (stored, spacing) = f32_at(70.2);
+                let z = stored + k * spacing;
+                let block = block_beside_top(70.2, z, at).unwrap();
+                let top = block["bounds"]["max"][2].as_f64().unwrap();
+                assert!(
+                    (top - z).abs() < 0.5 * spacing,
+                    "block {k} spacings above, part at {at:?}: top {top} for {z}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_pattern_of_holes_in_one_extrude_call() {
         let m = build::box_mesh([0.0; 3], [60.0, 40.0, 5.0]);
@@ -2080,7 +2205,11 @@ mod tests {
             &serde_json::from_value(req["placement"].clone()).unwrap(),
             None,
             &serde_json::from_value(req["spec"].clone()).unwrap(),
-            Some((&body, &crate::xform::IDENTITY)),
+            Some(crate::face::Stored {
+                world: &body,
+                placed: &crate::xform::IDENTITY,
+                own: None,
+            }),
             None,
         )
         .unwrap();

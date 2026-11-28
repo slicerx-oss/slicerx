@@ -826,22 +826,36 @@ pub fn extrude_pattern(
     target: Option<&TriMesh>,
     pattern: Option<&Pattern>,
 ) -> Result<ExtrudeResult> {
-    let stored = target.map(|t| (t, &xform::IDENTITY));
+    let stored = target.map(|world| Stored {
+        world,
+        placed: &xform::IDENTITY,
+        own: None,
+    });
     extrude_stored(frame, shape, at, font, spec, stored, pattern)
 }
 
-/// [`extrude_pattern`] on a target placed by the transform of the part it is stored as: the frame its f32 positions
-/// are kept in.
+/// A target as the part it is stored as keeps it.
+#[derive(Clone, Copy)]
+pub struct Stored<'a> {
+    /// the target placed in the world, where the boolean runs
+    pub world: &'a TriMesh,
+    /// the transform that places the part: its own frame, where its f32 positions are kept, to the world
+    pub placed: &'a Mat4,
+    /// the part's mesh in its own frame, as stored (see `onto_stored`); none when the target is not a stored part
+    pub own: Option<&'a TriMesh>,
+}
+
+/// [`extrude_pattern`] on a target stored as a part.
 pub fn extrude_stored(
     frame: &FaceFrame,
     shape: &Shape,
     at: &Placement,
     font: Option<&[u8]>,
     spec: &ExtrudeSpec,
-    stored: Option<(&TriMesh, &Mat4)>,
+    stored: Option<Stored<'_>>,
     pattern: Option<&Pattern>,
 ) -> Result<ExtrudeResult> {
-    let target = stored.map(|(t, _)| t);
+    let target = stored.map(|s| s.world);
     let (a, b) = ends(spec)?;
     let mut tool = body(frame, shape, at, font, spec, a, b)?;
     // A cut whose far end lands flush on a face of the body would leave a skin of no thickness there: the
@@ -860,11 +874,22 @@ pub fn extrude_stored(
         }
     }
     tool = patterned(tool, frame, pattern)?;
-    if let (Operation::Join, Some((t, placed))) = (spec.operation, stored)
+    if let (Operation::Join, Some(s)) = (spec.operation, stored)
         && a == -OVERLAP_MM
     {
         let span = |lo: f64, hi: f64| patterned(body(frame, shape, at, font, spec, lo, hi)?, frame, pattern);
-        tool = seated(tool, t, placed, &frame.checked()?, span, b)?;
+        tool = seated(tool, s.world, s.placed, &frame.checked()?, span, b)?;
+    }
+    if let (
+        Operation::Join,
+        Some(Stored {
+            placed,
+            own: Some(own),
+            ..
+        }),
+    ) = (spec.operation, stored)
+    {
+        tool = onto_stored(tool, own, placed);
     }
     apply(tool, spec.operation, target)
 }
@@ -947,6 +972,56 @@ fn stored_rounding(placed: &Mat4, f: &Frame) -> f64 {
     let q = xform::apply(&back, f.origin);
     let n = vec3::normalize(xform::apply_dir(&back, f.w)).unwrap_or(f.w);
     (0..3).map(|i| n[i].abs() * half_f32_spacing(q[i])).sum()
+}
+
+/// A join's `tool` with each coordinate that lies within the stored rounding of a flat face of the part `own`, square
+/// to an axis of its own frame, moved onto that face. A tool face drawn where a face of the part really is (a side
+/// flush with its top, an end on its cap, a start on a face it hangs past) can miss the face's f32 copy by up to half a
+/// spacing; left there, the boolean keeps a sliver between the two that storage closes into collapsed or crossing
+/// triangles. Only coordinates within half an f32 spacing at the face's stored value move, so a tool off the face by
+/// more than storage can explain stays where it was asked. `placed` takes the part's frame to the world.
+#[allow(
+    clippy::float_cmp,
+    reason = "stored coordinates are compared exactly: a face is square to an axis when its corners share one"
+)]
+fn onto_stored(mut tool: TriMesh, own: &TriMesh, placed: &Mat4) -> TriMesh {
+    let Some(back) = xform::invert(placed) else {
+        return tool;
+    };
+    let mut faces: [Vec<f64>; 3] = Default::default();
+    for &t in &own.triangles {
+        let [a, b, c] = own.corners(t);
+        for (i, at) in faces.iter_mut().enumerate() {
+            if a[i] == b[i] && b[i] == c[i] {
+                at.push(a[i]);
+            }
+        }
+    }
+    for at in &mut faces {
+        at.sort_by(f64::total_cmp);
+        at.dedup();
+    }
+    for p in &mut tool.positions {
+        let mut q = xform::apply(&back, *p);
+        let mut moved = false;
+        for (i, at) in faces.iter().enumerate() {
+            let k = at.partition_point(|&s| s < q[i]);
+            let near = [k.checked_sub(1), Some(k)]
+                .into_iter()
+                .flatten()
+                .filter_map(|j| at.get(j).copied())
+                .filter(|&s| s != q[i] && (q[i] - s).abs() <= half_f32_spacing(s))
+                .min_by(|&s, &r| (q[i] - s).abs().total_cmp(&(q[i] - r).abs()));
+            if let Some(s) = near {
+                q[i] = s;
+                moved = true;
+            }
+        }
+        if moved {
+            *p = xform::apply(placed, q);
+        }
+    }
+    tool
 }
 
 #[allow(
@@ -1077,6 +1152,27 @@ fn outer_shells(m: &TriMesh) -> usize {
 #[allow(clippy::float_cmp, reason = "frames of axis-aligned faces are exact")]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::cast_possible_truncation, reason = "parts are stored as f32")]
+    fn a_tool_coordinate_moves_onto_a_stored_face_only_within_its_rounding() {
+        let f = |v: f64| f64::from(v as f32);
+        let own = build::box_mesh([0.0; 3], [f(18.4), 10.0, 10.0]);
+        let s = own.positions.iter().map(|p| p[0]).fold(0.0, f64::max);
+        let spacing = 2.0 * half_f32_spacing(s);
+        let placed = xform::translation([100.3, -40.7, 3.3]);
+        let near = [s + 0.4 * spacing, 5.0, 5.0];
+        let far = [s + 0.6 * spacing, 6.0, 5.0];
+        let inside = [s - 0.4 * spacing, 7.0, 5.0];
+        let tool = TriMesh::new(
+            [near, far, inside].map(|p| xform::apply(&placed, p)).to_vec(),
+            vec![[0, 1, 2]],
+        );
+        let moved = onto_stored(tool.clone(), &own, &placed);
+        assert_eq!(moved.positions[0], xform::apply(&placed, [s, 5.0, 5.0]));
+        assert_eq!(moved.positions[1], tool.positions[1]);
+        assert_eq!(moved.positions[2], xform::apply(&placed, [s, 7.0, 5.0]));
+    }
 
     fn top_pick(m: &TriMesh) -> FacePick {
         let t = m
