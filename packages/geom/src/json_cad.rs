@@ -2045,6 +2045,51 @@ mod tests {
     }
 
     #[test]
+    fn a_join_whose_filled_mesh_stores_keeps_the_filled_mesh() {
+        // a 20 mm box raised by a join over its whole top: the fill tidies the join's own triangles, and the tidied
+        // mesh is the one stored, with the 12 triangles it had before the join kept its own for a refused fill
+        let top = json!({ "origin": [0, 0, 0], "normal": [0, 0, 1], "u": [1, 0, 0], "v": [0, 1, 0] });
+        let req = json!({ "frame": top, "shape": { "type": "rectangle", "widthMm": 20, "heightMm": 20 }, "placement": { "center": [10, 10] }, "spec": { "distanceMm": 10, "operation": "new" } });
+        let made: Value = serde_json::from_str(&call("shape.extrude", &req.to_string()).unwrap()).unwrap();
+        let frame = json!({ "origin": [0, 0, 10], "normal": [0, 0, 1], "u": [1, 0, 0], "v": [0, 1, 0] });
+        let identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+        let req = json!({ "frame": frame, "shape": { "type": "rectangle", "widthMm": 20, "heightMm": 20 }, "placement": { "center": [10, 10] }, "spec": { "distanceMm": 5, "operation": "join" }, "target": { "mesh": made["mesh"], "transform": identity } });
+        let out: Value = serde_json::from_str(&call("shape.extrude", &req.to_string()).unwrap()).unwrap();
+        assert_eq!(out["triangles"], 12);
+        assert_eq!(out["watertight"], true);
+        assert!((out["volumeMm3"].as_f64().unwrap() - 6000.0).abs() < 1e-6);
+        // the same join in the engine: the fill changed it, so there was an unfilled mesh to fall back on
+        let body = crate::mesh::TriMesh::from_flat(
+            &made["mesh"]["positions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect::<Vec<_>>(),
+            &made["mesh"]["indices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| u32::try_from(x.as_u64().unwrap()).unwrap())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let r = crate::face::extrude_stored(
+            &serde_json::from_value(frame).unwrap(),
+            &serde_json::from_value(req["shape"].clone()).unwrap(),
+            &serde_json::from_value(req["placement"].clone()).unwrap(),
+            None,
+            &serde_json::from_value(req["spec"].clone()).unwrap(),
+            Some((&body, &crate::xform::IDENTITY)),
+            None,
+        )
+        .unwrap();
+        let unfilled = r.unfilled.expect("the fill changed the join");
+        assert_eq!(r.mesh.triangles.len(), 12);
+        assert!(unfilled.triangles.len() > 12, "{}", unfilled.triangles.len());
+    }
+
+    #[test]
     fn a_union_whose_flat_fill_would_fold_a_lofted_tip_stores() {
         // a lofted spout whose tip ring runs through points 5e-5 mm apart, and a handle beside it, both as stored:
         // filling the tip's flat face again folded it into the spout's sides, and the union was refused as crossing

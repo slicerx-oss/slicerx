@@ -669,6 +669,46 @@ mod tests {
     }
 
     #[test]
+    fn the_unfilled_mesh_stores_only_when_the_filled_one_is_refused() {
+        let filled = cube([0.0; 3], 10.0);
+        let unfilled = cube([0.0; 3], 20.0);
+        // a box with a sliver that lies flat once rounded to f32, and a box with a face gone
+        let mut flat = cube([0.0; 3], 10.0);
+        flat.faces = None;
+        let n = u32::try_from(flat.positions.len()).unwrap();
+        flat.positions
+            .extend([[0.0, 0.0, 20.0], [1.0, 1.0, 20.0], [2.0, 2.0 + 1e-9, 20.0]]);
+        flat.triangles.push([n, n + 1, n + 2]);
+        let mut open = cube([0.0; 3], 20.0);
+        open.triangles.pop();
+        let top = |m: &TriMesh| m.bounds().unwrap().max[2];
+        // the filled mesh stores: it is the one stored
+        let (m, kept) = stored_or_unfilled(&filled, Some(unfilled.clone()), storage_mesh).unwrap();
+        assert!(!kept);
+        assert!((top(&m) - 10.0).abs() < 1e-9);
+        // the filled mesh is refused and the unfilled one stores: the unfilled one
+        let (m, kept) = stored_or_unfilled(&flat, Some(unfilled), storage_mesh).unwrap();
+        assert!(kept);
+        assert!((top(&m) - 20.0).abs() < 1e-9);
+        // both refused, or nothing to fall back on: the filled mesh's own refusal, as before
+        let words = storage_mesh(&flat).unwrap_err().to_string();
+        assert!(words.contains("collapsed triangles"), "{words}");
+        assert!(storage_mesh(&open).is_err());
+        assert_eq!(
+            stored_or_unfilled(&flat, Some(open), storage_mesh)
+                .unwrap_err()
+                .to_string(),
+            words
+        );
+        assert_eq!(
+            stored_or_unfilled(&flat, None, storage_mesh)
+                .unwrap_err()
+                .to_string(),
+            words
+        );
+    }
+
+    #[test]
     fn overlapping_cubes() {
         let a = cube([0.0; 3], 10.0);
         let b = cube([5.0, 5.0, 5.0], 10.0);
