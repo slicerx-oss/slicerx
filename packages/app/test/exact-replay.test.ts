@@ -5,7 +5,7 @@
 // what they send it, and how a step falls back to the mesh when the kernel fails. The kernel itself is tested in
 // packages/brep (cargo) and brep-module.test.ts.
 import { beforeEach, expect, it } from 'vitest'
-import { EXACT_FELL_BACK, EXACT_OPS, IDENTITY, clearReplayCache, replayHistory, stepSalt, translation, type History, type Step, type StepParams, type Vec3 } from '@slicerx/cad-history'
+import { EXACT_FELL_BACK, EXACT_OPS, IDENTITY, clearReplayCache, engineWords, replayHistory, stepSalt, translation, type History, type Step, type StepParams, type Vec3 } from '@slicerx/cad-history'
 import { primitive } from '../src/plate/mesh-ops'
 
 const tri = { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0], indices: [0, 1, 2] }
@@ -797,3 +797,36 @@ it('mirrors a box cutter on every part in one kernel call per exact part, in a d
     expect(subtracts.slice(2).map((s) => [s.req['body'], s.req['solids']])).toEqual([3, 4].map((n) => [{ smb: `subtract-${n}` }, [{ type: 'box', min: [-1, 3, 0], max: [1, 5, 5] }]]))
   }
 })
+
+// --- an engine refusal read the same from every host
+
+/** The kernel's refusal of an edge whose face is gone, as each host words it. */
+const REFUSED = "faceReference: the edge's face reference is missing; repair the reference before editing"
+const HOSTS: [string, string][] = [
+  ['the app native engine', REFUSED],
+  ['the served engine', `brep: ${REFUSED}`],
+  ['the command line host', `sx-geom brep.fillet: brep: ${REFUSED}`],
+  ['a tool answer', `invalid_input: brep: ${REFUSED}`],
+]
+
+it('reads an engine error without the words its host put before it', () => {
+  for (const [host, said] of HOSTS) expect(engineWords(new Error(said)), host).toBe(REFUSED)
+  expect(engineWords('sx-geom edge.fillet: faceReference: edge 2 was split')).toBe('faceReference: edge 2 was split')
+  // words of the engine's own stay
+  expect(engineWords(new Error('radiusMm: must be above 0'))).toBe('radiusMm: must be above 0')
+})
+
+for (const [host, said] of HOSTS) {
+  it(`refuses a round whose face reference is missing in the kernel's words, from ${host}, and never runs it on the mesh`, async () => {
+    const fillet = step('fillet-1', { op: 'edge.fillet', edges: [{ a: [10, -5, 0], b: [10, -5, 5], face: [1, 0, 0], keys: [77, 77] }], radiusMm: 1 })
+    const e = engine()
+    const refusing = async (op: string, req: unknown) => {
+      if (op === 'brep.fillet') throw new Error(said)
+      return e.call(op, req)
+    }
+    const r = await replayHistory(refusing, { history: history(box, fillet), exact: true })
+    expect(r.status[1]).toEqual({ state: 'broken', message: said })
+    expect(r.exactFellBack).toBeUndefined()
+    expect(e.ops()).not.toContain('edge.fillet')
+  })
+}
