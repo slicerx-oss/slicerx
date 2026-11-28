@@ -485,16 +485,36 @@ pub(crate) fn stores_clean(mesh: &TriMesh) -> bool {
 
 /// a boolean's result with its flat faces filled again and its slivers gone (remesh.rs), for results people see.
 /// Slivers go before the fill too: the fill can give up on a mesh full of them and leave it as it was.
-pub fn tidy(mut out: TriMesh, report: &mut BooleanReport) -> TriMesh {
+pub fn tidy(out: TriMesh, report: &mut BooleanReport) -> TriMesh {
+    tidy_kept(out, report).0
+}
+
+/// `tidy`, and the result as it was before its flat faces were filled again, when the fill changed it: the fill can
+/// fold a face whose rim runs through points nearer than its flatness (a lofted tip) into its neighbours, and a
+/// result whose filled faces do not store keeps the boolean's own (`stored_or_unfilled`)
+pub(crate) fn tidy_kept(out: TriMesh, report: &mut BooleanReport) -> (TriMesh, Option<TriMesh>) {
     let unslivered = |m: TriMesh| crate::remesh::drop_slivers(&m).unwrap_or(m);
-    out = unslivered(out);
-    out = unslivered(crate::remesh::tidy_flat(
-        &out,
+    let own = unslivered(out);
+    let filled = unslivered(crate::remesh::tidy_flat(
+        &own,
         &crate::remesh::RemeshOptions::default(),
     ));
-    report.triangles = out.triangles.len();
-    report.volume_mm3 = out.volume();
-    out
+    report.triangles = filled.triangles.len();
+    report.volume_mm3 = filled.volume();
+    let own = (own != filled).then_some(own);
+    (filled, own)
+}
+
+/// `stored` of the filled result, or of the one before the fill when only that one stores, and whether it was that
+pub(crate) fn stored_or_unfilled(
+    filled: &TriMesh,
+    unfilled: Option<TriMesh>,
+    stored: impl Fn(&TriMesh) -> Result<TriMesh>,
+) -> Result<(TriMesh, bool)> {
+    match (stored(filled), unfilled) {
+        (Err(e), Some(u)) => stored(&u).map(|m| (m, true)).map_err(|_| e),
+        (r, _) => r.map(|m| (m, false)),
+    }
 }
 
 pub fn boolean(

@@ -332,13 +332,18 @@ fn boolean_op(req: &Value, enc: MeshOut, files: FileLoader<'_>) -> Result<Value>
     let wa: Vec<TriMesh> = a.iter().map(Item::world).collect();
     let wb: Vec<TriMesh> = b.iter().map(Item::world).collect();
     let (m, mut r) = boolean::boolean(&wa, &wb, op, &opts)?;
-    let m = boolean::tidy(m, &mut r);
-    let mut local = first.to_local(&m)?;
+    let (m, unfilled) = boolean::tidy_kept(m, &mut r);
     // a needle along a seam (a swept bar's end crossing a face) can lie flat once stored: turn it away and look again
-    let m = boolean::storage_mesh(&local).or_else(|e| {
-        crate::convex::flip_needles_in_faces(&mut local);
-        boolean::storage_mesh(&local).map_err(|_| e)
+    let (m, kept) = boolean::stored_or_unfilled(&m, unfilled, |m| {
+        let mut local = first.to_local(m)?;
+        boolean::storage_mesh(&local).or_else(|e| {
+            crate::convex::flip_needles_in_faces(&mut local);
+            boolean::storage_mesh(&local).map_err(|_| e)
+        })
     })?;
+    if kept {
+        r.triangles = m.triangles.len();
+    }
     let mut v = mesh_report(&m, enc);
     insert(&mut v, "report", to_value(&r)?);
     Ok(v)
@@ -441,15 +446,23 @@ fn tool_reply(
     enc: MeshOut,
     stored: fn(&TriMesh) -> Result<TriMesh>,
 ) -> Result<Value> {
-    let (mesh, local) = match (target, op) {
-        (Some(t), face::Operation::Join | face::Operation::Cut) => (t.to_local(&r.mesh)?, true),
-        _ => (r.mesh, false),
+    let local = matches!(
+        (target, op),
+        (Some(_), face::Operation::Join | face::Operation::Cut)
+    );
+    let store = |m: &TriMesh| match target {
+        Some(t) if local => stored(&t.to_local(m)?),
+        _ => stored(m),
     };
-    let mesh = stored(&mesh)?;
+    let (mesh, kept) = boolean::stored_or_unfilled(&r.mesh, r.unfilled, store)?;
+    let mut report = r.report;
+    if let (true, Some(b)) = (kept, report.boolean.as_mut()) {
+        b.triangles = mesh.triangles.len();
+    }
     let mut v = mesh_report(&mesh, enc);
     insert(&mut v, "frame", json!(if local { "target" } else { "world" }));
     insert(&mut v, "tool", enc.mesh(&r.tool));
-    insert(&mut v, "report", to_value(&r.report)?);
+    insert(&mut v, "report", to_value(&report)?);
     Ok(v)
 }
 
@@ -2029,6 +2042,48 @@ mod tests {
             e.starts_with("array: the merged copies are unsafe at mesh storage precision"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn a_union_whose_flat_fill_would_fold_a_lofted_tip_stores() {
+        // a lofted spout whose tip ring runs through points 5e-5 mm apart, and a handle beside it, both as stored:
+        // filling the tip's flat face again folded it into the spout's sides, and the union was refused as crossing
+        let spout =
+            crate::mesh::TriMesh::from_stl(include_bytes!("../tests/fixtures/lofted-tip-spout.stl"), "spout")
+                .unwrap();
+        let handle = [
+            [30, 10],
+            [44, 12],
+            [53, 20],
+            [57, 34],
+            [57, 52],
+            [53, 68],
+            [46, 79],
+            [36, 85],
+            [30, 86],
+            [30, 76],
+            [37, 74],
+            [43, 66],
+            [46, 52],
+            [46, 34],
+            [43, 25],
+            [37, 22],
+            [30, 20],
+        ];
+        let frame = json!({ "origin": [0, 0, 0], "normal": [0, 1, 0], "u": [-1, 0, 0], "v": [0, 0, 1] });
+        let spec = json!({ "distanceMm": 4, "extent": "symmetric", "operation": "new" });
+        let req = json!({ "frame": frame, "shape": { "type": "sketch", "loops": [{ "points": handle }] }, "spec": spec });
+        let made: Value = serde_json::from_str(&call("shape.extrude", &req.to_string()).unwrap()).unwrap();
+        // kept as f32, as the design stores it
+        #[allow(clippy::cast_possible_truncation, reason = "the f32 a part is stored as")]
+        let stored = |m: &Value| json!({ "positions": m["positions"].as_array().unwrap().iter().map(|x| f64::from(x.as_f64().unwrap() as f32)).collect::<Vec<_>>(), "indices": m["indices"] });
+        let identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+        let req = json!({ "op": "union", "a": [{ "mesh": MeshOut::Flat.mesh(&spout), "transform": identity }, { "mesh": stored(&made["mesh"]), "transform": identity }], "keySalt": 2_969_473_041_187_661_u64, "withFaces": true });
+        let out: Value = serde_json::from_str(&call("boolean", &req.to_string()).unwrap()).unwrap();
+        assert_eq!(out["watertight"], true);
+        let sum = spout.volume() + made["volumeMm3"].as_f64().unwrap();
+        let got = out["volumeMm3"].as_f64().unwrap();
+        assert!((got - sum).abs() < 1e-3, "{got} {sum}");
     }
 
     #[test]

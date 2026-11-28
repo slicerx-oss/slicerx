@@ -698,6 +698,8 @@ pub struct ExtrudeResult {
     pub mesh: TriMesh,
     pub tool: TriMesh,
     pub report: ExtrudeReport,
+    /// `mesh` before its flat faces were filled again, when that changed it (`boolean::tidy_kept`)
+    pub unfilled: Option<TriMesh>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -997,7 +999,7 @@ pub fn apply(tool: TriMesh, operation: Operation, target: Option<&TriMesh>) -> R
     match (operation, target) {
         (Operation::New, _) => {
             let (mesh, mut r) = boolean::boolean(std::slice::from_ref(&tool), &[], BoolOp::Union, &opts)?;
-            let mesh = boolean::tidy(mesh, &mut r);
+            let (mesh, unfilled) = boolean::tidy_kept(mesh, &mut r);
             Ok(ExtrudeResult {
                 report: ExtrudeReport {
                     volume_change_mm3: r.volume_mm3,
@@ -1009,6 +1011,7 @@ pub fn apply(tool: TriMesh, operation: Operation, target: Option<&TriMesh>) -> R
                 },
                 mesh,
                 tool,
+                unfilled,
             })
         }
         (_, None) => Err(Error::invalid("target", "join and cut need the body to change")),
@@ -1023,7 +1026,7 @@ pub fn apply(tool: TriMesh, operation: Operation, target: Option<&TriMesh>) -> R
                 BoolOp::Difference
             };
             let (mesh, mut r) = boolean::boolean_solids(&[before], &[tool_solid], bop, &opts)?;
-            let mesh = boolean::tidy(mesh, &mut r);
+            let (mesh, unfilled) = boolean::tidy_kept(mesh, &mut r);
             if op == Operation::Cut && r.empty {
                 return Err(Error::geometry("extrude", "the cut removes the whole body"));
             }
@@ -1044,6 +1047,7 @@ pub fn apply(tool: TriMesh, operation: Operation, target: Option<&TriMesh>) -> R
                 },
                 mesh,
                 tool,
+                unfilled,
             })
         }
     }
