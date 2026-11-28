@@ -112,6 +112,66 @@
    "heightRanges": [],
    "differ": true,
    "tops": null
+  },
+  {
+   "name": "a sliver under the top joins the top",
+   "objects": [
+    {
+     "id": "sliver",
+     "heightMm": 2.03,
+     "layerRanges": [
+      {
+       "minZ": 0,
+       "maxZ": 1,
+       "settings": {
+        "layer_height": 0.1
+       }
+      }
+     ]
+    }
+   ],
+   "heightRanges": [
+    {
+     "zFromMm": 0,
+     "zToMm": 1,
+     "settings": {
+      "layer_height": 0.1
+     },
+     "objects": ["sliver"]
+    }
+   ],
+   "differ": false,
+   "tops": [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 2.03]
+  },
+  {
+   "name": "a thin last layer over 0.04 mm stays its own",
+   "objects": [
+    {
+     "id": "thin",
+     "heightMm": 2.05,
+     "layerRanges": [
+      {
+       "minZ": 0,
+       "maxZ": 1,
+       "settings": {
+        "layer_height": 0.1
+       }
+      }
+     ]
+    }
+   ],
+   "heightRanges": [
+    {
+     "zFromMm": 0,
+     "zToMm": 1,
+     "settings": {
+      "layer_height": 0.1
+     },
+     "objects": ["thin"]
+    }
+   ],
+   "differ": false,
+   "tops": [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.05]
   }
  ]
 }
