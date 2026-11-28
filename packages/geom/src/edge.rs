@@ -1598,6 +1598,9 @@ fn tools(
         return Err(Error::invalid("edges", "pick at least one edge").into());
     }
     let faces = Faces::new(mesh);
+    let tol = REF_MM.max(faces.size * 1e-7);
+    // a key whose face a later step left in pieces still holds an edge, but only where the edge was saved
+    let mut held = vec![false; edges.len()];
     for (i, e) in edges.iter().enumerate() {
         if let Some(keys) = e.keys {
             let identities = mesh
@@ -1611,7 +1614,13 @@ fn tools(
                 })
                 .map_err(on(vec![i]))?;
             for key in keys {
-                crate::faces::resolve_key(mesh, identities, key).map_err(on(vec![i]))?;
+                if let Err(err) = crate::faces::resolve_key(mesh, identities, key) {
+                    let here = keys_at(mesh, e).is_some_and(|k| k == keys || k == [keys[1], keys[0]]);
+                    if !here || !crate::faces::key_named(identities, key) {
+                        return Err(on(vec![i])(err));
+                    }
+                    held[i] = true;
+                }
             }
         }
     }
@@ -1625,6 +1634,14 @@ fn tools(
                 err: Error::invalid(
                     "faceReference",
                     format!("edge {} was split; repair the reference before editing", num[i]),
+                ),
+            }),
+            // on a face in pieces the boundary found must be the saved edge itself, end to end
+            Some((r, false)) if held[i] && !same_edge(&r, e, tol) => Err(EdgeFail {
+                at: vec![i],
+                err: Error::invalid(
+                    "faceReference",
+                    "the face reference was split; repair the reference before editing",
                 ),
             }),
             Some((r, false)) => Ok(r),
@@ -1652,7 +1669,6 @@ fn tools(
         })
         .collect::<std::result::Result<_, EdgeFail>>()?;
     // an edge asked for twice is cut once: a second tool on the same edge leaves slivers the boolean cannot close
-    let tol = REF_MM.max(faces.size * 1e-7);
     let mut notes = Vec::new();
     let mut once: Vec<(usize, &EdgeRef)> = Vec::new();
     for (i, e) in found.iter().enumerate() {
@@ -2428,6 +2444,78 @@ mod tests {
         assert!(err.to_string().contains("no sharp edge"), "{err}");
     }
 
+    /// a 30 by 20 by 3 plate with keys and a 12.5 by 8.5 mm ring 12 mm tall joined on its top: the top's key now
+    /// names two pieces, the top around the ring and the disc inside it
+    fn ring_on_plate() -> TriMesh {
+        let mut plate = build::box_mesh([-15.0, -10.0, 0.0], [15.0, 10.0, 3.0]);
+        crate::faces::with_key_salt(Some(1), || crate::faces::base_keys(&mut plate));
+        let mut hole = crate::poly2d::circle([0.0, 0.0], 4.25, 64);
+        hole.reverse();
+        let ring = Polygon {
+            outer: crate::poly2d::circle([0.0, 0.0], 6.25, 64),
+            holes: vec![hole],
+        };
+        let ring = build::extrude(&[ring], &Frame::WORLD, 3.0, 15.0).unwrap();
+        crate::faces::with_key_salt(Some(2), || {
+            boolean::boolean(&[plate], &[ring], BoolOp::Union, &BooleanOptions::default())
+                .unwrap()
+                .0
+        })
+    }
+
+    #[test]
+    fn edges_of_a_face_a_join_left_in_pieces_are_found_where_they_were_saved() {
+        let m = ring_on_plate();
+        let top = |at: V3| keyed(&m, &pick(&m, [0.0, 0.0, 1.0], at).edge);
+        let edges = [
+            top([0.0, -9.9, 3.0]),
+            top([0.0, 9.9, 3.0]),
+            top([-14.9, 0.0, 3.0]),
+            top([14.9, 0.0, 3.0]),
+        ];
+        assert!(edges.iter().all(|e| e.keys.is_some()));
+        let opts = BooleanOptions::default();
+        let r = apply(&m, &edges, fillet(1.0), &opts).unwrap();
+        sound(&r);
+        assert!(r.notes.is_empty() && r.skipped.is_empty(), "{:?}", r.notes);
+        // the same rounds as the edges by place alone
+        let bare: Vec<EdgeRef> = edges.iter().map(|e| EdgeRef { keys: None, ..*e }).collect();
+        let b = apply(&m, &bare, fillet(1.0), &opts).unwrap();
+        assert!((r.report.volume_change_mm3 - b.report.volume_change_mm3).abs() < 1e-9);
+        // the round where the ring stands is not stopped by its key either: it fails as it does by place alone
+        let rim = top([6.4, 0.0, 3.0]);
+        assert!(rim.center.is_some() && rim.keys.is_some());
+        let why = |r: Result<EdgeResult>| r.map_or_else(|e| e.to_string(), |_| String::new());
+        let keyed_rim = why(apply(&m, &[rim], fillet(0.5), &opts));
+        assert!(!keyed_rim.contains("split"), "{keyed_rim}");
+        assert_eq!(
+            keyed_rim,
+            why(apply(&m, &[EdgeRef { keys: None, ..rim }], fillet(0.5), &opts))
+        );
+    }
+
+    #[test]
+    fn an_edge_saved_off_its_place_on_a_face_in_pieces_requires_repair() {
+        let m = ring_on_plate();
+        let e = keyed(&m, &pick(&m, [0.0, 0.0, 1.0], [0.0, -9.9, 3.0]).edge);
+        let opts = BooleanOptions::default();
+        // the same keys 2 mm in from the edge, where the faces do not meet
+        let off = EdgeRef {
+            a: vec3::add(e.a, [0.0, 2.0, 0.0]),
+            b: vec3::add(e.b, [0.0, 2.0, 0.0]),
+            ..e
+        };
+        let error = apply(&m, &[off], fillet(1.0), &opts).unwrap_err().to_string();
+        assert!(error.contains("split") && error.contains("repair"), "{error}");
+        // half the edge: the faces meet there, but it is not their boundary
+        let short = EdgeRef {
+            b: vec3::lerp(e.a, e.b, 0.5),
+            ..e
+        };
+        let error = apply(&m, &[short], fillet(1.0), &opts).unwrap_err().to_string();
+        assert!(error.contains("split") && error.contains("repair"), "{error}");
+    }
+
     #[test]
     fn a_split_keyed_edge_requires_repair() {
         let mut b = build::box_mesh([0.0; 3], [40.0, 30.0, 20.0]);
@@ -3083,7 +3171,7 @@ mod tests {
     }
 
     #[test]
-    fn a_round_edge_with_a_split_face_key_requires_repair() {
+    fn a_round_edge_with_a_split_face_key_is_found_only_where_it_was_saved() {
         let mut plate = build::cylinder(&Frame::WORLD, 10.0, 0.0, 5.0, 64);
         crate::faces::with_key_salt(Some(18), || crate::faces::base_keys(&mut plate));
         let selected = keyed(&plate, &pick(&plate, [0.0, 0.0, 1.0], [9.9, 0.0, 5.0]).edge);
@@ -3091,7 +3179,17 @@ mod tests {
         let faces = plate.faces.as_mut().unwrap();
         let other = faces.keys.iter_mut().find(|key| !keys.contains(key)).unwrap();
         *other = keys[0];
-        let error = apply(&plate, &[selected], fillet(1.0), &BooleanOptions::default())
+        // the round is still where it was saved, between the faces its keys name there
+        sound(&apply(&plate, &[selected], fillet(1.0), &BooleanOptions::default()).unwrap());
+        // saved 1 mm higher, off the round
+        let up = |p: V3| vec3::add(p, [0.0, 0.0, 1.0]);
+        let off = EdgeRef {
+            a: up(selected.a),
+            b: up(selected.b),
+            center: selected.center.map(up),
+            ..selected
+        };
+        let error = apply(&plate, &[off], fillet(1.0), &BooleanOptions::default())
             .unwrap_err()
             .to_string();
         assert!(error.contains("split") && error.contains("repair"), "{error}");
