@@ -5447,8 +5447,9 @@ fn inner_wall_length(g: &str, layer: usize) -> f64 {
 #[test]
 fn top_one_wall_type_decides_one_wall_on_top_over_only_one_wall_top() {
     // A Bambu Studio config sets one wall on top with `top_one_wall_type` and leaves `only_one_wall_top` unread.
-    // `all top` and `topmost` give one wall where `only_one_wall_top` is off, `not apply` keeps every wall where it is
-    // on, on the step's exposed ring (layer 9) and on the topmost layer, with both wall generators.
+    // `all top` gives one wall where `only_one_wall_top` is off, `not apply` keeps every wall where it is
+    // on, on the step's exposed ring (layer 9) and on the topmost layer, with both wall generators. `topmost` gives one
+    // wall only on the object's own last layer: the ring and every layer under the last print as with `not apply`.
     for generator in ["classic", "arachne"] {
         let cfg = |kind: &str, flag: bool| json!({"wall_generator": generator, "top_one_wall_type": kind, "only_one_wall_top": flag});
         let off = step_slice(json!({"wall_generator": generator, "only_one_wall_top": false}));
@@ -5456,13 +5457,18 @@ fn top_one_wall_type_decides_one_wall_on_top_over_only_one_wall_top() {
         let (off, on) = (inner_walls(&off), inner_walls(&on));
         let (last, ring) = (off.len() - 1, 9);
         assert!(on[ring] < off[ring] * 0.6 && on[last] == 0.0 && off[last] > 0.0);
-        for kind in ["all top", "topmost"] {
-            assert_eq!(
-                inner_walls(&step_slice(cfg(kind, false))),
-                on,
-                "{generator}, {kind}"
-            );
-        }
+        assert_eq!(
+            inner_walls(&step_slice(cfg("all top", false))),
+            on,
+            "{generator}, all top"
+        );
+        let topmost = inner_walls(&step_slice(cfg("topmost", false)));
+        assert_eq!(
+            topmost[..last],
+            off[..last],
+            "{generator}, topmost under the last layer"
+        );
+        assert_eq!(topmost[last], on[last], "{generator}, topmost on the last layer");
         assert_eq!(
             inner_walls(&step_slice(cfg("not apply", true))),
             off,
