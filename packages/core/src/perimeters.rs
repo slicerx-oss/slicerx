@@ -1737,19 +1737,45 @@ pub(crate) struct TopEdge {
 
 /// Whether top surfaces get one wall. A Bambu Studio config says so with `top_one_wall_type`: `all top` and `topmost`
 /// give one wall, `not apply` keeps every wall, and that printer's slicer does not read `only_one_wall_top` at all, so
-/// a config with one of those values goes by it whatever `only_one_wall_top` says. `topmost` reads as `all top`: the
-/// two print the same on a part with one top level, and they have not been compared on parts with more. Any other
+/// a config with one of those values goes by it whatever `only_one_wall_top` says. `topmost` gives the one wall only to
+/// the tops on each object's own last layer ([`OneWallTops::Topmost`]). Any other
 /// config, and a value of another name, goes by `only_one_wall_top`.
 pub(crate) fn one_wall_top(cfg: &crate::config::PrintConfig) -> bool {
+    one_wall_tops(cfg) != OneWallTops::None
+}
+
+/// Which top surfaces get one wall ([`one_wall_top`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OneWallTops {
+    None,
+    All,
+    /// Only the tops on each object's own last layer. Every other layer of the object prints as with `None`.
+    Topmost,
+}
+
+/// [`OneWallTops`] of `cfg`.
+pub(crate) fn one_wall_tops(cfg: &crate::config::PrintConfig) -> OneWallTops {
     let kind = cfg.raw.get("top_one_wall_type").and_then(|v| match v {
         serde_json::Value::Array(a) if a.len() == 1 => a.first().and_then(serde_json::Value::as_str),
         other => other.as_str(),
     });
     match kind.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        Some("all top" | "topmost") => true,
-        Some("not apply") => false,
-        _ => crate::tower::flag(cfg, "only_one_wall_top"),
+        Some("all top") => OneWallTops::All,
+        Some("topmost") => OneWallTops::Topmost,
+        Some("not apply") => OneWallTops::None,
+        _ if crate::tower::flag(cfg, "only_one_wall_top") => OneWallTops::All,
+        _ => OneWallTops::None,
     }
+}
+
+/// `cfg` with no one-wall top on any layer: the settings of a layer that `topmost` leaves out.
+pub(crate) fn without_one_wall_top(cfg: &crate::config::PrintConfig) -> crate::config::PrintConfig {
+    let mut c = cfg.clone();
+    c.raw.insert(
+        "top_one_wall_type".to_owned(),
+        serde_json::Value::String("not apply".to_owned()),
+    );
+    c
 }
 
 /// What `only_one_wall_top` needs to know about the neighbor layers: the material above (the

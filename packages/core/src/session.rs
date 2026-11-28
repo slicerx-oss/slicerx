@@ -370,6 +370,9 @@ pub struct SliceSession {
     /// Each object's own slice per layer, worked out on first use for the owners of the paths (`owners.rs`); only
     /// a session of more than one object reads it.
     object_slices: Vec<std::sync::OnceLock<std::sync::Arc<crate::owners::Slices>>>,
+    /// Each plate object's last layer in this session (by `part_object` number), worked out on first use: a top on
+    /// it is the object's own last-layer top under `top_one_wall_type` "topmost" ([`Self::one_wall_top_at`]).
+    object_last: std::sync::OnceLock<Vec<Option<u32>>>,
     /// The session of one object of a plate sliced object by object (`followers`): that object's index on the
     /// plate, which its paths are stamped with when the plate's layers are put together.
     plate_index: u16,
@@ -2350,6 +2353,7 @@ impl SliceSession {
                 .map(|&o| u16::try_from(o).unwrap_or(u16::MAX))
                 .collect(),
             object_slices,
+            object_last: std::sync::OnceLock::new(),
             plate_index: 0,
             instances: Vec::new(),
             whole_plate: None,
@@ -3117,6 +3121,70 @@ impl SliceSession {
             })
             .clone(),
         )
+    }
+
+    /// [`Self::object_last`], worked out.
+    fn object_last_layers(&self) -> &[Option<u32>] {
+        self.object_last.once(|| {
+            let mut last: Vec<Option<u32>> = Vec::new();
+            for (part, &object) in self.parts.iter().zip(&self.part_object) {
+                let object = usize::from(object);
+                if last.len() <= object {
+                    last.resize(object + 1, None);
+                }
+                let top = part
+                    .last_layer(&self.plan.slice_z)
+                    .and_then(|l| u32::try_from(l).ok());
+                if let Some(slot) = last.get_mut(object) {
+                    *slot = (*slot).max(top);
+                }
+            }
+            last
+        })
+    }
+
+    /// Whether the tops of `layer` may get the one wall with `cfg`: on every layer with "all top" (or
+    /// `only_one_wall_top`), on none with "not apply", and with "topmost" only on a layer that an object of the session
+    /// ends on.
+    fn one_wall_top_at(&self, cfg: &PrintConfig, layer: u32) -> bool {
+        match perimeters::one_wall_tops(cfg) {
+            perimeters::OneWallTops::None => false,
+            perimeters::OneWallTops::All => true,
+            perimeters::OneWallTops::Topmost => self.object_last_layers().contains(&Some(layer)),
+        }
+    }
+
+    /// Whether `cfg` gives the one wall only to the tops of each object's last layer and `layer` is none of them: the
+    /// layer then prints as with no one-wall top ([`perimeters::without_one_wall_top`]).
+    fn one_wall_left_out(&self, cfg: &PrintConfig, layer: u32) -> bool {
+        perimeters::one_wall_tops(cfg) == perimeters::OneWallTops::Topmost
+            && !self.one_wall_top_at(cfg, layer)
+    }
+
+    /// With "topmost", on a layer where some objects of the session end and others go on above it: the islands of the
+    /// layer's `outline` that touch no object ending there. The one-wall top reads them as covered from above, so only
+    /// the ending objects' tops get it. `None` where nothing goes on, and with any other `top_one_wall_type`.
+    fn one_wall_cover(&self, cfg: &PrintConfig, layer: u32, outline: &Shapes) -> Option<Shapes> {
+        if perimeters::one_wall_tops(cfg) != perimeters::OneWallTops::Topmost {
+            return None;
+        }
+        let last = self.object_last_layers();
+        if !last.iter().flatten().any(|&l| l > layer) {
+            return None;
+        }
+        let slices = self.object_slices_at(layer as usize)?;
+        let ending: Vec<&Shapes> = slices
+            .iter()
+            .filter(|s| last.get(usize::from(s.object)).copied().flatten() == Some(layer))
+            .map(|s| &s.shapes)
+            .collect();
+        let ends = perimeters::union_all(&ending);
+        let cover: Shapes = outline
+            .iter()
+            .filter(|island| perimeters::intersection(&vec![(*island).clone()], &ends).is_empty())
+            .cloned()
+            .collect();
+        (!cover.is_empty()).then_some(cover)
     }
 
     /// Each object's own slice on the object layer that print layer `i` prints, when this session slices several
@@ -5332,12 +5400,34 @@ impl SliceSession {
             })
             .collect::<Result<Vec<PrintConfig>>>()?;
         let cfg_index = |l: u32| self.layer_cfg.get(l as usize).copied().unwrap_or(0);
-        let cfg_of = |l: u32| {
+        let own_cfg = |l: u32| {
             usize::from(cfg_index(l))
                 .checked_sub(1)
                 .and_then(|i| configs.get(i))
                 .unwrap_or(config)
         };
+        // With `top_one_wall_type` "topmost" in a layer's settings, a layer no object of the session ends on prints
+        // with those settings less the one-wall top ([`perimeters::without_one_wall_top`]), and so do the modifiers'
+        // on it. Empty when no layer's settings say "topmost".
+        let topmost = |c: &PrintConfig| perimeters::one_wall_tops(c) == perimeters::OneWallTops::Topmost;
+        let any_topmost = topmost(config) || configs.iter().any(topmost);
+        let (off_configs, off_mods): (Vec<PrintConfig>, Vec<PrintConfig>) = if any_topmost {
+            (
+                std::iter::once(config)
+                    .chain(&configs)
+                    .map(perimeters::without_one_wall_top)
+                    .collect(),
+                mod_cfgs.iter().map(perimeters::without_one_wall_top).collect(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let left_out = |l: u32| any_topmost && self.one_wall_left_out(own_cfg(l), l);
+        let cfg_of = |l: u32| match off_configs.get(usize::from(cfg_index(l))).filter(|_| left_out(l)) {
+            Some(c) => c,
+            None => own_cfg(l),
+        };
+        let mods_of = |l: u32| -> &[PrintConfig] { if left_out(l) { &off_mods } else { &mod_cfgs } };
         // The first layer prints every line at `initial_layer_line_width`, so its scanlines are another family.
         let first_cfg = cfg_of(0).for_first_layer();
         let fam0 = Families::new(&first_cfg);
@@ -5402,7 +5492,12 @@ impl SliceSession {
         let pending = support_cfg.filter(|_| self.support.get().is_none());
         let input = pending.map(|c| self.support_input(c));
         let tags = Tags::of_all(
-            [config, &first_cfg].into_iter().chain(&configs).chain(&mod_cfgs),
+            [config, &first_cfg]
+                .into_iter()
+                .chain(&configs)
+                .chain(&mod_cfgs)
+                .chain(&off_configs)
+                .chain(&off_mods),
             self.tool_count,
         );
         // The object layer print layer `i` prints; None for raft and support-only layers.
@@ -5490,7 +5585,7 @@ impl SliceSession {
                     self.plan_shared_preps(
                         layers.clone().filter_map(object_of),
                         &layer_cfg_of,
-                        &mod_cfgs,
+                        &mods_of,
                         &get,
                         &micros,
                         &tags,
@@ -5512,7 +5607,7 @@ impl SliceSession {
                             return None;
                         }
                         let s = object_of(i)
-                            .map(|l| self.layer_start(l, layer_cfg_of(l), &mod_cfgs, &get, &micros, &tags));
+                            .map(|l| self.layer_start(l, layer_cfg_of(l), mods_of(l), &get, &micros, &tags));
                         tick(Stage::Perimeters, &start_done, start_total);
                         s
                     })
@@ -5570,7 +5665,7 @@ impl SliceSession {
             self.vase_exits(
                 config,
                 (b, objects.end),
-                |l, entry| self.layer_paths(l, layer_cfg_of(l), &mod_cfgs, &get, &micros, &tags, entry),
+                |l, entry| self.layer_paths(l, layer_cfg_of(l), mods_of(l), &get, &micros, &tags, entry),
                 |l| get(l).map(|r| r.regions.as_slice()),
             )
         });
@@ -5581,14 +5676,14 @@ impl SliceSession {
                     s,
                     l,
                     layer_cfg_of(l),
-                    &mod_cfgs,
+                    mods_of(l),
                     &get,
                     &micros,
                     &tags,
                     true,
                     entry,
                 ),
-                None => self.layer_paths(l, layer_cfg_of(l), &mod_cfgs, &get, &micros, &tags, entry),
+                None => self.layer_paths(l, layer_cfg_of(l), mods_of(l), &get, &micros, &tags, entry),
             };
             p.cfg = cfg_index(l);
             p.prev_cfg = if l == 0 { p.cfg } else { cfg_index(l - 1) };
@@ -9273,7 +9368,7 @@ impl SliceSession {
         &self,
         layers: impl Iterator<Item = u32>,
         cfg_of: &dyn Fn(u32) -> &'c PrintConfig,
-        mods: &[PrintConfig],
+        mods_of: &dyn Fn(u32) -> &'c [PrintConfig],
         get: &(dyn Fn(u32) -> Option<&'a LayerRegions> + Sync),
         micros: &Micros,
         tags: &Tags<'_>,
@@ -9283,24 +9378,29 @@ impl SliceSession {
         }
         let n = self.plan.count();
         let several = |l: u32| get(l).is_some_and(|r| self.several(r));
-        let mut wanted: Vec<(u32, &'c PrintConfig)> = Vec::new();
+        let mut wanted: Vec<(u32, &'c PrintConfig, &'c [PrintConfig])> = Vec::new();
         for l in layers {
             let cfg = cfg_of(l);
+            let mods = mods_of(l);
             // The layer's own regions, then the facts its bridges read (`layer_start`): this layer's and the
             // ones just below and above it, worked out with this layer's settings.
             let bridged = l >= 1 && cfg.sparse_infill_density > 0.0 && self.shell_of(cfg).top_n > 0;
             let reads = [Some(l), l.checked_sub(1), l.checked_add(1).filter(|&u| u < n)];
             for m in reads.into_iter().flatten().take(if bridged { 3 } else { 1 }) {
-                if several(m) && !wanted.iter().any(|&(w, c)| w == m && tags.of(c) == tags.of(cfg)) {
-                    wanted.push((m, cfg));
+                if several(m)
+                    && !wanted
+                        .iter()
+                        .any(|&(w, c, _)| w == m && tags.of(c) == tags.of(cfg))
+                {
+                    wanted.push((m, cfg, mods));
                 }
             }
         }
-        wanted.retain(|&(m, cfg)| !self.cache.has_regions(i64::from(m), tags.of(cfg)));
-        let preps = par::map(&wanted, |&(m, cfg)| {
+        wanted.retain(|&(m, cfg, _)| !self.cache.has_regions(i64::from(m), tags.of(cfg)));
+        let preps = par::map(&wanted, |&(m, cfg, mods)| {
             self.several_preps(m, cfg, mods, get, micros, tags)
         });
-        for ((m, cfg), p) in wanted.into_iter().zip(preps) {
+        for ((m, cfg, _), p) in wanted.into_iter().zip(preps) {
             let _ = self.cache.regions(i64::from(m), tags.of(cfg), || p);
         }
     }
@@ -9423,11 +9523,15 @@ impl SliceSession {
     ) -> Option<Shapes> {
         let n = self.plan.count();
         let l = u32::try_from(m).ok()?;
-        if l + 1 >= n || crate::tower::flag(cfg, "alternate_extra_wall") {
+        if l + 1 >= n || crate::tower::flag(cfg, "alternate_extra_wall") || self.one_wall_left_out(cfg, l) {
             return None;
         }
         let outline = slice_shapes(get(l)?);
         let upper = get(l + 1).map(lower_shapes)?;
+        let upper = match self.one_wall_cover(cfg, l, &outline) {
+            Some(cover) => perimeters::union_all(&[&upper, &cover]),
+            None => upper,
+        };
         let lower = l
             .checked_sub(1)
             .and_then(get)
@@ -9498,6 +9602,24 @@ impl SliceSession {
         let Some(here) = get(layer) else { return Vec::new() };
         let layer_height = self.plan.thickness(layer);
         let top_or_bottom = layer == 0 || layer + 1 == n;
+        // A layer that "topmost" leaves out is worked out as with no one-wall top, whichever layer reads it.
+        let (off_cfg, off_mods);
+        let (cfg, mods) = if self.one_wall_left_out(cfg, layer) {
+            off_cfg = perimeters::without_one_wall_top(cfg);
+            off_mods = mods
+                .iter()
+                .map(perimeters::without_one_wall_top)
+                .collect::<Vec<_>>();
+            (&off_cfg, off_mods.as_slice())
+        } else {
+            (cfg, mods)
+        };
+        // The layer above as the one-wall top reads it: covered, too, over the objects that go on past this layer.
+        let one_wall_upper = upper_slice.and_then(|upper| {
+            let cover = self.one_wall_cover(cfg, layer, &slice_shapes(here))?;
+            Some(perimeters::union_all(&[upper, &cover]))
+        });
+        let one_wall_upper = one_wall_upper.as_ref().or(upper_slice);
         let base_cfg = cfg;
         let mods = first_layer_mods(cfg, mods);
         let region_config = |j: usize| match here.region_cfg.get(j).copied().unwrap_or(0) {
@@ -9586,7 +9708,7 @@ impl SliceSession {
                         .map(lower_shapes)
                 })
                 .flatten();
-            let top_ctx = upper_slice
+            let top_ctx = one_wall_upper
                 .filter(|_| crate::perimeters::one_wall_top(cfg) && loops > 1)
                 .map(|upper| perimeters::TopCtx {
                     upper,

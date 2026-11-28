@@ -78,6 +78,20 @@ impl PreparedPart {
         self
     }
 
+    /// The highest layer of `slice_z` the part cuts into a loop: the highest one with triangles across its plane, down
+    /// past any whose cut closes no loop. `None` when it cuts none.
+    pub(crate) fn last_layer(&self, slice_z: &[f64]) -> Option<usize> {
+        let mut loops = Vec::new();
+        slice_z.iter().enumerate().rev().find_map(|(l, &z)| {
+            if self.bucket(l).is_empty() {
+                return None;
+            }
+            loops.clear();
+            self.slice(l, z, &mut loops);
+            (!loops.is_empty()).then_some(l)
+        })
+    }
+
     /// Mesh edges without a matching edge running the other way.
     pub(crate) fn open_edges(&self) -> usize {
         count_open_edges(&self.tris)
