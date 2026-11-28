@@ -2,16 +2,16 @@
 // Copyright (C) 2026 The SlicerX contributors
 // Every creative eval recording replays on the current code as it was captured. It keeps what the model read before
 // each reply, and no replay diverges from that, leaves recorded replies unused or ends early, and none the eval marks
-// stale. A change that moves what a tool returns (a design's coordinates, a tool renamed) fails here, on the CI job that
-// builds the geometry engine, instead of showing up later as a score that dropped for no reason. The score itself may
+// stale. A change that moves what a tool returns (a design's coordinates, a tool renamed) fails here, on the replay job as well
+// as the one that builds the geometry engine, instead of showing up later as a score that dropped for no reason. The score itself may
 // be a fail: a recording keeps the model's own miss. Recapture a recording this names with eval:creative --mode live
 // --record.
-import { describe, expect, it } from 'vitest'
 import { evalGeom } from '@slicerx/pilot/evals/node'
+import { describe, expect, it } from 'vitest'
 import { CREATIVE_PROMPTS } from '../evals/creative/prompts'
 import { loadRecording } from '../evals/creative/recordings'
 import { runPrompt } from '../evals/creative/run'
-import { liveEngine } from './geom-engine'
+import { liveEngine, useGeomEngine } from './geom-engine'
 
 /**
  * Recordings left out here, each with why: not captured again yet. They are not in the list of cases below at all.
@@ -29,13 +29,22 @@ const PAUSED: Record<string, string> = {
   'flexi-fish': 'exact solids changed its fit check (8 pieces, 0.4 mm limit); needs a new capture',
 }
 
-// the replays build real geometry, so they run where the engine is built (the web job), and skip on the replay job
-describe.skipIf(!liveEngine)('creative eval recordings on the current code', () => {
+// the replays build real geometry: with the engine built they call it, and without it (or with SX_GEOM_REPLAY=1) they
+// get the engine's replies from creative-recordings-replies.json.gz, recorded whole from these same replays with
+// SX_GEOM_RECORD=1 and no model call. A change that moves an engine request or reply fails here on either job.
+const g = useGeomEngine('creative-recordings-replies', {
+  // the eval's own engine host, as a live run uses it, so a refusal reads in the host's words
+  live: () => {
+    const host = liveEngine ? evalGeom() : undefined
+    return (op, request) => (host ? host.run(op, request) : Promise.reject(new Error('no geometry engine')))
+  },
+})
+describe('creative eval recordings on the current code', () => {
   it('every paused name is a recording that exists', () => {
     const ids = new Set(CREATIVE_PROMPTS.map((p) => p.id))
     for (const id of [...Object.keys(ELSEWHERE), ...Object.keys(PAUSED)]) expect(ids.has(id), `${id} is not a creative prompt`).toBe(true)
   })
-  const geom = liveEngine ? evalGeom() : undefined
+  const geom = { run: (op: string, input: unknown) => g.engine(op, input) }
   for (const p of CREATIVE_PROMPTS) {
     const rec = loadRecording(p.id)
     if (rec.status !== 'recorded' || p.id in ELSEWHERE) continue
