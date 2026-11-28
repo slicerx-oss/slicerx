@@ -420,6 +420,17 @@ export function withTooBig<E extends Error>(error: E, reply: unknown): E {
   return t ? Object.assign(error, { tooBig: t }) : error
 }
 
+/**
+ * An engine error's own words, without what its host put before them: the command line host's "sx-geom <op>: ", a
+ * tool answer's "invalid_input: " and the engine's "brep: ". Each host words the same refusal its own way (the app's
+ * native engine drops "brep: ", the served engine keeps it, the command line host adds the op), and a replay that
+ * decides by the words reads them the same from every host.
+ */
+export function engineWords(e: unknown): string {
+  const said = e instanceof Error ? e.message : String(e)
+  return said.replace(/^sx-geom [a-z.]+: /, '').replace(/^invalid_input: /, '').replace(/^brep: /, '')
+}
+
 /** The note on a step the kernel could not do, which then ran on the mesh. */
 export const EXACT_FELL_BACK = 'The exact solid could not do this step, so it ran on the mesh.'
 
@@ -1083,7 +1094,7 @@ export async function exactStep(call: Call, s: Step, given: ExactPart[], fellBac
     }
   } catch (e) {
     if (e instanceof ExactBroken || (e as { name?: string }).name === 'AbortError') throw e
-    if (e instanceof Error && /^(?:brep: )?faceReference:/.test(e.message)) throw new ExactBroken(e.message)
+    if (e instanceof Error && /^faceReference:/.test(engineWords(e))) throw new ExactBroken(e.message)
     fellBack(e)
     return null
   }
