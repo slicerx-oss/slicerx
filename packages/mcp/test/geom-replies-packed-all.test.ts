@@ -15,9 +15,7 @@ import { PACKED_FORMAT, packReplies, sha256, unpackReplies, wholeText, type Pack
 const root = process.env['SX_PACKED_FIXTURES_ROOT'] ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
 /** Fixtures known not to give their source text back. Each names the file and why; the test still checks that it fails. */
-const KNOWN_BAD: Record<string, string> = {
-  'packages/mcp/test/fixtures/feature-pattern-surface-replies.json.gz': 'its replies were edited after packing and the stored source was not updated; it matched its source before that edit',
-}
+const KNOWN_BAD: Record<string, string> = {}
 
 /** The packed fixtures: every tracked gzip of JSON whose format is the packed one. */
 export function packedFixtures(): { path: string; file: PackedReplies }[] {
