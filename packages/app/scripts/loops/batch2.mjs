@@ -20,7 +20,7 @@ function morphBox(frames, still, cls = { l: 's-f2 s-ol', r: 's-f3 s-ol', t: 's-f
 }
 const dashed = (d, c = T3) => `<path class="s-n" style="stroke:var(${c});stroke-width:1.3;stroke-dasharray:3 2.5" d="${d}"/>`
 
-// ---------- history (suppress, view, earlier, later): a block with a hole and a boss, its three steps beside it ----------
+// ---------- history (suppress, view, earlier, later, edit): a block with a hole and a boss, its three steps beside it ----------
 const CHIP = { x: 226, y: [30, 48, 66], w: 50 }
 function chip(i, glyph) {
   const y = CHIP.y[i]
@@ -52,6 +52,21 @@ function historyLoop(id, kind, about) {
     const body = `${model}${chips}${pointer(px0, py0)}<circle class="sxs-rip s-a" cx="${px0}" cy="${py0}" r="9" style="animation-delay:1.7s"/>`
     return { id, about, css: css.join(''), body }
   }
+  if (kind === 'edit') {
+    // step 2 (the hole) opened at 0.5 s: the part shows as it was then, without the later boss; the hole is made
+    // wider; on apply at 1.35 s the boss runs again over it, and at the loop's end the hole goes back
+    const ok = 1.35
+    css.push(vis(`${id}-f`, 0, 0.6, ok), vis(`${id}-g`, 0.6, ok), vis(`${id}-k`, 0.55, ok))
+    css.push(`.sxs .${id}-w{transform-box:fill-box;transform-origin:center;animation-name:${id}-w}` + kf(`${id}-w`, [[0.75, `scale:1;${EASE}`], [1.15, 'scale:1.35'], [3.1, `scale:1.35;${EASE}`], [3.4, 'scale:1']]))
+    css.push(run(`${id}-l`) + kf(`${id}-l`, [[0, 'fill:var(--stage-t1,#d6d8e4)'], [ok - 0.01, 'fill:var(--stage-t1,#d6d8e4)'], [ok, 'fill:var(--stage-a1,#c9a6fb)'], [ok + 0.35, 'fill:var(--stage-a1,#c9a6fb)'], [ok + 0.65, 'fill:var(--stage-t1,#d6d8e4)']]))
+    const y = CHIP.y[1]
+    chips = [0, 1, 2].map((i) => chip(i, GLYPHS[i])).join('') + `<rect class="${id}-k ${id}-s s-a" x="${CHIP.x}" y="${y - 7}" width="${CHIP.w}" height="14" rx="5" style="fill:none;stroke:var(${A1});stroke-width:1.6"/>`
+    const t = disc(14, 7, 12, 2.5), b = disc(14, 7, 8, 2.5)
+    const bossLit = cyl(14, 7, 8, 12, 2.5, false, `${id}-l s-a`)
+    model = `${box(...HB)}<g class="${id}-w s-a">${holeEl}<ellipse class="${id}-g ${id}-s s-a s-n" cx="${HOLE.cx}" cy="${HOLE.cy}" rx="${HOLE.rx}" ry="${HOLE.ry}" style="stroke:var(${A1});stroke-width:2"/></g><g class="${id}-g ${id}-s s-a">${dashed(`${ring(t)}M${r1(t.cx - t.rx)} ${t.cy}V${b.cy}A${b.rx} ${b.ry} 0 0 0 ${r1(b.cx + b.rx)} ${b.cy}V${t.cy}`)}</g><g class="${id}-f ${id}-s s-a">${bossLit}</g>`
+    const body = `${model}${chips}${pointer(px0, py0)}${hud(id, 196, 128, { w: 92 }, '', `${id}-k ${id}-s`)}`
+    return { id, about, css: css.join(''), body, readout: { rows: ['Editing step 2'], w: 92 } }
+  }
   // earlier or later: steps 2 and 3 swap; the grabbed step leads, the part runs again and its top flashes
   const up = kind === 'earlier', grab = up ? 2 : 1, other = up ? 1 : 2, dy = CHIP.y[2] - CHIP.y[1]
   const mv = (name, d) => run(name) + kf(name, [[0.55, `translate:0 0;${EASE}`], [1.05, px(0, d)], [3.05, `${px(0, d)};${EASE}`], [3.4, 'translate:0 0']])
@@ -65,6 +80,7 @@ export const historySuppress = () => historyLoop('hs', 'suppress', 'Suppress: a 
 export const historyView = () => historyLoop('hv', 'view', 'Show the part after this step: step 2 clicked, so the part shows as it was then, without the later boss.')
 export const historyEarlier = () => historyLoop('hy', 'earlier', 'Move earlier: the last step dragged above the one before it; the part runs again.')
 export const historyLater = () => historyLoop('hz', 'later', 'Move later: a step dragged below the one after it; the part runs again.')
+export const historyEdit = () => historyLoop('hd', 'edit', 'Edit this step: the hole step opened, so the part shows as it was then without the later boss; the hole is made wider, and on apply the boss runs again.')
 
 // ---------- keep dimension: a length kept on the model follows the edge as the face is pulled ----------
 export function keepDimension() {
@@ -313,7 +329,7 @@ export function scale() {
 
 /** Batch 2, by the file name the export uses. */
 export const LOOPS = {
-  'history-suppress': historySuppress, 'history-view': historyView, 'history-earlier': historyEarlier, 'history-later': historyLater,
+  'history-suppress': historySuppress, 'history-view': historyView, 'history-earlier': historyEarlier, 'history-later': historyLater, 'history-edit': historyEdit,
   'keep-dimension': keepDimension, 'mirror-x': mirrorX, 'mirror-y': mirrorY, 'mirror-z': mirrorZ, 'print-sequence': printSequence,
   'whole-loop': wholeLoop, 'drop-to-bed': dropToBed, 'round-corners': roundCorners, 'brim-ears': brimEars, move, 'lay-on-face': layOnFace,
   rotate, scale,

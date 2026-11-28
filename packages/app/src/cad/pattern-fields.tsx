@@ -24,13 +24,19 @@ export function fieldsOf(p: Pattern | undefined): PatternFields {
   return { kind: 'line', count: String(p.count), step: String(Math.hypot(...p.stepMm)), angle: String(Math.round(angle * 1e6) / 1e6) }
 }
 
+/** The loop the Pattern label's tip shows: the picked kind's, and a line while none is picked. A points pattern has
+ *  no loop, so its label has no tip. */
+const PATTERN_DEMO: Partial<Record<PatternFields['kind'], string>> = { none: 'pattern-line', line: 'pattern-line', grid: 'pattern-grid', circle: 'pattern-circle' }
+
 export function PatternSection({ value, onChange }: { value: PatternFields; onChange: (v: PatternFields) => void }) {
   const set = (k: string, v: string) => onChange({ ...value, [k]: v } as PatternFields)
+  const demo = PATTERN_DEMO[value.kind]
   return (
     <>
       <Choice
         id="pat-kind"
         label="Pattern"
+        {...(demo ? { tip: { title: 'Pattern', demo } } : {})}
         value={value.kind}
           onChange={(k) => k !== 'points' && onChange(DEFAULTS[k])}
           options={[

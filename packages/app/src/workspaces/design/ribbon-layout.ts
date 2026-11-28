@@ -19,7 +19,7 @@ export type RibbonMenu = 'add' | 'face' | 'export'
 
 export type RibbonItem =
   | { kind: 'tool'; id: string }
-  | { kind: 'action'; id: RibbonAction; label: string; icon: ToolIconName; tip: string; modeling?: true }
+  | { kind: 'action'; id: RibbonAction; label: string; icon: ToolIconName; tip: string; modeling?: true; demo?: string }
   | { kind: 'menu'; id: RibbonMenu; label: string; icon: ToolIconName }
 
 export interface RibbonGroup {
@@ -29,11 +29,11 @@ export interface RibbonGroup {
 }
 
 const tool = (id: string): RibbonItem => ({ kind: 'tool', id })
-const act = (id: RibbonAction, label: string, icon: ToolIconName, tip: string, modeling = true): RibbonItem => ({ kind: 'action', id, label, icon, tip, ...(modeling ? { modeling: true as const } : {}) })
+const act = (id: RibbonAction, label: string, icon: ToolIconName, tip: string, modeling = true, demo?: string): RibbonItem => ({ kind: 'action', id, label, icon, tip, ...(modeling ? { modeling: true as const } : {}), ...(demo ? { demo } : {}) })
 const draw = (id: RibbonAction, label: string, icon: ToolIconName, tip: string) => act(id, label, icon, tip)
 
 const EXTRUDE = act('extrude', 'Extrude', 'extrude', 'Extrude the last finished sketch into a solid.')
-const REVOLVE = act('revolve', 'Revolve', 'revolve', 'Revolve the last finished sketch around an axis.')
+const REVOLVE = act('revolve', 'Revolve', 'revolve', 'Revolve the last finished sketch around an axis.', true, 'revolve')
 const EXPORT: RibbonItem = { kind: 'menu', id: 'export', label: 'Export', icon: 'export' }
 
 export const RIBBON: Readonly<Record<RibbonTab, readonly RibbonGroup[]>> = {

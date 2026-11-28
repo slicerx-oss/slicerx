@@ -16,6 +16,9 @@ import { set } from '../src/state/store'
 import { MARKERS } from '../src/workspaces/preview/markers'
 import { Field } from '../src/workspaces/prepare/expert-settings'
 import { EasySettingsPanel } from '../src/workspaces/prepare/easy-settings'
+import { PatternSection } from '../src/cad/pattern-fields'
+import { RIBBON } from '../src/workspaces/design/ribbon-layout'
+import { SHELF_TOOLS, toolTipAttrs } from '../src/workspaces/design/shelf-tools'
 
 beforeAll(async () => {
   await loadTips()
@@ -193,6 +196,34 @@ describe('plate tools and the legend', () => {
     for (const [label, loop] of [['Retractions', 'pmr'], ['Seams', 'pms'], ['Z hops', 'pmz'], ['Wipes', 'pmw'], ['Tool changes', 'pmt'], ['Pauses', 'pmp']] as const) {
       const marker = MARKERS.find((m) => m.label === label)!
       expect(await DEMOS[marker.demo]!.stage!().then((t) => t.id), label).toBe(loop)
+    }
+  })
+})
+
+describe('model tools', () => {
+  it('open the loop of Loft, Sweep, Revolve and Edit this step', async () => {
+    for (const [id, loop] of [['loft', 'lo'], ['sweep', 'sw']] as const) {
+      const attrs = toolTipAttrs(SHELF_TOOLS.find((t) => t.id === id)!)
+      expect(await DEMOS[attrs['data-tip-demo']!]!.stage!().then((t) => t.id), id).toBe(loop)
+    }
+    // Revolve is a ribbon action, on the Solid and Sketch tabs alike
+    const revolve = [...RIBBON.solid, ...RIBBON.sketch].flatMap((g) => g.items).filter((i) => i.kind === 'action' && i.id === 'revolve')
+    expect(revolve.length).toBe(2)
+    for (const r of revolve) expect(r.kind === 'action' && r.demo).toBe('revolve')
+    expect(await DEMOS['revolve']!.stage!().then((t) => t.id)).toBe('rv')
+    expect(await DEMOS[(TIPS['history.edit'] as { demo?: string }).demo!]!.stage!().then((t) => t.id)).toBe('hd')
+  })
+
+  it('open the picked pattern kind\'s loop from the Pattern label, whether its choices show as words or a select', async () => {
+    for (const [kind, loop] of [['none', 'pl'], ['line', 'pl'], ['grid', 'pg'], ['circle', 'pc']] as const) {
+      const value = kind === 'none' ? { kind } : kind === 'line' ? { kind, count: '3', step: '10', angle: '0' } : kind === 'grid' ? { kind, count: '3', step: '10', count2: '2', step2: '10' } : { kind, count: '6', centerX: '0', centerY: '0', sweep: '360' }
+      const { container } = render(createElement(PatternSection, { value, onChange: () => undefined }))
+      const tip = tipOf(container.querySelector('#pat-kind-label')!)
+      expect(tip?.title, kind).toBe('Pattern')
+      // the tip is the label and the loop: no sentence is added
+      expect(tip?.body, kind).toBeUndefined()
+      expect(await loopOf(tip), kind).toBe(loop)
+      cleanup()
     }
   })
 })

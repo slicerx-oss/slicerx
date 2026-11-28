@@ -9,6 +9,8 @@
 import type { StageDemo, TipDemo } from '@slicerx/ui'
 
 const demo = (stage: StageDemo['stage'], label: string): TipDemo => ({ stage, label, body: label })
+/** A loop for a control whose tip is its title alone: it adds no sentence, and its label is the control's own name. */
+const bare = (stage: StageDemo['stage'], label: string): TipDemo => ({ stage, label })
 
 /** The clip and its still poster for one theme. */
 type Take = readonly [src: string, poster: string]
@@ -58,6 +60,7 @@ const OWN = {
   'history-view': demo(() => import('../demos/history-view').then((m) => m.loop), 'See the part as it was right after this step; click again to return to the latest.'),
   'history-earlier': demo(() => import('../demos/history-earlier').then((m) => m.loop), 'Run this step before the one above it; the steps run again and say if one no longer works.'),
   'history-later': demo(() => import('../demos/history-later').then((m) => m.loop), 'Run this step after the one below it; the steps run again and say if one no longer works.'),
+  'history-edit': demo(() => import('../demos/history-edit').then((m) => m.loop), 'Open the step in its tool on the part as it was then; later steps run again on apply.'),
   'keep-dimension': demo(() => import('../demos/keep-dimension').then((m) => m.loop), 'Keep the measurement on the model, so it updates after each edit.'),
   'mirror-x': demo(() => import('../demos/mirror-x').then((m) => m.loop), 'Flip the object across the X axis.'),
   'mirror-y': demo(() => import('../demos/mirror-y').then((m) => m.loop), 'Flip the object across the Y axis.'),
@@ -69,6 +72,13 @@ const OWN = {
   'brim-ears': demo(() => import('../demos/brim-ears').then((m) => m.loop), 'Click the model to put a brim ear under it, right click an ear to remove it.'),
   move: demo(() => import('../demos/move').then((m) => m.loop), 'Drag the model across the plate.'),
   'lay-on-face': demo(() => import('../demos/lay-on-face').then((m) => m.loop), 'Pick a face to put flat on the bed.'),
+  // the solids made from finished sketches, and the feature pattern's kinds (their tips are the choice's name alone)
+  loft: demo(() => import('../demos/loft').then((m) => m.loop), 'A solid through two or more sketches, in the order you pick them.'),
+  sweep: demo(() => import('../demos/sweep').then((m) => m.loop), 'Carry a profile sketch along a path sketch or an edge.'),
+  revolve: demo(() => import('../demos/revolve').then((m) => m.loop), 'Revolve the last finished sketch around an axis.'),
+  'pattern-line': bare(() => import('../demos/pattern-line').then((m) => m.loop), 'Line'),
+  'pattern-grid': bare(() => import('../demos/pattern-grid').then((m) => m.loop), 'Grid'),
+  'pattern-circle': bare(() => import('../demos/pattern-circle').then((m) => m.loop), 'Circle'),
   rotate: demo(() => import('../demos/rotate').then((m) => m.loop), 'Drag a ring to turn the model around that axis. Hold Shift to turn in 15° steps.'),
   scale: demo(() => import('../demos/scale').then((m) => m.loop), 'Resize the model, uniformly or per axis.'),
   // Advanced settings, by drawing; a setting that shares a drawing picks out its own part

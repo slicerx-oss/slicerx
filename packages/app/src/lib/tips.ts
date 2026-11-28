@@ -55,7 +55,7 @@ export const TIPS = {
   'cad.fillet': f('Fillet and chamfer', 'Round or bevel straight edges between flat faces; Shift and click adds edges.'),
   'cad.edgeLoop': { ...f('Whole loop', 'Add every edge around the face the last pick was on.'), demo: 'whole-loop' },
   'sketch.corners': { ...f('Round corners', 'Round or bevel corners between two straight lines of the picked loop.'), demo: 'round-corners' },
-  'history.edit': f('Edit this step', 'Open the step in its tool on the part as it was then; later steps run again on apply.'),
+  'history.edit': { ...f('Edit this step', 'Open the step in its tool on the part as it was then; later steps run again on apply.'), demo: 'history-edit' },
   'history.suppress': { ...f('Suppress', 'Leave this step out and run the rest without it; click again to bring it back.'), demo: 'history-suppress' },
   'history.delete': f('Delete this step', 'Remove the step and run the later ones again; undo brings it back.'),
   'history.view': { ...f('Show the part after this step', 'See the part as it was right after this step; click again to return to the latest.'), demo: 'history-view' },
