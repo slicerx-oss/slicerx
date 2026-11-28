@@ -1058,7 +1058,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
   })
   const extrude = defineTool({
     name: 'geom.extrude',
-    version: '1.15.2',
+    version: '1.15.3',
     source: 'command',
     permission: 'slice',
     description:
@@ -1680,7 +1680,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
   const BOOL = { union: 'union', subtract: 'difference', intersect: 'intersection' } as const
   const boolean = defineTool({
     name: 'geom.boolean',
-    version: '1.4.0',
+    version: '1.4.1',
     source: 'command',
     permission: 'slice',
     description:
