@@ -6,7 +6,7 @@
 // and its reason returned: a design never keeps a broken edit the client did not ask for.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { HISTORY_VERSION, IDENTITY, appendStep, bakeMesh, designNamed, exactOps, noDesignMessage, parseHistories, replayHistory, stepId, unstopped, type AddOptions, type DesignHost, type EngineCall, type History, type HistoryMesh, type Mat4, type PaintTexts, type SolidLimits, type Step, type StepParams, type StepStatus } from '@slicerx/cad-history'
+import { HISTORY_VERSION, IDENTITY, appendStep, bakeMesh, designNamed, engineWords, exactOps, noDesignMessage, parseHistories, replayHistory, stepId, unstopped, type AddOptions, type DesignHost, type EngineCall, type History, type HistoryMesh, type Mat4, type PaintTexts, type SolidLimits, type Step, type StepParams, type StepStatus } from '@slicerx/cad-history'
 import { soup, slug, type Design, type DesignFiles } from './design-tools'
 import { writeBinaryStl, readStlPositions } from './mesh'
 import { resolveModel, ToolInputError, type PathPolicy } from './models'
@@ -110,7 +110,7 @@ export class Designs implements DesignHost {
     const history = appendStep(d.history, step)
     const r = await this.run(history)
     const st = r.status[r.status.length - 1]
-    if (st?.state !== 'done') throw new ToolInputError(`The step did not go through: ${unstopped(st?.message ?? 'the steps before it are broken')}. The design is unchanged.`, 'invalid_input', { design: d.id })
+    if (st?.state !== 'done') throw new ToolInputError(`The step did not go through: ${unstopped(engineWords(st?.message ?? 'the steps before it are broken'))}. The design is unchanged.`, 'invalid_input', { design: d.id })
     guard()
     // a fillet or chamfer that left edges out keeps which, so a later replay that leaves out others says so
     const made = st.skipped && (params.op === 'edge.fillet' || params.op === 'edge.chamfer') && params.skipped === undefined ? appendStep(d.history, { ...step, params: { ...params, skipped: st.skipped.map((x) => x.index) } }) : history
