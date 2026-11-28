@@ -183,9 +183,16 @@ pub(crate) fn owner(island: &[Vec<IntPoint<i32>>], hulls: &[&[[f64; 2]]]) -> usi
     let ring = island.first().map(|r| ring_mm(r)).unwrap_or_default();
     let Some(&first) = ring.first() else { return 0 };
     let inside = |hull: &[[f64; 2]], p: Pt| hull_distance(hull, p) <= 0.05;
+    // A point more than 0.1 mm outside a hull's box lies more than 0.05 mm from the hull, so only the points near
+    // the box are measured; the counts are the same.
     let held: Vec<usize> = hulls
         .iter()
-        .map(|h| ring.iter().filter(|p| inside(h, **p)).count())
+        .map(|h| {
+            let b = hull_box(h, 0.1);
+            ring.iter()
+                .filter(|p| p.0 >= b[0] && p.0 <= b[2] && p.1 >= b[1] && p.1 <= b[3] && inside(h, **p))
+                .count()
+        })
         .collect();
     match held.iter().enumerate().max_by_key(|(_, n)| **n) {
         Some((k, n)) if *n > 0 => k,
@@ -197,8 +204,27 @@ pub(crate) fn owner(island: &[Vec<IntPoint<i32>>], hulls: &[&[[f64; 2]]]) -> usi
     }
 }
 
+/// The box of a hull grown by `grow` on every side, mm: `[min x, min y, max x, max y]`. A hull with no points has
+/// a box no point lies in.
+fn hull_box(hull: &[[f64; 2]], grow: f64) -> [f64; 4] {
+    let b = hull
+        .iter()
+        .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, q| {
+            [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]
+        });
+    [b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow]
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread measured a point against a hull.
+    static HULL_TESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// How far `p` lies outside a convex hull, mm; 0 inside it.
 fn hull_distance(hull: &[[f64; 2]], p: Pt) -> f64 {
+    #[cfg(test)]
+    HULL_TESTS.with(|n| n.set(n.get() + 1));
     if hull.len() < 3 {
         return hull
             .iter()
@@ -1208,5 +1234,41 @@ mod tests {
         ]]];
         assert!(island_width(0.0, &strip, 20.0, 0.4) > 4.0);
         assert!(island_width(0.0, &strip, 5.0, 0.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_island_is_measured_only_against_the_hulls_near_it() {
+        // Eight 10 mm footprints 50 mm apart, and a 6 mm square island of 48 points inside the sixth.
+        let hulls: Vec<Vec<[f64; 2]>> = (0..8)
+            .map(|k| {
+                let x = 50.0 * f64::from(k);
+                vec![[x, 0.0], [x + 10.0, 0.0], [x + 10.0, 10.0], [x, 10.0]]
+            })
+            .collect();
+        let refs: Vec<&[[f64; 2]]> = hulls.iter().map(Vec::as_slice).collect();
+        #[allow(clippy::cast_possible_truncation, reason = "test coordinates")]
+        let m = |v: f64| (v * SCALE) as i32;
+        let corners = [
+            (252.0, 2.0),
+            (258.0, 2.0),
+            (258.0, 8.0),
+            (252.0, 8.0),
+            (252.0, 2.0),
+        ];
+        let ring: Vec<IntPoint<i32>> = corners
+            .iter()
+            .zip(corners.iter().skip(1))
+            .flat_map(|(a, b)| {
+                (0..12).map(move |i| {
+                    let t = f64::from(i) / 12.0;
+                    IntPoint::new(m(a.0 + t * (b.0 - a.0)), m(a.1 + t * (b.1 - a.1)))
+                })
+            })
+            .collect();
+        let points = ring_mm(&ring).len();
+        HULL_TESTS.with(|n| n.set(0));
+        assert_eq!(owner(&[ring], &refs), 5);
+        // Each point is measured against its own footprint only, not against all eight.
+        assert_eq!(HULL_TESTS.with(std::cell::Cell::get), points);
     }
 }

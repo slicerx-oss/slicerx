@@ -207,9 +207,18 @@ fn same_after_placement(a: &PlateObject, b: &PlateObject) -> Option<[f64; 2]> {
 /// object of `hulls`, its own layers.
 pub(crate) fn split(layers: &[Shapes], hulls: &[&[[f64; 2]]]) -> Vec<Vec<Shapes>> {
     let mut out: Vec<Vec<Shapes>> = vec![vec![Shapes::new(); layers.len()]; hulls.len()];
-    for (l, layer) in layers.iter().enumerate() {
-        for island in layer {
-            let k = crate::brim::owner(island, hulls);
+    // The owners of each layer's islands, layers in parallel.
+    let n = u32::try_from(layers.len()).unwrap_or(u32::MAX);
+    let owners: Vec<Vec<usize>> = crate::par::map_range(0..n, |l| {
+        layers.get(l as usize).map_or_else(Vec::new, |layer| {
+            layer
+                .iter()
+                .map(|island| crate::brim::owner(island, hulls))
+                .collect()
+        })
+    });
+    for ((l, layer), owners) in layers.iter().enumerate().zip(&owners) {
+        for (island, &k) in layer.iter().zip(owners) {
             if let Some(slot) = out.get_mut(k).and_then(|o| o.get_mut(l)) {
                 slot.push(island.clone());
             }
