@@ -116,10 +116,17 @@ cd "$WORK" || abort "no checkout at $WORK"
 [ "$(git rev-parse HEAD)" = "$(git rev-parse "$sha^{commit}")" ] || abort "checkout does not match $sha"
 
 # Failing test names, by tool, so the summary can name them without carrying logs.
+# Tools color their output even into a file (vitest's FAIL and × come wrapped in escape codes), and a colored line
+# matches none of the patterns below, so every reader of a step log reads it through this first.
+plain_log() { LC_ALL=C sed -E $'s/\x1b\\[[0-9;]*[A-Za-z]//g' "$1" 2>/dev/null; }
+
+# The package and test file of each failing vitest file in a step log, one "<dir> <file>" per line, for the rerun.
+failed_test_files() { plain_log "$1" | sed -nE 's/^([^ ]+) test: +(FAIL|×) +([^ >]+\.(test|spec)\.[cm]?[jt]sx?).*/\1 \3/p' | sort -u; }
+
 failures_of() {
   # pnpm prefixes each package's output with "<dir> <script>: "; drop it, then pick the tool's own failure lines.
-  sed -E 's/^[^ ]+ (test|typecheck|e2e): //' "$1" 2>/dev/null \
-    | grep -oE '^test [^ ]+ \.\.\. FAILED|^---- [^ ]+ stdout ----|^ *(FAIL|×) .{0,160}|^ *✘ .{0,160}|error TS[0-9]+: .{0,120}|^[^ ]+\.tsx?\([0-9]+,[0-9]+\): error .{0,100}|^build-wasm: .{0,140}|^error(\[E[0-9]+\])?: .{0,140}|^ +--> [^ ]+:[0-9]+:[0-9]+' \
+  plain_log "$1" | sed -E 's/^[^ ]+ (test|typecheck|e2e): //' \
+    | grep -oE '^test [^ ]+ \.\.\. FAILED|^---- [^ ]+ stdout ----|^ *FAIL +[^ ]+\.(test|spec)\.[cm]?[jt]sx?.{0,160}|^ *× .{0,160}|^ *✘ .{0,160}|error TS[0-9]+: .{0,120}|^[^ ]+\.tsx?\([0-9]+,[0-9]+\): error .{0,100}|^build-wasm: .{0,140}|^error(\[E[0-9]+\])?: .{0,140}|^ +--> [^ ]+:[0-9]+:[0-9]+' \
     | sed -E 's/^test ([^ ]+) \.\.\. FAILED/\1/; s/^---- ([^ ]+) stdout ----/\1/; s/^ +//; s/^FAIL +//' | awk '!seen[$0]++' | head -15
 }
 
@@ -151,7 +158,7 @@ rerun_once() { # step names command...
           again+=$'\n'$fl
         fi
         files+=" $f "
-      done < <(sed -nE 's/^([^ ]+) test: +(FAIL|×) +([^ >]+\.(test|spec)\.[cm]?[jt]sx?).*/\1 \3/p' "$out/$step.log" | sort -u)
+      done < <(failed_test_files "$out/$step.log")
       rm -f "$part"
       while IFS= read -r n; do
         f=${n%% *}
