@@ -33,8 +33,8 @@ const roundTrips = (file: PackedReplies): boolean => sha256(wholeText(unpackRepl
 
 describe('every packed engine reply fixture', () => {
   it('finds the packed fixtures', () => {
-    // a count floor, so a scan that finds none cannot pass; the fixtures only grow
-    expect(fixtures.length).toBeGreaterThanOrEqual(37)
+    // a count floor, so a scan that finds none cannot pass; the fixtures only grow: 37 and the creative recordings' replies
+    expect(fixtures.length).toBeGreaterThanOrEqual(38)
     expect(fixtures.every((f) => f.path.includes('/fixtures/'))).toBe(true)
   })
 

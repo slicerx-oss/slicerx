@@ -59,6 +59,21 @@ async function wasmEngine(record: (r: Recorded) => void): Promise<EngineCall> {
   }
 }
 
+/** `engine` with every call recorded, its reply or the message of its error as it was thrown (an engine host's own words). */
+function recordingOf(engine: EngineCall, record: (r: Recorded) => void): EngineCall {
+  return async (op, request) => {
+    const req = JSON.parse(JSON.stringify(request)) as unknown
+    try {
+      const reply = await engine(op, request)
+      record({ op, request: digest(req), reply: JSON.parse(JSON.stringify(reply)) as unknown })
+      return reply
+    } catch (e) {
+      record({ op, request: digest(req), error: e instanceof Error ? e.message : String(e) })
+      throw e
+    }
+  }
+}
+
 const PAINT_LAYERS = ['color', 'seam', 'support', 'fuzzy'] as const
 
 /** The paint buffer (`format.read3mf`) as the sx-geom program gives it: per layer, [triangle, code] pairs. */
@@ -187,10 +202,11 @@ export function writeRecording(fixture: string, recorded: Record<string, Recorde
 }
 
 /**
- * The engine for this file's tests, live when built, else the recorded replies. Read `engine` inside a test or
+ * The engine for this file's tests, live when built, else the recorded replies. `live` names the live engine to record,
+ * where the code under test should run on a host of its own (the eval's wasm worker) and not the bare module. Read `engine` inside a test or
  * a hook: it is set in beforeAll. A replayed call that does not match the recording fails the test.
  */
-export function useGeomEngine(name: string): { engine: EngineCall } {
+export function useGeomEngine(name: string, opts: { live?: () => EngineCall } = {}): { engine: EngineCall } {
   const fixture = join(__dirname, 'fixtures', `${name}.json.gz`)
   const record = liveEngine && process.env['SX_GEOM_RECORD'] === '1'
   const recorded: Record<string, Recorded[]> = {}
@@ -198,7 +214,7 @@ export function useGeomEngine(name: string): { engine: EngineCall } {
   const replay = liveEngine ? undefined : replayEngine(fixture, replies)
   const out: { engine: EngineCall } = { engine: () => Promise.reject(new Error('the engine is set in beforeAll')) }
   beforeAll(async () => {
-    if (liveEngine) out.engine = await wasmEngine((r) => (recorded[testKey()] ??= []).push(r))
+    if (liveEngine) out.engine = opts.live ? recordingOf(opts.live(), (r) => (recorded[testKey()] ??= []).push(r)) : await wasmEngine((r) => (recorded[testKey()] ??= []).push(r))
     else out.engine = replay!.engine
   })
   // The replay cache (packages/cad-history) outlives a test, and a step it holds makes no engine call. Recorded replies
