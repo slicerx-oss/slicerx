@@ -279,7 +279,7 @@ export function Ribbon() {
       )
     }
     if (it.kind === 'action') {
-      return <RibbonButton key={key} icon={it.icon} size={px} label={it.label} tip={it.tip} pressed={actionPressed(it.id)} off={actionOff(it.id)} primary={it.id === 'finish' && finishPrimary} testId={it.id === 'finish' ? 'sketch-finish' : `ribbon-${it.id}`} data={it.id === 'finish' ? { 'data-action': it.id, 'data-tip-key': `${modKey()}Enter` } : { 'data-action': it.id }} onClick={() => doAction(it.id)} />
+      return <RibbonButton key={key} icon={it.icon} size={px} label={it.label} tip={it.tip} pressed={actionPressed(it.id)} off={actionOff(it.id)} primary={it.id === 'finish' && finishPrimary} testId={it.id === 'finish' ? 'sketch-finish' : `ribbon-${it.id}`} data={{ 'data-action': it.id, ...(it.id === 'finish' ? { 'data-tip-key': `${modKey()}Enter` } : {}), ...(it.demo ? { 'data-tip-demo': it.demo } : {}) }} onClick={() => doAction(it.id)} />
     }
     const pressed = it.id === 'face' && tools.some((t) => t.shelf?.menu === 'face' && t.tool !== undefined && pressedTool === t.tool)
     return (

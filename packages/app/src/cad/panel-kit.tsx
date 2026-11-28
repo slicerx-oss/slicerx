@@ -6,7 +6,7 @@
 // number's unit beside its label, the settings rows' sizes), choices that never run past the edge, messages as
 // sentences, and the action row with the primary action on the right. Probe mode for the view lives here too.
 import type { PickEvent } from '@slicerx/viewport'
-import { Block, Button, Icon, Input, Menu, MenuItem, Seg, Select, SplitButton, Steady, type IconName, type SegOption, type TipSpec } from '@slicerx/ui'
+import { Block, Button, Icon, Input, Menu, MenuItem, Seg, Select, SplitButton, Steady, tipAttrs, type IconName, type SegOption, type TipSpec } from '@slicerx/ui'
 import { VectorField, type Axis } from '@slicerx/ui/scrub'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { takePicks } from '../plate/sub-pick'
@@ -172,6 +172,8 @@ export interface ChoiceProps<V extends string> {
   ariaLabel?: string
   /** No visible label: the choices head the panel or a card, like a mode switch. */
   bare?: boolean
+  /** A tip on the visible label, for the whole choice: it shows however the options are drawn, a select included. */
+  tip?: TipSpec
   value: V
   onChange: (value: V) => void
   options: readonly ChoiceOption<V>[]
@@ -197,7 +199,7 @@ export function PointerHint({ text }: { text: string }) {
  * narrow padding when that fits, else a select. Which one
  * depends only on the width and the words, never on the value, so pressing an option moves nothing.
  */
-export function Choice<V extends string>({ id, label, ariaLabel, bare = false, value, onChange, options }: ChoiceProps<V>) {
+export function Choice<V extends string>({ id, label, ariaLabel, bare = false, tip, value, onChange, options }: ChoiceProps<V>) {
   const box = useRef<HTMLDivElement>(null)
   const probe = useRef<HTMLSpanElement>(null)
   const icons = options.length > 0 && options.every((o) => o.icon)
@@ -241,7 +243,7 @@ export function Choice<V extends string>({ id, label, ariaLabel, bare = false, v
     <div ref={box} className="tp-row tp-choice" data-wide={fit === 'select' && place !== 'stacks' ? undefined : ''} data-grow={fit === 'select' && place === 'grows' ? '' : undefined} data-fit={fit} data-bare={bare ? '' : undefined}>
       <span ref={probe} className="tp-seg-probe" aria-hidden="true" />
       {bare ? null : (
-        <span className="tp-label" id={`${id}-label`}>
+        <span className="tp-label" id={`${id}-label`} {...tipAttrs(tip)}>
           {label}
         </span>
       )}

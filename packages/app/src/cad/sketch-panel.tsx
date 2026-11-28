@@ -177,7 +177,7 @@ const RESULTS: ChoiceOption<Result>[] = [
 
 const FINISH_WITH: ChoiceOption<'extrude' | 'revolve'>[] = [
   { value: 'extrude', label: 'Extrude', tip: { title: 'Extrude', body: 'Pushes the profile straight out of the sketch plane.' } },
-  { value: 'revolve', label: 'Revolve', tip: { title: 'Revolve', body: 'Turns the profile around a line of the sketch.' } },
+  { value: 'revolve', label: 'Revolve', tip: { title: 'Revolve', body: 'Turns the profile around a line of the sketch.', demo: 'revolve' } },
 ]
 
 /** The way each family was last drawn this session, so picking the family again draws it the same way. */
