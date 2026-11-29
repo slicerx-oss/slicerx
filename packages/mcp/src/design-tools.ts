@@ -664,7 +664,7 @@ export function designTools(designs: DesignHost, files: DesignFiles, opts: Desig
 
   const edit = defineTool({
     name: 'design.edit_step',
-    version: '1.11.1',
+    version: '1.11.2',
     source: 'command',
     permission: 'slice',
     description:

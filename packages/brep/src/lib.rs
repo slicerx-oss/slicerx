@@ -163,6 +163,42 @@ fn raw_call(op: &CStr, request: &CStr) -> Result<String, String> {
 
 #[cfg(all(sx_brep_kernel, feature = "routine-probe"))]
 unsafe extern "C" {
+    fn sx_brep_flush_rule(rule: i32);
+    fn sx_brep_flush_refusals() -> u64;
+}
+
+/// Sets the rule a boolean checks a loft's curved rim lying along the other body against: 0 asks nothing, 2 (the
+/// built rule) refuses such pairs.
+/// Only a test build has the switch (the routine-probe feature); it says whether it was set.
+#[cfg(all(sx_brep_kernel, feature = "routine-probe"))]
+pub fn set_flush_rule(rule: i32) -> bool {
+    let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // SAFETY: sets a number; the lock keeps the kernel to one caller.
+    unsafe { sx_brep_flush_rule(rule) };
+    true
+}
+
+#[cfg(not(all(sx_brep_kernel, feature = "routine-probe")))]
+pub fn set_flush_rule(_rule: i32) -> bool {
+    false
+}
+
+/// How many booleans the flush-rim rule refused so far. Only a test build has the count (the routine-probe feature);
+/// any other says `None`.
+#[cfg(all(sx_brep_kernel, feature = "routine-probe"))]
+pub fn flush_refusals() -> Option<u64> {
+    let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // SAFETY: reads a counter; the lock keeps the kernel to one caller.
+    Some(unsafe { sx_brep_flush_refusals() })
+}
+
+#[cfg(not(all(sx_brep_kernel, feature = "routine-probe")))]
+pub fn flush_refusals() -> Option<u64> {
+    None
+}
+
+#[cfg(all(sx_brep_kernel, feature = "routine-probe"))]
+unsafe extern "C" {
     fn sx_brep_routine_probe() -> *mut c_char;
 }
 

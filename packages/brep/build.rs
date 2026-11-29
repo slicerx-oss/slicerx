@@ -95,9 +95,11 @@ fn main() {
         .define("SM_API_EXPORTS", None)
         .files(sources(&api))
         .file("cpp/sx_brep.cpp");
-    // tests/routines.rs, with the routine-probe feature
+    // tests/routines.rs and the flush-rim rule's test switch, with the routine-probe feature
     if std::env::var_os("CARGO_FEATURE_ROUTINE_PROBE").is_some() {
         api_build.file("cpp/routine_probe.cpp");
+        // the rule in force and its count of refusals (sx_brep::set_flush_rule, flush_refusals)
+        api_build.define("SX_BREP_FLUSH_PROBE", None);
     }
     api_build.compile("sx_brep");
     // our versions of the routines swap-routines.sh takes out build with the kernel; integrator.cpp replaces the

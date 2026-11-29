@@ -1058,7 +1058,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
   })
   const extrude = defineTool({
     name: 'geom.extrude',
-    version: '1.15.4',
+    version: '1.15.5',
     source: 'command',
     permission: 'slice',
     description:
@@ -1137,7 +1137,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
   })
   const revolve = defineTool({
     name: 'geom.revolve',
-    version: '1.11.1',
+    version: '1.11.2',
     source: 'command',
     permission: 'slice',
     description: 'Revolve closed sketch loops around an axis in their plane, up to 360 degrees and on one side of the axis, as a new body, joined to a target or cut from it: with "design" a step, else an STL.',
@@ -1196,7 +1196,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
     .describe('One loop and its frame, as revolve takes them; open: an open chain; landmarks: [x,y] matched in order')
   const loft = defineTool({
     name: 'geom.loft',
-    version: '1.15.1',
+    version: '1.15.2',
     source: 'command',
     permission: 'slice',
     description:
@@ -1259,7 +1259,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
   const twistShape = z.number().min(-3600).max(3600)
   const sweep = defineTool({
     name: 'geom.sweep',
-    version: '1.12.0',
+    version: '1.12.1',
     source: 'command',
     permission: 'slice',
     description: 'Sweep a profile along an open path (hook, handle, pipe, spout) as a body, joined or cut (must overlap the part); scale, twist_deg and end_profile taper, turn and reshape it. A hook starts inside a side wall below its top, not on an open top, and its path ends bending up into a lip. With "design" it adds a step.',
@@ -1680,7 +1680,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
   const BOOL = { union: 'union', subtract: 'difference', intersect: 'intersection' } as const
   const boolean = defineTool({
     name: 'geom.boolean',
-    version: '1.4.1',
+    version: '1.4.2',
     source: 'command',
     permission: 'slice',
     description:
@@ -2321,7 +2321,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
 
   const holeMake = defineTool({
     name: 'geom.hole',
-    version: '2.2.0',
+    version: '2.2.1',
     source: 'command',
     permission: 'slice',
     description:
