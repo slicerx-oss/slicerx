@@ -116,3 +116,43 @@ describe('a new body on the mesh keeps its faces for the next engine call', () =
     expect(second.faces.keys).toEqual([21, 22, 23, 24, 25, 26])
   })
 })
+
+// The shell answers with the voxel wall's keys when its body comes without the faces it was made with (the old way),
+// and with others when they come: a push saved on the old wall's face finds it only the old way.
+function shellEngine(oldKeys: number[]) {
+  const asked: string[] = []
+  const call = async (op: string, req: unknown) => {
+    const r = req as Req
+    asked.push(op === 'shell' ? `shell ${r['mesh']['mesh']['faces'] ? 'with faces' : 'old way'}` : op)
+    if (op === 'shell') return { mesh: { ...box, faces: { ...box.faces, keys: r['mesh']['mesh']['faces'] ? [21, 22, 23, 24, 25, 26] : oldKeys } }, report: { exact: !!r['mesh']['mesh']['faces'] } }
+    if (op === 'face.push') return { mesh: { ...box, faces: { ...box.faces, keys: [31, 32, 33, 34, 35, 36] } }, moved: { from: [0, 0, 10], to: [0, 0, 10.5] } }
+    return { mesh: box }
+  }
+  return { call, asked }
+}
+const push = (faceKey: number) => ({ op: 'face.push', at: [5, 5, 10], normal: [0, 0, 1], distanceMm: 0.5, faceKey }) as StepParams
+
+describe('a shell with steps saved on its old wall', () => {
+  it('is asked once more the old way when a later step lost its face, and that answer is kept when it does more', async () => {
+    const e = shellEngine([11, 999, 13, 14, 15, 16])
+    const r = await replayHistory(e.call, { history: history(at(IDENTITY)('box', extrude), at(IDENTITY)('shell', shell), at(IDENTITY)('push', push(999))) })
+    expect(r.status.map((s) => s.state)).toEqual(['done', 'done', 'done'])
+    expect(e.asked.filter((x) => x.startsWith('shell'))).toEqual(['shell with faces', 'shell old way'])
+  })
+
+  it('keeps the first answer and its words when the old way loses the face too', async () => {
+    const e = shellEngine([11, 12, 13, 14, 15, 16])
+    const r = await replayHistory(e.call, { history: history(at(IDENTITY)('box', extrude), at(IDENTITY)('shell', shell), at(IDENTITY)('push', push(999))) })
+    expect(r.status.map((s) => s.state)).toEqual(['done', 'done', 'broken'])
+    expect(r.status[2]!.message).toBe('Missing face; pick the face again to repair this step.')
+  })
+
+  it('keeps the first answer when the old way would break a step that was done', async () => {
+    const e = shellEngine([11, 999, 13, 14, 15, 16])
+    // the first push is on a face of the new wall, the second on the old wall's
+    const r = await replayHistory(e.call, { history: history(at(IDENTITY)('box', extrude), at(IDENTITY)('shell', shell), at(IDENTITY)('push', push(22)), at(IDENTITY)('push-2', push(999))) })
+    expect(r.status.map((s) => s.state)).toEqual(['done', 'done', 'done', 'broken'])
+    expect(r.status[3]!.message).toBe('Missing face; pick the face again to repair this step.')
+  })
+})
+

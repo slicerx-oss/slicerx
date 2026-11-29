@@ -8,7 +8,7 @@
 import type { EdgeRef, FaceFrame, MovedFace, Vec3 } from './types'
 import { withTilt } from './tilt'
 import { IDENTITY, SEED_FACE_MM, bakeMesh, direction, movedSurfaces, findByKey, findTriangle, followed, followsOf, hasFaceOn, invert, keyOfTriangle, multiply, nearestTriangle, newSlot, point, type History, type HistoryMesh, type LoftProfile, type Mat4, type PaintLayer, type PaintTexts, type PatternCopies, type PrimitiveSpec, type ReplayResult, type SkippedEdge, type Step, type StepParams, type StepStatus } from './model'
-import { facesMadeBySteps, featureSteps, madeBy } from './provenance'
+import { engineKey, facesMadeBySteps, featureSteps, madeBy } from './provenance'
 import { makesBody, placeBody, stepParts, turnedOff } from './numbering'
 import { stepSalt } from './salt'
 import { copiesLanded, repeatProblem, stepCopyMoves, stepPatternProblem } from './pattern'
@@ -444,6 +444,10 @@ interface Found {
   quiet: { step: string; why: string }[]
   /** The faces of `part` that a plan feature's steps made, as the steps before the running one left them (paint by feature). */
   featureFaces?: (feature: string, part: Pick<Flat, 'faces'>) => Set<number>
+  /** Shells asked without the faces their body was made with, as before those were sent: the voxel wall where it was one. */
+  oldWay?: ReadonlySet<string>
+  /** Shells on this replay that the faces their body was made with made exact. */
+  exactShells?: string[]
 }
 
 /**
@@ -755,12 +759,16 @@ async function runStep(engine: EngineCall, s: Step, parts: Flat[], fonts: Record
       }
       case 'shell': {
         // The open faces are found again by their keys, or by their place and normal, on the part as it is now.
-        let r: { mesh: Flat; report: { openKeys?: number[] } }
+        let r: { mesh: Flat; report: { openKeys?: number[]; exact?: boolean } }
+        // asked the old way, the body goes without the faces it was made with (Flat.madeWith)
+        const { madeWith, ...bare } = part
+        const old = !!found.oldWay?.has(s.id)
         try {
-          r = (await call('shell', { mesh: item(part), open: p.open, wallMm: p.wallMm })) as { mesh: Flat; report: { openKeys?: number[] } }
+          r = (await call('shell', { mesh: item(old ? bare : part), open: p.open, wallMm: p.wallMm })) as { mesh: Flat; report: { openKeys?: number[]; exact?: boolean } }
         } catch (err) {
           throw new Broken(engineReason(err))
         }
+        if (!old && madeWith && !part.faces && r.report.exact) (found.exactShells ??= []).push(s.id)
         const keys = r.report.openKeys ?? []
         if (keys.some((k, j) => k && k !== p.open[j]?.key)) found.keys[s.id] = { openKeys: keys }
         out[i] = keep(part, r.mesh)
@@ -1236,7 +1244,65 @@ export async function replayHistory(call: EngineCall, req: ReplayRequest, o: Rep
   }
 }
 
+/**
+ * The replay, and once more with the shells before a step that lost its face asked the old way (Found.oldWay), kept
+ * when that runs every step that ran and more: a design whose later steps were made on a shell's voxel wall keeps that
+ * wall, and a step that is refused the old way too keeps its words.
+ */
 async function replaySteps(call: EngineCall, req: ReplayRequest, o: ReplayOptions, solids: Solids, uses: (body: number) => void, era: number): Promise<ReplayResult & { before?: HistoryMesh[] }> {
+  const first = await replayWith(call, req, o, solids, uses, era, new Set())
+  const lost = first.status.findIndex((x) => x.state === 'broken' && LOST_REFERENCE.test(x.message ?? ''))
+  if (lost < 0) return withoutOldWay(first)
+  const shells = req.history.steps.slice(0, lost).filter((s) => !s.suppressed && s.params.op === 'shell' && !first.oldWay.has(s.id))
+  if (!shells.length) return withoutOldWay(first)
+  const again = await replayWith(call, req, o, solids, uses, era, new Set([...first.oldWay, ...shells.map((s) => s.id)]))
+  const better = first.status.every((x, i) => x.state !== 'done' || again.status[i]?.state === 'done') && first.status.some((x, i) => x.state === 'broken' && again.status[i]?.state === 'done')
+  return withoutOldWay(better ? again : first)
+}
+
+const withoutOldWay = ({ oldWay: _shells, ...r }: ReplayResult & { before?: HistoryMesh[]; oldWay: ReadonlySet<string> }): ReplayResult & { before?: HistoryMesh[] } => r
+
+/** What a step that lost the face or edge it was made on is refused with (replay.ts, edge.rs face_reference). */
+const LOST_REFERENCE = /Missing face|Ambiguous face|face reference|repair the reference/
+
+/**
+ * The face keys later steps saved, each with the world point it was saved at and the step's transform: a push's face,
+ * a shell's open faces, a fillet's or chamfer's edge sides (at the edge's middle), a paint seed's face.
+ */
+function savedPlaces(steps: readonly Step[]): { key: number; at: Vec3; t: Mat4 }[] {
+  const out: { key: number; at: Vec3; t: Mat4 }[] = []
+  for (const s of steps) {
+    const p = s.params
+    const add = (key: number | undefined, at: Vec3) => key && out.push({ key, at, t: s.transform })
+    if (p.op === 'face.push') add(p.faceKey, p.at)
+    else if (p.op === 'shell') for (const f of p.open) add(f.key, f.at)
+    else if (p.op === 'edge.fillet' || p.op === 'edge.chamfer') for (const e of p.edges) for (const k of e.keys ?? []) add(k, [(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, (e.a[2] + e.b[2]) / 2])
+    else if (p.op === 'paint' && p.target?.kind === 'seed') add(p.target.faceKey, p.target.point)
+  }
+  return out
+}
+
+/** The keys step `id` can make: its salt with each mesh and face number (faces.rs key), up to 8 meshes of 4,096 faces. */
+function stepKeys(id: string): Set<number> {
+  const salt = BigInt(stepSalt(id))
+  const out = new Set<number>()
+  for (let mesh = 0; mesh < 8; mesh++) for (let face = 0; face < 1 << 12; face++) out.add(engineKey(salt, mesh, face))
+  return out
+}
+
+/**
+ * Whether the shell `s` left `parts` without a face a later step saved by a key the shell made: no face of the parts
+ * has that key where the step saved it, so the key is the voxel wall's that the shell made before it read the faces
+ * its body was made with.
+ */
+function lostWall(s: Step, parts: readonly Flat[], later: readonly Step[]): boolean {
+  const away = savedPlaces(later.filter((x) => !x.suppressed)).filter((q) => !parts.some((x) => (nearestTriangle(x, q.t, q.at, q.key)?.distance ?? Infinity) <= SEED_FACE_MM))
+  if (!away.length) return false
+  const its = stepKeys(s.id)
+  return away.some((q) => its.has(q.key))
+}
+
+async function replayWith(call: EngineCall, req: ReplayRequest, o: ReplayOptions, solids: Solids, uses: (body: number) => void, era: number, oldWay: ReadonlySet<string>): Promise<ReplayResult & { before?: HistoryMesh[]; oldWay: ReadonlySet<string> }> {
   const { history } = req
   // a release since this replay began let its design go: what it makes from here is not kept
   const cacheStep: typeof remember = (key, parts, learned) => {
@@ -1245,7 +1311,7 @@ async function replaySteps(call: EngineCall, req: ReplayRequest, o: ReplayOption
   const steps = history.steps
   const status: StepStatus[] = steps.map((s) => (s.suppressed ? { state: 'suppressed' } : { state: 'skipped' }))
   const moved: Record<string, MovedFace> = {}
-  const found: Found = { keys: {}, notes: {}, copies: {}, fellBack: [], quiet: [] }
+  const found: Found = { keys: {}, notes: {}, copies: {}, fellBack: [], quiet: [], oldWay }
   // Pushes whose face went through the part.
   let gone = new Set<string>()
   // Keys after each step; a step's key covers everything that can change its result. The face and edge keys a replay
@@ -1261,6 +1327,8 @@ async function replaySteps(call: EngineCall, req: ReplayRequest, o: ReplayOption
   const byFeature = (s: Step, i: number): string[] | 0 => (s.params.op === 'paint' && s.params.target?.kind === 'feature' ? [...featureSteps(effective.slice(0, i), s.params.target.feature)].sort() : 0)
   effective.forEach((s, i) => {
     k = hash(k, s.suppressed ? `-${s.id}` : JSON.stringify([s.part, s.transform, unkeyed(s.params), s.params.op === 'shape.extrude' && s.params.font ? fontDigest(req.fonts?.[s.params.font]) : 0, s.params.op === 'edge.fillet' || s.params.op === 'edge.chamfer' ? (s.follow ?? 0) : 0, byFeature(s, i)]))
+    // a shell asked the old way makes another result
+    if (oldWay.has(s.id)) k = hash(k, 'old way')
     keys.push(k)
   })
   // a paint by feature reads which step made each face from the parts after every step before it: a replay that
@@ -1306,6 +1374,12 @@ async function replaySteps(call: EngineCall, req: ReplayRequest, o: ReplayOption
       break
     }
   }
+  // a shell kept from an earlier replay is held to the same rule as one run now
+  for (let j = 0; j < start; j++) {
+    const s = effective[j]!
+    const kept = !s.suppressed && s.params.op === 'shell' && !oldWay.has(s.id) ? cache.get(keys[j]!) : undefined
+    if (kept && lostWall(s, kept, effective.slice(j + 1))) return replayWith(call, req, o, solids, uses, era, new Set([...oldWay, s.id]))
+  }
   cacheStep(baseKey, history.base.map(flat), { gone: new Set(), moved: {}, found: { keys: {}, notes: {}, copies: {}, fellBack: [], quiet: [] }, ran: {} })
   const fonts = req.fonts ?? {}
   // a join or cut that missed, with the box its shape filled: its sentence says where, once the parts are meshes
@@ -1333,6 +1407,11 @@ async function replaySteps(call: EngineCall, req: ReplayRequest, o: ReplayOption
     try {
       const on = stepParts(s, { parts, numbered })
       const out = s.params.op === 'pattern' ? await patternStep(call, s, effective.slice(0, i), on.parts, fonts, moved, gone, found, req.exact, solids, !!history.exact) : await runStep(call, s, on.parts, fonts, moved, gone, found, req.exact, solids, !!history.exact)
+      // an exact shell under later steps saved on its voxel wall: a key the shell made that names no face where the step
+      // saved it is the old wall's, so the shell goes the old way, and the replay with it
+      if (found.exactShells?.includes(s.id)) {
+        if (lostWall(s, out, effective.slice(i + 1))) return replayWith(call, req, o, solids, uses, era, new Set([...oldWay, s.id]))
+      }
       ;({ parts, numbered } = on.after(out))
       if (lastByFeature > i) after.push(parts.map(keyedOnly))
       status[i] = doneStatus(found, s.id)
@@ -1362,7 +1441,7 @@ async function replaySteps(call: EngineCall, req: ReplayRequest, o: ReplayOption
   }
   const made = madeAfter(steps, keys, status, parts)
   // the solids stay in the cache here: the caller gets meshes, and a project or an undo step never holds one
-  return { parts: parts.map(meshOnly), status, moved, ...(Object.keys(found.keys).length ? { found: found.keys } : {}), ...(made ? { madeBy: made } : {}), ...(before ? { before: before.map(meshOnly) } : {}), ...(found.fellBack.length ? { exactFellBack: found.fellBack } : {}), ...(found.quiet.length ? { exactLoftsQuiet: found.quiet } : {}), ...(req.exact || req.exactLofts ? { meshParts: meshIndices } : {}) }
+  return { oldWay, parts: parts.map(meshOnly), status, moved, ...(Object.keys(found.keys).length ? { found: found.keys } : {}), ...(made ? { madeBy: made } : {}), ...(before ? { before: before.map(meshOnly) } : {}), ...(found.fellBack.length ? { exactFellBack: found.fellBack } : {}), ...(found.quiet.length ? { exactLoftsQuiet: found.quiet } : {}), ...(req.exact || req.exactLofts ? { meshParts: meshIndices } : {}) }
 }
 
 /** A part with its faces' keys for madeBy: a kept body not tessellated has its keys alone. */
