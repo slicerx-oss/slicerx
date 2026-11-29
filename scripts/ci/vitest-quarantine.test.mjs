@@ -70,6 +70,24 @@ test('the reporter writes retried tests to SX_FLAKY_OUT and failed ones to SX_FA
   assert.equal(readFileSync(join(dir, 'failed.txt'), 'utf8'), 'test/plate.test.ts > slices\n')
 })
 
+test('the reporter says why a test that passed on a retry failed its first try', () => {
+  const lines = []
+  const log = console.log
+  console.log = (line) => lines.push(String(line))
+  try {
+    const mod = testModule('test/plate.test.ts')
+    const reporter = new FlakyReporter()
+    // a passed result keeps the errors of the tries before it, as vitest reports them
+    const error = { message: 'expected false to be true // Object.is equality\n\n- Expected\n+ Received', stack: 'AssertionError: expected false to be true // Object.is equality\n    at test/plate.test.ts:81:38' }
+    reporter.onTestCaseResult({ ...testCase('keeps bodies', mod), diagnostic: () => ({ retryCount: 1 }), result: () => ({ state: 'passed', errors: [error] }) })
+    reporter.onTestRunEnd([mod], [], 'passed')
+  } finally {
+    console.log = log
+  }
+  assert.ok(lines.includes('::warning title=Flaky test (passed on retry)::test/plate.test.ts > keeps bodies: expected false to be true // Object.is equality'), lines.join('\n'))
+  assert.ok(lines.some((l) => l.includes('failed try of test/plate.test.ts > keeps bodies:') && l.includes('at test/plate.test.ts:81:38')), lines.join('\n'))
+})
+
 // A temporary FLAKY_DIR with the given entry files, and flaky-check.sh run against it.
 function lists(entries) {
   const dir = mkdtempSync(join(tmpdir(), 'vq-lists-')).replaceAll('\\', '/')
