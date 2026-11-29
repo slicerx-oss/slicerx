@@ -6,7 +6,7 @@
 // common with a tool that matches the rim or sits 0.002 to 0.02 mm across inside or outside it, sunk into the end,
 // run through it from outside, or started a hair off it. The kernel's boolean faults on some of these and answers
 // others wrong with no error, so the wrapper refuses a loft's curved rim lying within 0.002 mm along the other body
-// (flush_rim, sx_brep.cpp) before it is asked.
+// (flush_rim, sx_brep.cpp) before it is asked, and checks the kernel's answer near a loft's end (the loft-end guards).
 //
 // Every case runs in a process of its own, so a fault is counted rather than ending the run, and one that runs past
 // CASE_SECS is ended and counted as a hang. An answer is held against the mesh path's answer for the same operation
@@ -457,11 +457,16 @@ fn one(i: usize) {
         }
     };
     let before = sx_brep::flush_refusals().unwrap_or(0);
+    let guarded = sx_brep::guard_refusals().unwrap_or(0);
     let got = run(c, &body, z0, shape, w, h, 0.0);
     let ruled = sx_brep::flush_refusals().unwrap_or(0) > before;
+    let by = if ruled {
+        1
+    } else {
+        2 * u8::from(sx_brep::guard_refusals().unwrap_or(0) > guarded)
+    };
     println!(
-        "FLUSHGOT {i} {} {}",
-        u8::from(ruled),
+        "FLUSHGOT {i} {by} {}",
         got.as_ref()
             .map_or_else(|e| format!("refused {e}"), |(v, _)| format!("{v}"))
     );
@@ -486,6 +491,8 @@ enum Outcome {
     NoBody,
     /// the rule refused it
     Ruled,
+    /// the loft-end guards refused the kernel's answer (the guards in `sx_brep.cpp`)
+    Guarded,
     /// the kernel refused it
     Refused,
     Right,
@@ -512,8 +519,10 @@ fn outcome(out: &str, ok: bool) -> (Outcome, String) {
     };
     let got: Vec<&str> = got.splitn(3, ' ').collect();
     let text = got.get(2).copied().unwrap_or_default().to_owned();
-    if got.get(1) == Some(&"1") {
-        return (Outcome::Ruled, text);
+    match got.get(1) {
+        Some(&"1") => return (Outcome::Ruled, text),
+        Some(&"2") => return (Outcome::Guarded, text),
+        _ => {}
     }
     let Ok(v) = text.parse::<f64>() else {
         return (Outcome::Refused, text);
@@ -603,7 +612,7 @@ fn flush_rims_neither_crash_nor_answer_wrong() {
     }
     let count = |k: Outcome| results.iter().flatten().filter(|r| r.0 == k).count();
     println!(
-        "flush rims, rule {}: {} cases: crash {}, hang {}, wrong {}, right {}, unheld {}, refused by the kernel {}, refused by the rule {}, no body {}",
+        "flush rims, rule {}: {} cases: crash {}, hang {}, wrong {}, right {}, unheld {}, refused by the kernel {}, refused by the rule {}, refused by the guards {}, no body {}",
         rule.as_deref().unwrap_or("as built"),
         picked.len(),
         count(Outcome::Crash),
@@ -613,6 +622,7 @@ fn flush_rims_neither_crash_nor_answer_wrong() {
         count(Outcome::Unheld),
         count(Outcome::Refused),
         count(Outcome::Ruled),
+        count(Outcome::Guarded),
         count(Outcome::NoBody)
     );
     if rule.is_none() {
@@ -1007,11 +1017,16 @@ fn near_one(i: usize) {
         Err(e) => return println!("NEARBODY {i} {e}"),
     };
     let before = sx_brep::flush_refusals().unwrap_or(0);
+    let guarded = sx_brep::guard_refusals().unwrap_or(0);
     let got = near_run(c, &body, c.off);
     let ruled = sx_brep::flush_refusals().unwrap_or(0) > before;
+    let by = if ruled {
+        1
+    } else {
+        2 * u8::from(sx_brep::guard_refusals().unwrap_or(0) > guarded)
+    };
     println!(
-        "NEARGOT {i} {} {}",
-        u8::from(ruled),
+        "NEARGOT {i} {by} {}",
         got.as_ref()
             .map_or_else(|e| format!("refused {e}"), |(v, _)| v.to_string())
     );
@@ -1053,8 +1068,10 @@ fn near_outcome(c: Near, out: &str, ok: bool) -> (Outcome, String) {
     let held: Vec<&str> = held.split(' ').collect();
     let got: Vec<&str> = got.splitn(3, ' ').collect();
     let text = got.get(2).copied().unwrap_or_default().to_owned();
-    if got.get(1) == Some(&"1") {
-        return (Outcome::Ruled, text);
+    match got.get(1) {
+        Some(&"1") => return (Outcome::Ruled, text),
+        Some(&"2") => return (Outcome::Guarded, text),
+        _ => {}
     }
     let Ok(v) = text.parse::<f64>() else {
         return (Outcome::Refused, text);
@@ -1166,7 +1183,7 @@ fn near_faces_neither_crash_nor_answer_wrong() {
     }
     let count = |k: Outcome| results.iter().filter(|r| r.0 == k).count();
     println!(
-        "near faces, rule {}: {} cases: crash {}, hang {}, wrong {}, snapped {}, off the kernel's own runs but within the mesh {}, right {}, unheld {}, refused by the kernel {}, refused by the rule {}, no body {}",
+        "near faces, rule {}: {} cases: crash {}, hang {}, wrong {}, snapped {}, off the kernel's own runs but within the mesh {}, right {}, unheld {}, refused by the kernel {}, refused by the rule {}, refused by the guards {}, no body {}",
         rule.as_deref().unwrap_or("as built"),
         picked.len(),
         count(Outcome::Crash),
@@ -1178,6 +1195,7 @@ fn near_faces_neither_crash_nor_answer_wrong() {
         count(Outcome::Unheld),
         count(Outcome::Refused),
         count(Outcome::Ruled),
+        count(Outcome::Guarded),
         count(Outcome::NoBody)
     );
     if rule.is_none() {
@@ -1480,4 +1498,568 @@ fn quadrature_agrees_with_the_mesh_path_where_both_finish() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+// --- the loft-end guards: a closed wrong answer near a loft's end is refused
+
+/// what a boolean refused for a rim says, and what one refused by the loft-end guards says (`sx_brep.cpp`)
+const RULE_WORDS: &str = "This lines up exactly with the edge of a lofted end, which the exact solid can't do yet. Draw it a little larger or smaller across than the end.";
+const GUARD_WORDS: &str = "The exact solid's answer for this step doesn't add up, so it wasn't used. Try the shape a little larger, smaller or moved; on a lofted end no size is sure to work.";
+const GUARD_CASE: &str = "SX_GUARD_CASE";
+/// the guards a case's process runs with (`sx_brep::set_loft_guards`): 1 the volume interval, 2 the tool's points, 4 the
+/// rule's words on a rim
+const GUARD_SET: &str = "SX_GUARD_SET";
+
+/// a case near a loft's end: a ruled loft whose end is drawn w by h at z 0 and flares to 1.3 w by 0.9 h at z w / 2, a
+/// tool drawn on one end (an ellipse, or a circle when its sizes are equal), and the operation
+#[derive(Clone, Copy, Debug)]
+struct Guarded {
+    /// what the kernel answers without the guards
+    what: &'static str,
+    loft: (f64, f64),
+    /// the tool on the flared end, else on the drawn one
+    flared: bool,
+    tool: (f64, f64),
+    op: &'static str,
+    /// the right answer, from the end's mesh sliced and each slice clipped to the tool's exact outline, and how far an
+    /// answer may be from it, mm3
+    right: (f64, f64),
+    /// a guard that refuses it alone (1 or 2)
+    by: i32,
+}
+
+/// one of each kind of wrong answer the kernel gave on the large lofts and with tools of another shape than the end
+const GUARDED: [Guarded; 7] = [
+    Guarded {
+        what: "a cut that leaves no body",
+        loft: (200.0, 40.0),
+        flared: false,
+        tool: (199.9, 39.9),
+        op: "cut",
+        right: (666_075.589, 3.5),
+        by: 1,
+    },
+    Guarded {
+        what: "a common that is the whole loft",
+        loft: (200.0, 40.0),
+        flared: false,
+        tool: (199.9, 39.9),
+        op: "common",
+        right: (18_792.919, 1.735),
+        by: 1,
+    },
+    Guarded {
+        what: "a common that is the whole loft",
+        loft: (400.0, 80.0),
+        flared: true,
+        tool: (520.02, 72.02),
+        op: "common",
+        right: (88_113.873, 11.835),
+        by: 1,
+    },
+    Guarded {
+        what: "a union from outside the end that leaves the loft as it was",
+        loft: (200.0, 40.0),
+        flared: true,
+        tool: (260.1, 36.1),
+        op: "through",
+        right: (685_052.060, 1.809),
+        by: 2,
+    },
+    Guarded {
+        what: "a union sunk into the end that drops the tool",
+        loft: (200.0, 40.0),
+        flared: true,
+        tool: (259.95, 259.95),
+        op: "sink",
+        right: (844_543.213, 1.809),
+        by: 2,
+    },
+    Guarded {
+        what: "a union from outside the end that comes out short",
+        loft: (400.0, 80.0),
+        flared: false,
+        tool: (80.02, 80.02),
+        op: "through",
+        right: (5_478_990.581, 11.591),
+        by: 2,
+    },
+    Guarded {
+        what: "a join a hair into the end that comes out short",
+        loft: (400.0, 80.0),
+        flared: false,
+        tool: (399.9, 399.9),
+        op: "hairjoin",
+        right: (5_780_233.569, 11.591),
+        by: 2,
+    },
+];
+
+/// the case's loft, and the frame of the end its tool is on, facing into the loft
+fn guarded_body(c: Guarded) -> Result<(Value, Value), String> {
+    let (w, h) = c.loft;
+    let shape = if (w - h).abs() < 1e-12 {
+        Shape::Circle
+    } else {
+        Shape::Ellipse
+    };
+    let ps = [
+        level(0.0, &section_loop(shape, w, h)),
+        level(w / 2.0, &section_loop(shape, w * 1.3, h * 0.9)),
+    ];
+    let r = call(
+        "sketch.loft",
+        &json!({ "profiles": ps, "smooth": false, "operation": "new", "exact": true, "keySalt": 5 }),
+    )?;
+    if r["body"].is_null() {
+        return Err(format!("no exact loft: {}", r["exact"]));
+    }
+    let (z, s) = if c.flared { (w / 2.0, -1.0) } else { (0.0, 1.0) };
+    Ok((
+        r["body"].clone(),
+        json!({ "origin": [0, 0, z], "normal": [0, 0, s], "u": [1, 0, 0], "v": [0, s, 0] }),
+    ))
+}
+
+/// the case's answer, a volume, or its refusal
+fn guarded_run(c: Guarded) -> Result<f64, String> {
+    let (body, frame) = guarded_body(c)?;
+    let shape = if (c.tool.0 - c.tool.1).abs() < 1e-12 {
+        Shape::Circle
+    } else {
+        Shape::Ellipse
+    };
+    let polygons = outline(shape, c.tool.0, c.tool.1);
+    // the boolean and the tool's span along the end's inward normal
+    let (op, from, to) = match c.op {
+        "join" => ("union", 0.0, DEPTH),
+        "hairjoin" => ("union", 1e-4, DEPTH),
+        "stack" => ("union", -DEPTH, 0.0),
+        "sink" => ("union", -DEPTH, PAST),
+        "through" => ("union", -PAST, DEPTH),
+        "cut" => ("difference", 0.0, DEPTH),
+        _ => ("intersection", 0.0, DEPTH),
+    };
+    let made = if c.op.ends_with("join") {
+        call(
+            "brep.extrude",
+            &json!({ "target": body, "operation": "join", "frame": frame, "polygons": polygons, "fromMm": from, "toMm": to }),
+        )?
+    } else {
+        let tool = call(
+            "brep.extrude",
+            &json!({ "operation": "new", "frame": frame, "polygons": polygons, "fromMm": from, "toMm": to }),
+        )?["body"]
+            .clone();
+        call("brep.boolean", &json!({ "a": body, "b": tool, "op": op }))?
+    };
+    if !made["error"].is_null() {
+        return Err(made["error"].to_string());
+    }
+    match (made["body"].is_null(), c.op.ends_with("join")) {
+        // a join the body already holds answers with no body: the body as it was
+        (true, true) => volume(&body),
+        (true, false) => Ok(0.0),
+        _ => volume(&made["body"]),
+    }
+}
+
+#[test]
+fn guarded_one_case() {
+    let Some(i) = std::env::var(GUARD_CASE)
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    else {
+        return;
+    };
+    if let Some(set) = std::env::var(GUARD_SET).ok().and_then(|v| v.parse::<i32>().ok()) {
+        assert!(
+            sx_brep::set_loft_guards(set),
+            "this build has no loft-end guard switch"
+        );
+    }
+    let got = guarded_run(GUARDED[i]);
+    println!(
+        "GUARDGOT {}",
+        got.map_or_else(|e| format!("refused {e}"), |v| v.to_string())
+    );
+}
+
+/// case i's answer in a process of its own, with the guards in `set` (none: as built)
+fn guarded_in_process(i: usize, set: Option<i32>) -> String {
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    cmd.args(["--exact", "guarded_one_case", "--nocapture", "--test-threads=1"])
+        .env(GUARD_CASE, i.to_string())
+        .env("RAYON_NUM_THREADS", "1");
+    if let Some(s) = set {
+        cmd.env(GUARD_SET, s.to_string());
+    }
+    let Some((out, ok)) = run_for(cmd, CASE_SECS) else {
+        return "hang".into();
+    };
+    out.lines()
+        .find_map(|l| l.find("GUARDGOT ").map(|at| l[at + 9..].to_owned()))
+        .unwrap_or_else(|| if ok { "no answer".into() } else { "crash".into() })
+}
+
+// Each kind of closed wrong answer the kernel gave near a loft's end, on 200 and 400 mm lofts with elliptical ends:
+// with the guards it is refused in the guards' words. Where the test build has the guards' switch (the routine-probe
+// feature), each case also shows that the kernel's answer without the guards is wrong against its right answer, and
+// that the guard named for it refuses it alone. None of these tools lies within 0.005 mm of the end's rim, so none
+// gets the rule's words.
+#[test]
+fn closed_wrong_answers_near_a_loft_end_are_refused() {
+    if std::env::var_os(GUARD_CASE).is_some() {
+        return;
+    }
+    let probe = sx_brep::guard_refusals().is_some();
+    let mut bad = vec![];
+    for (i, c) in GUARDED.iter().enumerate() {
+        let name = format!(
+            "{} ({}x{} loft, {} end, {}x{} {})",
+            c.what,
+            c.loft.0,
+            c.loft.1,
+            if c.flared { "flared" } else { "drawn" },
+            c.tool.0,
+            c.tool.1,
+            c.op
+        );
+        let built = guarded_in_process(i, None);
+        if !built.contains(GUARD_WORDS) {
+            bad.push(format!("{name}: as built {built}"));
+        }
+        if !probe {
+            continue;
+        }
+        let raw = guarded_in_process(i, Some(0));
+        match raw.parse::<f64>() {
+            Ok(v) if (v - c.right.0).abs() > c.right.1 => {}
+            _ => bad.push(format!("{name}: without the guards {raw}, not the wrong answer it was measured to give (right {} within {})", c.right.0, c.right.1)),
+        }
+        let alone = guarded_in_process(i, Some(c.by));
+        if !alone.contains(GUARD_WORDS) {
+            bad.push(format!("{name}: guard {} alone {alone}", c.by));
+        }
+    }
+    if !probe {
+        eprintln!("without the routine-probe feature only the built guards are checked");
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+// --- every wrong answer the sweeps measured near a loft's end, and a sample of right ones
+
+/// a tool started `from` mm into a loft's end, to DEPTH: the joins that came out short with no error
+#[derive(Clone, Copy, Debug)]
+struct Start {
+    body: Body,
+    top: bool,
+    fit: (&'static str, f64),
+    op: Op,
+    from: f64,
+}
+
+const STARTS: [f64; 8] = [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0];
+
+fn start_cases() -> Vec<Start> {
+    let mut out = vec![];
+    for smooth in [false, true] {
+        for n in [2, 3] {
+            for shape in [Shape::Circle, Shape::Ellipse, Shape::Rounded] {
+                for sc in [(1.3, 0.9), (0.8, 0.8)] {
+                    for top in [false, true] {
+                        for fit in [FITS[0], FITS[7], FITS[8]] {
+                            for start in STARTS {
+                                for op in [Op::Join, Op::Cut] {
+                                    out.push(Start {
+                                        body: Body::Loft(smooth, n, shape, sc),
+                                        top,
+                                        fit,
+                                        op,
+                                        from: start,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+impl Start {
+    fn name(self) -> String {
+        let end = if self.top { "top" } else { "bottom" };
+        format!(
+            "{}\t{end}\t{}\t{:?}\t{}",
+            self.body.name(),
+            self.fit.0,
+            self.op,
+            self.from
+        )
+    }
+
+    /// its answer: the loft and the tool united or cut
+    fn run(self) -> Result<f64, String> {
+        let Body::Loft(_, n, shape, (sx, sy)) = self.body else {
+            unreachable!()
+        };
+        let body = self.body.make()?.0;
+        let (w, h) = shape.size();
+        let (z, nz, ew, eh) = match (self.top, n) {
+            (false, _) => (0.0, 1.0, w, h),
+            (true, 2) => (10.0, -1.0, w * sx, h * sy),
+            (true, _) => (20.0, -1.0, w * 0.8, h * 0.8),
+        };
+        let frame = json!({ "origin": [0, 0, z], "normal": [0, 0, nz], "u": [1, 0, 0], "v": [0, nz, 0] });
+        let polygons = outline(shape, ew + self.fit.1, eh + self.fit.1);
+        let tool = call(
+            "brep.extrude",
+            &json!({ "operation": "new", "frame": frame, "polygons": polygons, "fromMm": self.from, "toMm": DEPTH }),
+        )?["body"]
+            .clone();
+        let op = if matches!(self.op, Op::Join) {
+            "union"
+        } else {
+            "difference"
+        };
+        volume(&call("brep.boolean", &json!({ "a": body, "b": tool, "op": op }))?["body"])
+    }
+}
+
+/// a large-loft key, e400x80|end1|521:73|join: the loft's drawn end (c for a circle), the end the tool is on, the
+/// tool's size across and the operation
+fn large_case(key: &str) -> Option<Guarded> {
+    let f: Vec<&str> = key.split('|').collect();
+    let size = |s: &str| -> Option<(f64, f64)> {
+        let (a, b) = s.split_once(':')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    };
+    let loft = if let Some(d) = f.first()?.strip_prefix('c') {
+        let d: f64 = d.parse().ok()?;
+        (d, d)
+    } else {
+        let (w, h) = f.first()?.strip_prefix('e')?.split_once('x')?;
+        (w.parse().ok()?, h.parse().ok()?)
+    };
+    let op = match *f.get(3)? {
+        "join" => "join",
+        "stack" => "stack",
+        "cut" => "cut",
+        "common" => "common",
+        "sink" => "sink",
+        "through" => "through",
+        "hairjoin" => "hairjoin",
+        _ => return None,
+    };
+    Some(Guarded {
+        what: "",
+        loft,
+        flared: *f.get(1)? == "end1",
+        tool: size(f.get(2)?)?,
+        op,
+        right: (0.0, 0.0),
+        by: 0,
+    })
+}
+
+/// a keyed case's answer in this process
+fn keyed_run(kind: &str, key: &str) -> Result<f64, String> {
+    let tabbed = key.replace('|', "\t");
+    match kind {
+        "L" | "X" => guarded_run(large_case(key).ok_or_else(|| format!("no such case {key}"))?),
+        "F" => {
+            let c = cases_in(true)
+                .into_iter()
+                .find(|c| format!("{}\t{}\t{:?}", c.body.name(), c.fit.0, c.op) == tabbed)
+                .ok_or_else(|| format!("no such case {key}"))?;
+            let (body, z0, shape, w, h) = c.body.make()?;
+            run(c, &body, z0, shape, w, h, 0.0).map(|r| r.0)
+        }
+        "N" => {
+            let c = near_cases_in(true)
+                .into_iter()
+                .find(|c| c.name() == tabbed)
+                .ok_or_else(|| format!("no such case {key}"))?;
+            near_run(c, &near_body(c)?, c.off).map(|r| r.0)
+        }
+        "S" => start_cases()
+            .into_iter()
+            .find(|c| c.name() == tabbed)
+            .ok_or_else(|| format!("no such case {key}"))?
+            .run(),
+        _ => Err(format!("no such kind {kind}")),
+    }
+}
+
+const KEYED_CASE: &str = "SX_KEYED_CASE";
+
+#[test]
+fn keyed_one_case() {
+    let Ok(case) = std::env::var(KEYED_CASE) else {
+        return;
+    };
+    let (kind, key) = case.split_once(' ').unwrap();
+    if let Some(rule) = std::env::var(RULE).ok().and_then(|r| r.parse::<i32>().ok()) {
+        assert!(
+            sx_brep::set_flush_rule(rule),
+            "this build has no flush-rim switch"
+        );
+    }
+    if let Some(set) = std::env::var(GUARD_SET).ok().and_then(|v| v.parse::<i32>().ok()) {
+        assert!(
+            sx_brep::set_loft_guards(set),
+            "this build has no loft-end guard switch"
+        );
+    }
+    println!(
+        "KEYEDGOT {}",
+        keyed_run(kind, key).map_or_else(|e| format!("refused {e}"), |v| v.to_string())
+    );
+}
+
+/// a keyed case's answer in a process of its own, under `rule` and the guards in `set` (none: as built)
+fn keyed_in_process(kind: &str, key: &str, rule: Option<i32>, set: Option<i32>) -> String {
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    cmd.args(["--exact", "keyed_one_case", "--nocapture", "--test-threads=1"])
+        .env(KEYED_CASE, format!("{kind} {key}"))
+        .env("RAYON_NUM_THREADS", "1");
+    if let Some(r) = rule {
+        cmd.env(RULE, r.to_string());
+    }
+    if let Some(s) = set {
+        cmd.env(GUARD_SET, s.to_string());
+    }
+    let Some((out, ok)) = run_for(cmd, CASE_SECS) else {
+        return "hang".into();
+    };
+    out.lines()
+        .find_map(|l| l.find("KEYEDGOT ").map(|at| l[at + 9..].to_owned()))
+        .unwrap_or_else(|| if ok { "no answer".into() } else { "crash".into() })
+}
+
+/// the fixture's rows of one sort (wrong or right), as their fields after the sort
+fn guard_rows(sort: &str) -> Vec<Vec<String>> {
+    include_str!("fixtures/loft-end-guard.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split('\t').map(str::to_owned).collect::<Vec<_>>())
+        .filter(|f| f[0] == sort)
+        .map(|f| f[1..].to_vec())
+        .collect()
+}
+
+/// runs `check` on each row, six processes at a time, and gathers what it says is wrong
+fn each_row(rows: &[Vec<String>], check: impl Fn(&[String]) -> Vec<String> + Sync) -> Vec<String> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let bad = std::sync::Mutex::new(vec![]);
+    std::thread::scope(|s| {
+        for _ in 0..6 {
+            s.spawn(|| {
+                loop {
+                    let j = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(row) = rows.get(j) else { break };
+                    let found = check(row);
+                    bad.lock().unwrap().extend(found);
+                }
+            });
+        }
+    });
+    let mut bad = bad.into_inner().unwrap();
+    bad.sort();
+    bad
+}
+
+/// whether a refusal is the rule's or the guards' (the kernel's own words, an answer, a crash or a hang are not)
+fn refused_for_the_end(got: &str) -> bool {
+    got.starts_with("refused") && (got.contains(RULE_WORDS) || got.contains(GUARD_WORDS))
+}
+
+// All 120 wrong answers the sweeps measured near a loft's end (19 on large lofts, 9 with tools of another shape than
+// the end, 43 flush on the end, 38 a hair off it, 11 started into it), each a case of its own: as built, every one is
+// refused in the rule's or the guards' words, except the near case in KNOWN_OPEN, a rectangle loft's end with only
+// straight edges, which no guard looks at. Where the test build has the switches (the routine-probe feature), each
+// also gives its measured wrong answer without the rule and the guards, and is refused by the guard named for it alone.
+#[test]
+fn every_measured_wrong_answer_near_a_loft_end_is_refused() {
+    if std::env::var_os(KEYED_CASE).is_some() {
+        return;
+    }
+    let probe = sx_brep::guard_refusals().is_some();
+    let rows = guard_rows("wrong");
+    assert_eq!(rows.len(), 120, "the fixture's wrong rows");
+    let bad = each_row(&rows, |f| {
+        let (kind, key) = (f[0].as_str(), f[1].as_str());
+        let mut bad = vec![];
+        let open = kind == "N" && KNOWN_OPEN.contains(&key.replace('|', "\t").as_str());
+        let built = keyed_in_process(kind, key, None, None);
+        if !open && !refused_for_the_end(&built) {
+            bad.push(format!("{kind} {key}: as built {built}"));
+        }
+        if !probe {
+            return bad;
+        }
+        let (kernel, right): (f64, f64) = (f[2].parse().unwrap(), f[3].parse().unwrap());
+        let raw = keyed_in_process(kind, key, Some(0), Some(0));
+        match raw.parse::<f64>() {
+            Ok(v) if (v - right).abs() > 0.5 * (kernel - right).abs() => {}
+            _ => bad.push(format!(
+                "{kind} {key}: without the rule and the guards {raw}, measured {kernel}, right {right}"
+            )),
+        }
+        let alone: &[i32] = match f[4].as_str() {
+            "interval" => &[1],
+            "points" => &[2],
+            "both" => &[1, 2],
+            _ => &[],
+        };
+        for &g in alone {
+            let got = keyed_in_process(kind, key, Some(0), Some(g));
+            if !got.contains(GUARD_WORDS) {
+                bad.push(format!("{kind} {key}: guard {g} alone {got}"));
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{} of 120:\n{}", bad.len(), bad.join("\n"));
+}
+
+// A sample of 60 right answers near a loft's end, 12 of each kind, drawn from the 5881 the sweeps measured right: the
+// guards refuse none, and an answer they pass is the kernel's own (to 1e-9 of its volume). Without the routine-probe
+// feature the rule may refuse one at the rim, as it does on any build; with it the rule is off, as in the sweeps.
+#[test]
+fn right_answers_near_a_loft_end_pass_the_guards() {
+    if std::env::var_os(KEYED_CASE).is_some() {
+        return;
+    }
+    let probe = sx_brep::guard_refusals().is_some();
+    let rows = guard_rows("right");
+    assert_eq!(rows.len(), 60, "the fixture's right rows");
+    let bad = each_row(&rows, |f| {
+        let (kind, key) = (f[0].as_str(), f[1].as_str());
+        if !probe {
+            let got = keyed_in_process(kind, key, None, None);
+            return if got.parse::<f64>().is_ok() || got.contains(RULE_WORDS) {
+                vec![]
+            } else {
+                vec![format!("{kind} {key}: as built {got}")]
+            };
+        }
+        let on = keyed_in_process(kind, key, Some(0), None);
+        let off = keyed_in_process(kind, key, Some(0), Some(0));
+        // a run with the guards can differ from one without in the last digits of the volume read back
+        let same = match (on.parse::<f64>(), off.parse::<f64>()) {
+            (Ok(a), Ok(b)) => (a - b).abs() <= 1e-9 * b.abs().max(1.0),
+            _ => false,
+        };
+        if same {
+            vec![]
+        } else {
+            vec![format!("{kind} {key}: with the guards {on}, without {off}")]
+        }
+    });
+    assert!(bad.is_empty(), "{} of 60:\n{}", bad.len(), bad.join("\n"));
 }

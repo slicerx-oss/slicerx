@@ -663,7 +663,7 @@ void clear_merge_keys(SmBrep* a, SmBrep* b)
 // as one edge, too far for them to be one. So a pair whose rim lies within kRimMm is refused before the kernel is
 // asked (flush_rim); the cases are in packages/geom/tests/exact_flush_cap.rs. Other tool faces within the kernel's
 // contact tolerance of an end face are not refused: the answer may come out as if they touched, as it does on any
-// body.
+// body. Wrong answers further from the rim are caught after the kernel answers (the loft-end guards, below).
 //
 // rule: 0 asks nothing (tests only), 2 refuses such pairs
 const int kFlushRule = 2;
@@ -681,9 +681,13 @@ unsigned long long flush_refusals = 0;
 const int kRimSamples = 16;
 // how near the other body a rim must lie along its whole length to be refused before the kernel is asked, mm. A loft's
 // rim was measured up to 1.26e-3 mm off its circle or ellipse (exact_flush_cap.rs), so 0.002 keeps a margin over
-// that stray. Every case that faulted in the sweeps lies within it, and the kernel answers right on most cases
-// between 0.002 and 0.005
+// that stray. Every case that faulted in the sweeps lies within it; the kernel answers right on most cases between
+// 0.002 and 0.005, so those go to the kernel and its answer is checked (the loft-end guards)
 const double kRimMm = 0.002;
+// the band that says a flat face has a drawn rim at all, mm: half of the 0.01 mm a loft promises to stay within of
+// its drawing (sx_brep::DRAWN_MM), which stays below a tool drawn 0.01 mm off the rim
+const double kRimBandMm = 0.005;
+
 // points along each edge of a loop, kRimSamples spans apart
 std::vector<SmPoint3d> rim_points(SmLoop* l)
 {
@@ -790,17 +794,182 @@ bool flush_rim(SmBrep* a, SmBrep* b, int rule)
     return rule >= 2 && (rim_on(a, b, kRimMm) || rim_on(b, a, kRimMm));
 }
 
+// --- checking the kernel's answer near a loft's end
+
+// Near a loft's curved end the kernel can also answer a wrong solid that is closed, with no error: a cut that leaves no
+// body, a common that is the whole loft, a union that drops part or all of the tool. So where a flat face of either
+// body has a drawn rim and comes within kGuardGapMm of the other body's box (g_loft_end_near), each answer is checked
+// two ways before it is taken: its volume against what the inputs' volumes allow (g_interval), and points of the tool
+// classified against the body before and the result after (g_points_wrong). Either refuses it with kGuardWords. The
+// cases are in packages/geom/tests/exact_flush_cap.rs. A loft end with only straight edges is not checked.
+const char* const kGuardWords =
+    "The exact solid's answer for this step doesn't add up, so it wasn't used. Try the shape a little larger, smaller "
+    "or moved; on a lofted end no size is sure to work.";
+// how near the other body's box a loft's end face must come for its booleans to be checked, mm
+const double kGuardGapMm = 0.1;
+// points within this of a body's faces are taken as on them and not tested, mm
+const double kGuardOnMm = 1e-3;
+// steps of a tool face's parameter grid on each side
+const int kGuardGrid = 5;
+// the guards in force: 1 the volume interval, 2 the tool points
+const int kGuards = 3;
+#ifdef SX_BREP_FLUSH_PROBE
+// the guards in force and how many answers they refused: test builds only (the routine-probe feature)
+int loft_guards = kGuards;
+unsigned long long guard_refusals = 0;
+#endif
+
+ULONG face_count(SmBrep* b);
+
+// whether a flat face of a with a drawn rim lies within kGuardGapMm of b's box
+bool g_loft_end_near(SmBrep* a, SmBrep* b)
+{
+    SmPoint3d blo, bhi;
+    if (SmApiBrepBoundingBox(b, FALSE, blo, bhi) != SM_SUCCESS) return false;
+    const double g = kGuardGapMm;
+    SmTArray<SmFace*> af;
+    SmApiGetFaces(a, af);
+    for (ULONG i = 0; i < af.GetSize(); ++i) {
+        SmPoint3d o;
+        SmVector3d n;
+        if (!af[i]->GetSurface() || !af[i]->GetSurface()->IsPlanar(1e-6, &o, &n)) continue;
+        SmPoint3d lo, hi;
+        if (SmApiFaceBoundingBox(af[i], FALSE, lo, hi) != SM_SUCCESS || lo.x > bhi.x + g || blo.x > hi.x + g || lo.y > bhi.y + g || blo.y > hi.y + g ||
+            lo.z > bhi.z + g || blo.z > hi.z + g)
+            continue;
+        SmTArray<SmLoop*> ls;
+        af[i]->GetLoops(ls);
+        for (ULONG k = 0; k < ls.GetSize(); ++k)
+            if (drawn_rim(ls[k], kRimBandMm)) return true;
+    }
+    return false;
+}
+
+// a body's volume, 0 for no body, NaN when the kernel can't say
+double g_vol(SmBrep* b)
+{
+    double v = 0;
+    if (!face_count(b)) return 0;
+    return SmApiBrepComputeVolume(b, 1e-6, v) == SM_SUCCESS ? v : std::nan("");
+}
+
+// whether a result of volume vr is outside what op allows of inputs of volume va and vb: a union holds the larger and
+// at most both, a difference at least a less b and at most a, a common at most the smaller
+bool g_interval(const std::string& op, double va, double vb, double vr)
+{
+    const double sl = 1e-6 * (std::fabs(va) + std::fabs(vb) + std::fabs(vr));
+    double lo = 0, hi = 0;
+    if (op == "union") lo = std::max(va, vb), hi = va + vb;
+    else if (op == "difference") lo = va - vb, hi = va;
+    else hi = std::min(va, vb);
+    return vr < lo - sl || vr > hi + sl;
+}
+
+// a tool's test points: its vertices, its edges' middles, a point inside each face, and a kGuardGrid by kGuardGrid grid
+// of each face's parameters, the points its trim holds
+std::vector<SmPoint3d> g_points(SmBrep* b)
+{
+    std::vector<SmPoint3d> out;
+    SmTArray<SmFace*> fs;
+    if (SmApiGetFaces(b, fs) == SM_SUCCESS) {
+        for (ULONG i = 0; i < fs.GetSize(); ++i) {
+            SmFace* f = fs[i];
+            if (!f->GetSurface()) continue;
+            SmExtent2d d = f->GetUVDomain();
+            for (int ku = 0; ku < kGuardGrid; ++ku)
+                for (int kv = 0; kv < kGuardGrid; ++kv) {
+                    SmPoint2d uv;
+                    uv.Set(d.GetUMin() + (d.GetUMax() - d.GetUMin()) * (ku + 0.5) / kGuardGrid,
+                           d.GetVMin() + (d.GetVMax() - d.GetVMin()) * (kv + 0.5) / kGuardGrid);
+                    int cls = 0;
+                    SmPoint3d q;
+                    if (SmApiFaceClassifyUV(f, uv, cls) == SM_SUCCESS && cls == SM_PC_FACE && f->GetSurface()->EvaluatePoint(uv, q) == SM_SUCCESS)
+                        out.push_back(q);
+                }
+        }
+    }
+    SmTArray<SmVertex*> vs;
+    b->GetVertices(vs);
+    for (ULONG i = 0; i < vs.GetSize(); ++i) out.push_back(vs[i]->GetPoint());
+    SmTArray<SmEdge*> es;
+    if (SmApiGetEdges(b, es) == SM_SUCCESS) {
+        for (ULONG i = 0; i < es.GetSize(); ++i) {
+            double t0 = 0, t1 = 0;
+            SmPoint3d q;
+            SmCurve* c = es[i]->GetCurve();
+            if (c && SmApiEdgeParameterRange(es[i], t0, t1) == SM_SUCCESS && c->EvaluatePoint((t0 + t1) / 2, q) == SM_SUCCESS) out.push_back(q);
+        }
+    }
+    for (ULONG i = 0; i < fs.GetSize(); ++i) {
+        SmFace* f = fs[i];
+        SmExtent2d d = f->GetUVDomain();
+        SmPoint2d uv;
+        uv.Set((d.GetUMin() + d.GetUMax()) / 2, (d.GetVMin() + d.GetVMax()) / 2);
+        int cls = 0;
+        SmPoint3d q;
+        bool mid = f->GetSurface() && SmApiFaceClassifyUV(f, uv, cls) == SM_SUCCESS && cls == SM_PC_FACE && f->GetSurface()->EvaluatePoint(uv, q) == SM_SUCCESS;
+        if (mid || SmApiFaceInternalPoint(f, q) == SM_SUCCESS) out.push_back(q);
+    }
+    return out;
+}
+
+// whether p is within tol of a face of b
+bool g_on_faces(SmBrep* b, const SmPoint3d& p, double tol)
+{
+    SmTArray<SmFace*> fs;
+    if (SmApiGetFaces(b, fs) != SM_SUCCESS) return false;
+    for (ULONG i = 0; i < fs.GetSize(); ++i) {
+        SmPoint3d c;
+        double d = 0;
+        if (SmApiFaceClosestPoint(fs[i], p, c, d) == SM_SUCCESS && d <= tol) return true;
+    }
+    return false;
+}
+
+// -1 outside b, 1 inside, 0 on its faces (within its zone tolerance or kGuardOnMm) or unknown; no body holds nothing
+int g_where(SmBrep* b, const SmPoint3d& p)
+{
+    if (!face_count(b)) return -1;
+    SmPointClassification pc(SmTol::GetZoneTol3d(b), SmApiGetOrCreateContext());
+    if (b->Point3DClassify(p, SM_EFF_ZERO, FALSE, pc) != SM_SUCCESS) return 0;
+    if (g_on_faces(b, p, std::max(SmTol::GetZoneTol3d(b).val, kGuardOnMm))) return 0;
+    SmRegion* r = SM_CAST_PTR(SmRegion, pc.GetObject());
+    if (!r) return 0;
+    return r->IsInfiniteRegion() || r->IsVoid() ? -1 : 1;
+}
+
+// whether the result r misplaces a tool point (each with where it was against the body before): a union must hold
+// every point that was outside the body, a difference none that was inside it, a common those inside and none outside
+bool g_points_wrong(const std::string& op, SmBrep* r, const std::vector<std::pair<SmPoint3d, int>>& ps)
+{
+    for (const auto& q : ps) {
+        if (q.second == 0) continue;
+        if (op == "union" && q.second > 0) continue;
+        if (op == "difference" && q.second < 0) continue;
+        const int wr = g_where(r, q.first);
+        if (op == "union" ? wr < 0 : op == "difference" ? wr > 0 : q.second > 0 ? wr < 0 : wr > 0) return true;
+    }
+    return false;
+}
+
 // a op b; a and b are consumed whatever happens
 SmBrep* combine(SmBrep* a, SmBrep* b, const std::string& op)
 {
+    if (op != "union" && op != "difference" && op != "intersection") {
+        delete a;
+        delete b;
+        throw Error("op", "must be union, difference or intersection");
+    }
     SmBrep* r = nullptr;
     long st;
 #ifdef SX_BREP_FLUSH_PROBE
     const int rule = flush_rule;
+    const int guards = loft_guards;
 #else
     const int rule = kFlushRule;
+    const int guards = kGuards;
 #endif
-    if ((op == "union" || op == "difference" || op == "intersection") && flush_rim(a, b, rule)) {
+    if (flush_rim(a, b, rule)) {
 #ifdef SX_BREP_FLUSH_PROBE
         ++flush_refusals;
 #endif
@@ -808,23 +977,39 @@ SmBrep* combine(SmBrep* a, SmBrep* b, const std::string& op)
         delete b;
         throw Error("kernel", kFlushWords);
     }
+    // near a loft's end: the inputs' volumes and the tool's points against the body, read now since the boolean
+    // consumes both
+    const bool near = guards && (g_loft_end_near(a, b) || g_loft_end_near(b, a));
+    double va = 0, vb = 0;
+    std::vector<std::pair<SmPoint3d, int>> ps;
+    if (near) {
+        if (guards & 1) va = g_vol(a), vb = g_vol(b);
+        if (guards & 2)
+            for (const SmPoint3d& q : g_points(b)) ps.push_back({q, g_where(a, q)});
+    }
     if (op == "union") {
         clear_merge_keys(a, b);
         st = SmApiBooleanUnion(a, b, r);
     }
     else if (op == "difference") st = SmApiBooleanDifference(a, b, r);
-    else if (op == "intersection") st = SmApiBooleanIntersection(a, b, r);
-    else {
-        delete a;
-        delete b;
-        throw Error("op", "must be union, difference or intersection");
-    }
+    else st = SmApiBooleanIntersection(a, b, r);
     if (st != SM_SUCCESS || !r) {
         delete a;
         delete b;
         check(st == SM_SUCCESS ? SM_ERR : st, ("boolean " + op).c_str());
     }
     // the result is a, and b went into it
+    if (near) {
+        bool wrong = (guards & 1) && g_interval(op, va, vb, g_vol(r));
+        wrong = wrong || ((guards & 2) && g_points_wrong(op, r, ps));
+        if (wrong) {
+            delete r;
+#ifdef SX_BREP_FLUSH_PROBE
+            ++guard_refusals;
+#endif
+            throw Error("kernel", kGuardWords);
+        }
+    }
     return r;
 }
 
@@ -2280,6 +2465,12 @@ void sx_brep_flush_rule(int rule) { flush_rule = rule; }
 
 // how many booleans the flush-rim rule has refused so far
 unsigned long long sx_brep_flush_refusals() { return flush_refusals; }
+
+// the loft-end guards for the booleans from now on (a sum of 1 and 2, as kGuards), for tests
+void sx_brep_loft_guards(int guards) { loft_guards = guards; }
+
+// how many answers the loft-end guards have refused so far
+unsigned long long sx_brep_guard_refusals() { return guard_refusals; }
 #endif
 
 // The hand-over between this table and bodies owned as Rust values (src/handover.rs). Temporary: these three, `lent`

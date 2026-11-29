@@ -199,6 +199,42 @@ pub fn flush_refusals() -> Option<u64> {
 
 #[cfg(all(sx_brep_kernel, feature = "routine-probe"))]
 unsafe extern "C" {
+    fn sx_brep_loft_guards(guards: i32);
+    fn sx_brep_guard_refusals() -> u64;
+}
+
+/// Sets which checks a boolean near a loft's end holds the kernel's answer to: a sum of 1 (the volume interval) and 2
+/// (the tool's points); 3 is the built set, 0 checks nothing.
+/// Only a test build has the switch (the routine-probe feature); it says whether it was set.
+#[cfg(all(sx_brep_kernel, feature = "routine-probe"))]
+pub fn set_loft_guards(guards: i32) -> bool {
+    let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // SAFETY: sets a number; the lock keeps the kernel to one caller.
+    unsafe { sx_brep_loft_guards(guards) };
+    true
+}
+
+#[cfg(not(all(sx_brep_kernel, feature = "routine-probe")))]
+pub fn set_loft_guards(_guards: i32) -> bool {
+    false
+}
+
+/// How many of the kernel's answers the loft-end guards refused so far. Only a test build has the count (the
+/// routine-probe feature); any other says `None`.
+#[cfg(all(sx_brep_kernel, feature = "routine-probe"))]
+pub fn guard_refusals() -> Option<u64> {
+    let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // SAFETY: reads a counter; the lock keeps the kernel to one caller.
+    Some(unsafe { sx_brep_guard_refusals() })
+}
+
+#[cfg(not(all(sx_brep_kernel, feature = "routine-probe")))]
+pub fn guard_refusals() -> Option<u64> {
+    None
+}
+
+#[cfg(all(sx_brep_kernel, feature = "routine-probe"))]
+unsafe extern "C" {
     fn sx_brep_routine_probe() -> *mut c_char;
 }
 
