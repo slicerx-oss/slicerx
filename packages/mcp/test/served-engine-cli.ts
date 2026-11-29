@@ -8,7 +8,8 @@
 // SX_STANDIN_SLOW=<file>: while the file names an operation, that operation's next call removes the file, logs
 // `{"pid", "slow"}` at once and answers 5 s later, so a test can end the process while the call runs. SX_STANDIN_PANIC=<op>
 // answers each call of that operation with a panic, as the engine answers one it catches. SX_STANDIN_EOF_FIRST=1 is a
-// serve that ends without HELLO when its input closes before it says it (see below).
+// serve that ends without HELLO when its input closes before it says it (see below), and SX_STANDIN_SILENT one that
+// ends with no word for a count of runs.
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { decodeFrame, encodeFrame, HELLO, takeFrame } from '@slicerx/cad-history/served'
@@ -21,7 +22,13 @@ const op = process.argv[2] ?? ''
 const once = process.env['SX_STANDIN_SERVE_ONCE']
 const served = (op === 'serve' || op === '--sx-geom-engine') && process.env['SX_STANDIN_NO_SERVE'] !== '1'
 const starts = once && existsSync(once) ? Number(readFileSync(once, 'utf8')) : 0
-if (served && once && starts >= 2) {
+// SX_STANDIN_SILENT=<file>: while the file holds a count above 0, a serve takes one off it and ends at once with no word
+const silent = process.env['SX_STANDIN_SILENT']
+const silentLeft = served && silent && existsSync(silent) ? Number(readFileSync(silent, 'utf8')) : 0
+if (silentLeft > 0) {
+  writeFileSync(silent!, String(silentLeft - 1))
+  process.exit(0)
+} else if (served && once && starts >= 2) {
   setTimeout(() => process.exit(4), 60_000)
 } else if (served) {
   if (once) writeFileSync(once, String(starts + 1))
