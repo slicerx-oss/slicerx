@@ -225,12 +225,52 @@ fn serve_child() {
         }
         sx_geom::json::call_value(op, req, files)
     };
-    let ran = if mode == "watched" {
-        serve_watched_with(std::io::stdin(), std::io::stdout().lock(), call)
-    } else {
-        serve_with(std::io::stdin().lock(), std::io::stdout().lock(), call)
+    let ran = match mode.as_str() {
+        "watched" => serve_watched_with(std::io::stdin(), std::io::stdout().lock(), call),
+        "watched-slow" => serve_watched_with(
+            std::io::stdin(),
+            SlowFirstWrite(std::io::stdout().lock(), false),
+            call,
+        ),
+        _ => serve_with(std::io::stdin().lock(), std::io::stdout().lock(), call),
     };
     std::process::exit(i32::from(ran.is_err()));
+}
+
+/// Output whose first write waits 300 ms, as a busy machine can hold up a serve's first write.
+struct SlowFirstWrite<W: Write>(W, bool);
+
+impl<W: Write> Write for SlowFirstWrite<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if !self.1 {
+            self.1 = true;
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        self.0.write(b)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+/// A watched serve started with its input already closed, as the MCP server's look at whether a binary serves starts
+/// one, says HELLO before it ends, though its first write is slow.
+#[test]
+fn a_watched_serve_says_hello_though_its_input_is_closed_at_once() {
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["serve_child", "--exact", "--nocapture", "--test-threads=1"])
+        .env("SX_GEOM_SERVE_CHILD", "watched-slow")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out.status);
+    assert!(
+        out.stdout.windows(HELLO.len()).any(|w| w == HELLO),
+        "no HELLO in {:?}",
+        String::from_utf8_lossy(&out.stdout)
+    );
 }
 
 fn child(mode: &str) -> Child {
