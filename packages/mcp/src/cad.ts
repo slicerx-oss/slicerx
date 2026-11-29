@@ -1823,7 +1823,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
 
   const shell = defineTool({
     name: 'geom.shell',
-    version: '1.6.2',
+    version: '1.6.3',
     source: 'command',
     permission: 'slice',
     description:

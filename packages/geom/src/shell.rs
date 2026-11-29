@@ -65,11 +65,25 @@ pub fn shell(
     wall_mm: f64,
     opts: &BooleanOptions,
 ) -> Result<(TriMesh, ShellReport)> {
+    shell_made(mesh, None, open, wall_mm, opts)
+}
+
+/// [`shell`] with the faces the body was made with (`made`, one id per triangle of `mesh`, no keys): where the
+/// faces found on the mesh read a faceted body as curved, the planes it was made with give the exact wall. The
+/// mesh's own faces still find the open faces and keep their keys on the outside.
+pub fn shell_made(
+    mesh: &TriMesh,
+    made: Option<&Faces>,
+    open: &[OpenFace],
+    wall_mm: f64,
+    opts: &BooleanOptions,
+) -> Result<(TriMesh, ShellReport)> {
     if !(wall_mm.is_finite() && wall_mm > 0.0 && wall_mm <= 1000.0) {
         return Err(Error::invalid("wallMm", "must be above 0 (at most 1000 mm)"));
     }
     mesh.validate("shell")?;
-    let w = mesh.weld(mesh::weld_tolerance(mesh.bounds()));
+    let tol = mesh::weld_tolerance(mesh.bounds());
+    let w = mesh.weld(tol);
     let faces = w
         .faces
         .clone()
@@ -77,7 +91,19 @@ pub fn shell(
         .unwrap_or_else(|| faces::recognize(&w));
     let (opened, open_keys) = open_faces(&w, &faces, open)?;
     let v0 = boolean::Solid::new(&w)?.volume();
-    let (out, r, note) = match exact_inner(&w, &faces, &opened, wall_mm) {
+    // a body the mesh's faces read as curved may be flat-faced as it was made: its planes give the exact wall
+    let inner = exact_wall(&w, &faces, &opened, wall_mm, *opts).or_else(|why| {
+        if !matches!(why, Inexact::Curved) {
+            return Err(why);
+        }
+        made.and_then(|m| made_planes(mesh, m, tol, &w))
+            .and_then(|planes| {
+                let o = opened_on(&faces, &planes, &opened)?;
+                exact_wall(&w, &planes, &o, wall_mm, *opts).ok()
+            })
+            .ok_or(why)
+    });
+    let (out, r, note) = match inner {
         Ok(inner) => {
             let (out, r) = boolean::boolean(std::slice::from_ref(&w), &[inner], BoolOp::Difference, opts)?;
             (out, r, None)
@@ -171,6 +197,44 @@ fn open_faces(w: &TriMesh, faces: &Faces, open: &[OpenFace]) -> Result<(Vec<u32>
     Ok((out, keys))
 }
 
+/// `made` on the welded mesh `w` (welded as `mesh` was, within `tol`), when every face is a plane and every
+/// triangle lies on its face's plane facing its way.
+fn made_planes(mesh: &TriMesh, made: &Faces, tol: f64, w: &TriMesh) -> Option<Faces> {
+    made.check("faces", mesh.triangles.len()).ok()?;
+    let mut m = mesh.clone();
+    m.faces = Some(made.clone());
+    let f = m.weld(tol).faces?;
+    if f.ids.len() != w.triangles.len() {
+        return None;
+    }
+    let size = w.bounds().map_or(1.0, |b| b.diagonal());
+    let near = (size * 1e-6).max(1e-4);
+    let on = w.triangles.iter().zip(&f.ids).all(|(&t, &id)| {
+        let Some(&Surface::Plane { normal, offset }) = f.table.get(id as usize) else {
+            return false;
+        };
+        let facing = vec3::normalize(w.normal(t)).is_none_or(|n| vec3::dot(n, normal) > 0.999);
+        facing
+            && w.corners(t)
+                .iter()
+                .all(|&p| (vec3::dot(normal, p) - offset).abs() < near)
+    });
+    on.then_some(f)
+}
+
+/// The faces of `made` to open: those whose triangles are all on opened faces of `found`. None when a face of
+/// `made` is open in part only, so the two do not agree on what opens.
+fn opened_on(found: &Faces, made: &Faces, opened: &[u32]) -> Option<Vec<u32>> {
+    let mut open: BTreeMap<u32, bool> = BTreeMap::new();
+    for (&f, &m) in found.ids.iter().zip(&made.ids) {
+        let here = opened.contains(&f);
+        if *open.entry(m).or_insert(here) != here {
+            return None;
+        }
+    }
+    Some(open.into_iter().filter(|&(_, o)| o).map(|(m, _)| m).collect())
+}
+
 /// Whether `p`, on the triangle's plane, lies in the triangle (within `tol`).
 fn inside(c: [V3; 3], n: V3, p: V3, tol: f64) -> bool {
     (0..3).all(|i| {
@@ -189,7 +253,7 @@ fn exact_inner(
     opened: &[u32],
     wall: f64,
 ) -> std::result::Result<TriMesh, Inexact> {
-    let past = wall.max(1.0);
+    let past = past_open(wall);
     let mut planes_at: Vec<Vec<u32>> = vec![Vec::new(); w.positions.len()];
     for (t, tri) in w.triangles.iter().enumerate() {
         let f = faces.ids[t];
@@ -242,6 +306,100 @@ fn exact_inner(
         }
     }
     Ok(inner)
+}
+
+/// How far past an open face the exact cavity reaches, so the cut through the face meets nothing flush.
+fn past_open(wall: f64) -> f64 {
+    wall.max(1.0)
+}
+
+/// The exact cavity: every face's plane moved in by the wall (`exact_inner`), or, where an open face meets a kept one
+/// at a sharp angle, the cavity of the body with the room past its open faces (`exact_inner_through`).
+fn exact_wall(
+    w: &TriMesh,
+    faces: &Faces,
+    opened: &[u32],
+    wall: f64,
+    opts: BooleanOptions,
+) -> std::result::Result<TriMesh, Inexact> {
+    if sharp_open_edge(w, faces, opened) {
+        exact_inner_through(w, faces, opened, wall, opts)
+    } else {
+        exact_inner(w, faces, opened, wall)
+    }
+}
+
+/// Whether an open face meets a kept one at a sharp angle: their normals lean the same way, so the faces close to
+/// less than a right angle and a wall run on flush through the open face would end in a knife edge. The test is the
+/// sign of the normals' dot product; 1e-9 is only a float noise tolerance on that sign, so faces at a right angle
+/// whose normals carry rounding count as not sharp.
+fn sharp_open_edge(w: &TriMesh, faces: &Faces, opened: &[u32]) -> bool {
+    let plane = |t: usize| match faces.table.get(faces.ids[t] as usize) {
+        Some(&Surface::Plane { normal, .. }) => Some(normal),
+        _ => None,
+    };
+    let mut across: HashMap<(u32, u32), usize> = HashMap::new();
+    for (t, tri) in w.triangles.iter().enumerate() {
+        for i in 0..3 {
+            across.insert((tri[i], tri[(i + 1) % 3]), t);
+        }
+    }
+    w.triangles.iter().enumerate().any(|(t, tri)| {
+        opened.contains(&faces.ids[t])
+            && (0..3).any(|i| {
+                across
+                    .get(&(tri[(i + 1) % 3], tri[i]))
+                    .filter(|&&t2| !opened.contains(&faces.ids[t2]))
+                    .and_then(|&t2| Some(vec3::dot(plane(t)?, plane(t2)?)))
+                    .is_some_and(|d| d > 1e-9)
+            })
+    })
+}
+
+/// The cavity as the voxel path makes it (`open_by_room`), with exact planes: the body with the room past each open
+/// face (a prism along the face's normal) and past open faces that meet (`corners`), every plane of that moved in by
+/// the wall. Where a kept face meets an open one at a sharp angle, the wall ends against the room's side, a wall's
+/// width from the edge, as the voxel wall's rounded lip does, and not in a knife edge through the open face.
+fn exact_inner_through(
+    w: &TriMesh,
+    faces: &Faces,
+    opened: &[u32],
+    wall: f64,
+    opts: BooleanOptions,
+) -> std::result::Result<TriMesh, Inexact> {
+    // the room reaches past the face by the wall and as far as the cavity reaches past it (`past_open`)
+    let room = wall + past_open(wall);
+    let mut rooms = Vec::with_capacity(opened.len());
+    for &f in opened {
+        let Some(&Surface::Plane { normal, .. }) = faces.table.get(f as usize) else {
+            return Err(Inexact::Curved);
+        };
+        rooms.push(prism(w, faces, f, normal, room, 0.0));
+    }
+    corners(w, faces, opened, room, &mut rooms);
+    for r in &mut rooms {
+        r.faces = Some(flat_faces(r));
+    }
+    let mut body = w.clone();
+    body.faces = Some(faces.clone());
+    let (u, _) = boolean::boolean(&[body], &rooms, BoolOp::Union, &opts).map_err(|_| Inexact::Thick)?;
+    let uf = u.faces.clone().ok_or(Inexact::Curved)?;
+    exact_inner(&u, &uf, &[], wall)
+}
+
+/// A face per triangle, each its own plane: the faces of a mesh made of flat pieces only, such as a room.
+fn flat_faces(m: &TriMesh) -> Faces {
+    let mut f = Faces::default();
+    for (t, &tri) in m.triangles.iter().enumerate() {
+        let [a, ..] = m.corners(tri);
+        let s = vec3::normalize(m.normal(tri)).map_or(Surface::Other, |normal| Surface::Plane {
+            normal,
+            offset: vec3::dot(normal, a),
+        });
+        f.ids.push(u32::try_from(t).unwrap_or(u32::MAX));
+        f.table.push(s);
+    }
+    f
 }
 
 /// The smallest move `d` with `dot(n, d) == k` for every row, or none when the rows do not meet in one point.
@@ -757,6 +915,219 @@ mod tests {
         assert!(solid(&out, [60.0, 0.1, 9.0]));
         assert!(!solid(&out, [60.0, 0.1, 10.0]));
         assert!(!solid(&out, [60.0, 0.1, 11.5]));
+    }
+
+    /// The half hull above, as an extrude makes it with its plane faces, and as the engine reads it sent without
+    /// them: the faces found on the mesh with the base keys (`faces::base_keys`).
+    fn half_hull() -> (TriMesh, TriMesh) {
+        let f = Frame {
+            origin: [0.0; 3],
+            u: [0.0, 1.0, 0.0],
+            v: [0.0, 0.0, 1.0],
+            w: [1.0, 0.0, 0.0],
+        };
+        let outline = vec![
+            [0.0, 30.0],
+            [0.0, 8.0],
+            [3.0, 3.0],
+            [8.0, 0.5],
+            [15.0, 0.0],
+            [22.0, 2.0],
+            [25.0, 8.0],
+            [25.0, 30.0],
+        ];
+        let made = build::extrude(&[Polygon::simple(outline)], &f, 0.0, 120.0).unwrap();
+        let mut found = made.clone();
+        found.faces = None;
+        crate::faces::with_key_salt(Some(7), || crate::faces::base_keys(&mut found));
+        (made, found)
+    }
+
+    fn hull_open() -> [OpenFace; 2] {
+        let centerline = OpenFace {
+            at: [60.0, 0.0, 20.0],
+            normal: [0.0, -1.0, 0.0],
+            key: None,
+        };
+        [top(30.0), centerline]
+    }
+
+    fn keys_of(m: &TriMesh) -> std::collections::BTreeSet<u64> {
+        m.faces
+            .iter()
+            .flat_map(|f| f.keys.iter().copied())
+            .filter(|&k| k != 0)
+            .collect()
+    }
+
+    #[test]
+    fn a_faceted_body_shells_exact_with_the_planes_it_was_made_with() {
+        let (made, found) = half_hull();
+        let planes = made.faces.clone().unwrap();
+        assert!(planes.keys.is_empty() && planes.table.iter().all(|s| matches!(s, Surface::Plane { .. })));
+        // the faces found on the mesh read the shallow facets as one curved face
+        let base = found.faces.clone().unwrap();
+        assert!(
+            base.table.len() < planes.table.len(),
+            "{} vs {}",
+            base.table.len(),
+            planes.table.len()
+        );
+        let (voxel, was) = shell(&found, &hull_open(), 1.5, &o()).unwrap();
+        assert!(!was.exact);
+        let (out, r) = shell_made(&found, Some(&planes), &hull_open(), 1.5, &o()).unwrap();
+        assert!(
+            r.exact && r.note.is_none() && r.watertight && r.shells == 1,
+            "{r:?}"
+        );
+        assert!(out.triangles.len() < 1000, "{} triangles", out.triangles.len());
+        assert!(voxel.triangles.len() > 10 * out.triangles.len());
+        // the same wall as the voxel one, to within its voxel
+        let (a, b) = (r.volume_change_mm3, was.volume_change_mm3);
+        assert!((a - b).abs() < 0.01 * b.abs(), "{a} vs {b}");
+        // the same faces open, by the keys found on the mesh, and the outside keeps those keys
+        assert_eq!(r.open_keys, was.open_keys);
+        assert!(r.open_keys.iter().all(|k| base.keys.contains(k)));
+        // every face found on the mesh keeps its key on the outside, where the voxel wall keeps none of them
+        let found_on = |m: &TriMesh| {
+            keys_of(m)
+                .into_iter()
+                .filter(|k| base.keys.contains(k))
+                .collect::<std::collections::BTreeSet<u64>>()
+        };
+        assert_eq!(found_on(&out), base.keys.iter().copied().collect());
+        assert!(found_on(&voxel).is_empty());
+    }
+
+    #[test]
+    fn a_faceted_body_open_at_a_sharp_edge_keeps_the_lip_of_the_voxel_wall() {
+        let (made, found) = half_hull();
+        let planes = made.faces.clone().unwrap();
+        let w = found.weld(mesh::weld_tolerance(found.bounds()));
+        let base = w.faces.clone().unwrap();
+        let (opened, _) = open_faces(&w, &base, &hull_open()).unwrap();
+        let on = opened_on(&base, &planes, &opened).unwrap();
+        // the slanted face under the centerline meets it at about 59 degrees
+        assert!(sharp_open_edge(&w, &planes, &on));
+        let (out, r) = shell_made(&found, Some(&planes), &hull_open(), 1.5, &o()).unwrap();
+        assert!(r.exact && r.watertight && r.shells == 1, "{r:?}");
+        let solid = |p: V3| crate::convex::point_inside_mesh(&out, p);
+        // the voxel wall's lip: solid at y 0.05 up to z 9.4, and no knife edge on to z 10.9
+        assert!(solid([60.0, 0.1, 9.0]));
+        assert!(!solid([60.0, 0.1, 10.0]));
+        assert!(!solid([60.0, 0.1, 11.5]));
+        assert!(!solid([60.0, 0.3, 29.7]));
+        // the wall is the whole 1.5 mm under every kept face: just inside the wall from the middle of each of them
+        let kept: Vec<usize> = (0..found.triangles.len())
+            .filter(|&t| !on.contains(&planes.ids[t]))
+            .collect();
+        for &t in &kept {
+            let [a, b, c] = found.corners(found.triangles[t]);
+            let m = vec3::scale(vec3::add(vec3::add(a, b), c), 1.0 / 3.0);
+            let n = vec3::normalize(found.normal(found.triangles[t])).unwrap();
+            if m[0] < 2.0 || m[0] > 118.0 {
+                continue;
+            }
+            assert!(solid(vec3::sub(m, vec3::scale(n, 1.45))), "{m:?}");
+        }
+    }
+
+    /// 40 long in x, the outline `ring` in y and z, and whether the face through `at` with `normal` is open at a sharp
+    /// edge.
+    fn sharp_at(ring: Vec<[f64; 2]>, at: V3, normal: V3) -> bool {
+        let f = Frame {
+            origin: [0.0; 3],
+            u: [0.0, 1.0, 0.0],
+            v: [0.0, 0.0, 1.0],
+            w: [1.0, 0.0, 0.0],
+        };
+        let m = build::extrude(&[Polygon::simple(ring)], &f, 0.0, 40.0).unwrap();
+        let w = m.weld(mesh::weld_tolerance(m.bounds()));
+        let faces = w
+            .faces
+            .clone()
+            .filter(|f| f.fit(&w))
+            .unwrap_or_else(|| faces::recognize(&w));
+        let (opened, _) = open_faces(
+            &w,
+            &faces,
+            &[OpenFace {
+                at,
+                normal,
+                key: None,
+            }],
+        )
+        .unwrap();
+        sharp_open_edge(&w, &faces, &opened)
+    }
+
+    #[test]
+    fn a_face_open_at_a_right_angle_is_not_sharp_even_turned_off_the_axes() {
+        // a 20 by 10 outline turned 30 degrees: its right angles carry rounding in the normals
+        let (c, s) = (30f64.to_radians().m_cos(), 30f64.to_radians().m_sin());
+        let turn = |[y, z]: [f64; 2]| [c * y - s * z, s * y + c * z];
+        let ring = [[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]]
+            .map(turn)
+            .to_vec();
+        let [y, z] = turn([10.0, 10.0]);
+        assert!(!sharp_at(ring, [20.0, y, z], [0.0, -s, c]));
+    }
+
+    #[test]
+    fn a_face_open_a_hair_under_a_right_angle_is_sharp() {
+        // the side at y 20 leans in by 0.01 over 10, so it meets the open top at about 89.94 degrees
+        let ring = vec![[0.0, 0.0], [20.0, 0.0], [19.99, 10.0], [0.0, 10.0]];
+        assert!(sharp_at(ring, [20.0, 10.0, 10.0], [0.0, 0.0, 1.0]));
+        let square = vec![[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]];
+        assert!(!sharp_at(square, [20.0, 10.0, 10.0], [0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn a_box_open_at_the_top_has_no_sharp_open_edge_and_shells_as_before() {
+        let m = build::box_mesh([0.0; 3], [40.0, 30.0, 20.0]);
+        let w = m.weld(mesh::weld_tolerance(m.bounds()));
+        let f = w
+            .faces
+            .clone()
+            .filter(|f| f.fit(&w))
+            .unwrap_or_else(|| faces::recognize(&w));
+        let (opened, _) = open_faces(&w, &f, &[top(20.0)]).unwrap();
+        assert!(!sharp_open_edge(&w, &f, &opened));
+        let inner = exact_inner(&w, &f, &opened, 2.0).ok().unwrap();
+        let (want, _) =
+            boolean::boolean(std::slice::from_ref(&w), &[inner], BoolOp::Difference, &o()).unwrap();
+        let (out, _) = shell(&m, &[top(20.0)], 2.0, &o()).unwrap();
+        assert_eq!(out, want);
+    }
+
+    #[test]
+    fn faces_it_was_made_with_change_nothing_where_the_mesh_faces_are_exact() {
+        let mut b = build::box_mesh([0.0; 3], [40.0, 30.0, 20.0]);
+        let made = b.faces.clone().unwrap();
+        b.faces = None;
+        crate::faces::with_key_salt(Some(3), || crate::faces::base_keys(&mut b));
+        let plain = shell(&b, &[top(20.0)], 2.0, &o()).unwrap();
+        let with = shell_made(&b, Some(&made), &[top(20.0)], 2.0, &o()).unwrap();
+        assert_eq!(plain.0, with.0);
+        assert_eq!(plain.1.open_keys, with.1.open_keys);
+    }
+
+    #[test]
+    fn faces_that_do_not_fit_the_mesh_are_not_read() {
+        let (made, found) = half_hull();
+        let mut wrong = made.faces.clone().unwrap();
+        // a plane moved off its triangles
+        if let Some(Surface::Plane { offset, .. }) = wrong.table.get_mut(0) {
+            *offset += 1.0;
+        }
+        let (_, r) = shell_made(&found, Some(&wrong), &hull_open(), 1.5, &o()).unwrap();
+        assert!(!r.exact);
+        let short = crate::faces::Faces {
+            ids: wrong.ids[1..].to_vec(),
+            ..made.faces.clone().unwrap()
+        };
+        let (_, r) = shell_made(&found, Some(&short), &hull_open(), 1.5, &o()).unwrap();
+        assert!(!r.exact);
     }
 
     #[test]
