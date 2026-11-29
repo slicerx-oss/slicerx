@@ -1,0 +1,183 @@
+# kind	key	the kernel's answer without the guards, mm3	the right answer, mm3	the guard that refuses it alone
+# kinds: L a large loft, X a tool of another shape than the large loft's end, F a tool flush on a loft's end, N a tool
+# face a hair off it, S a tool started into it; right rows have no answers. Keys use | where the sweep names use tabs
+wrong	L	e200x40|end0|199.9:39.9|cut	0.0000	666075.5894	interval
+wrong	L	e200x40|end0|199.9:39.9|common	684868.5191	18792.9191	interval
+wrong	L	e200x40|end1|260.02:36.02|cut	0.0000	662865.5831	interval
+wrong	L	e200x40|end1|260.02:36.02|common	684868.5085	22002.9254	interval
+wrong	L	e200x40|end1|259.95:35.95|cut	0.0000	662897.1570	interval
+wrong	L	e200x40|end1|259.95:35.95|common	684868.4965	21971.3515	interval
+wrong	L	e200x40|end1|260.1:36.1|cut	0.0000	662854.5670	interval
+wrong	L	e200x40|end1|260.1:36.1|common	684868.5085	22013.9415	interval
+wrong	L	e200x40|end1|260.1:36.1|through	684868.5085	685052.0601	points
+wrong	L	e200x40|end1|259.8:35.8|cut	0.0000	662984.1338	interval
+wrong	L	e200x40|end1|259.8:35.8|common	684868.4956	21884.3748	interval
+wrong	L	e200x40|end1|259.5:35.5|cut	0.0000	663176.3203	interval
+wrong	L	e200x40|end1|259.5:35.5|common	684868.4976	21692.1882	interval
+wrong	L	e400x80|end0|399.9:79.9|cut	0.0000	5403654.7614	interval
+wrong	L	e400x80|end0|399.9:79.9|common	5478939.0553	75284.9271	interval
+wrong	L	e400x80|end1|520.02:72.02|cut	0.0000	5390825.8156	interval
+wrong	L	e400x80|end1|520.02:72.02|common	5478939.6884	88113.8728	interval
+wrong	L	e400x80|end1|519.5:71.5|cut	0.0000	5391448.0119	interval
+wrong	L	e400x80|end1|519.5:71.5|common	5478939.5635	87491.6765	interval
+wrong	X	e200x40|end1|259.95:259.95|sink	684868.5093	844543.2132	points
+wrong	X	e200x40|end1|259.98:259.98|sink	684868.5234	844580.0840	points
+wrong	X	e400x80|end0|80.02:80.02|through	5478939.0009	5478990.5807	points
+wrong	X	e400x80|end0|399.9:399.9|hairjoin	5629586.7067	5780233.5694	points
+wrong	X	e400x80|end0|399.95:399.95|hairjoin	5629634.5518	5780326.7719	points
+wrong	X	e400x80|end0|399.98:399.98|hairjoin	5629662.2056	5780385.0953	points
+wrong	X	e400x80|end1|519.9:519.9|sink	5478939.2447	6117638.5258	points
+wrong	X	e400x80|end1|519.95:519.95|sink	5478938.7852	6117761.4098	points
+wrong	X	e400x80|end1|519.98:519.98|sink	5478937.5083	6117835.1977	points
+wrong	F	ruled 2 Circle flare|match|Through	3424.3417023438215	3433.857444479911	points
+wrong	F	ruled 2 Circle flare|outside 0.002|HairJoin	3424.3416736654863	3430.781352424708	points
+wrong	F	ruled 2 Circle flare|outside 0.002|HairCommon	3424.3416736654863	936.0872558101966	interval
+wrong	F	ruled 2 Ellipse flare|outside 0.002|Common	3287.394186240016	898.6402575371351	interval
+wrong	F	ruled 2 Ellipse flare|outside 0.002|HairJoin	3287.394216773455	3293.5952359650532	points
+wrong	F	ruled 2 Ellipse flare|outside 0.002|HairCommon	3287.3941593992513	898.6372405605534	interval
+wrong	F	ruled 2 Ellipse narrow|match|Sink	2452.970572010625	3357.4643416388344	points
+wrong	F	ruled 2 Ellipse narrow|match|Through	2452.97055467428	2508.9641323159126	points
+wrong	F	ruled 2 Ellipse narrow|outside 0.002|HairJoin	2452.9705063967413	2506.1369818746853	points
+wrong	F	ruled 2 Ellipse widen|outside 0.002|HairCommon	3659.34915780811	904.8732948758782	interval
+wrong	F	ruled 2 Rounded flare|match|HairCommon	2982.2116478527632	807.1997510400524	interval
+wrong	F	ruled 2 Rounded narrow|match|HairJoin	2214.4980466959623	2262.4325863813515	both
+wrong	F	ruled 3 Circle flare|match|Sink	6241.301395642098	7183.632803844586	points
+wrong	F	ruled 3 Circle flare|match|Through	6247.742984516898	6250.805612076952	points
+wrong	F	ruled 3 Ellipse flare|match|Through	5991.696341098162	6000.8217226101015	points
+wrong	F	ruled 3 Ellipse flare|match|HairJoin	5991.696510873966	5997.80609508272	points
+wrong	F	ruled 3 Ellipse flare|outside 0.002|Common	5991.69637953422	898.6441726794911	interval
+wrong	F	ruled 3 Ellipse flare|outside 0.002|HairCommon	5991.696338871912	898.6411564346402	interval
+wrong	F	ruled 3 Ellipse narrow|match|Sink	4383.17696145141	5287.626019940839	points
+wrong	F	ruled 3 Ellipse narrow|match|Through	4383.1769402966165	4439.109691932076	points
+wrong	F	ruled 3 Ellipse narrow|outside 0.002|HairJoin	4383.176793194501	4436.2825348675415	points
+wrong	F	ruled 3 Ellipse widen|outside 0.002|HairCommon	6715.508842592985	904.8733659867084	interval
+wrong	F	ruled 3 Rounded flare|match|HairCommon	5436.996095581543	807.2008760634817	interval
+wrong	F	ruled 3 Rounded narrow|match|HairJoin	3957.053886511288	4005.0122649614455	both
+wrong	F	smooth 2 Circle flare|match|Through	3424.3417926176858	3433.857503093659	points
+wrong	F	smooth 2 Ellipse flare|match|HairJoin	3287.394883069184	3293.520135122873	points
+wrong	F	smooth 2 Ellipse flare|outside 0.002|Common	3287.3948399330416	898.64030775885	interval
+wrong	F	smooth 2 Ellipse flare|outside 0.002|HairJoin	3287.3948277905142	3293.595896875768	points
+wrong	F	smooth 2 Ellipse flare|outside 0.002|HairCommon	3287.394848375338	898.6372921375968	interval
+wrong	F	smooth 2 Ellipse narrow|match|Sink	2452.9705803255442	3357.4643416602053	points
+wrong	F	smooth 2 Ellipse narrow|match|Through	2452.97055869101	2508.9641323204487	points
+wrong	F	smooth 2 Ellipse narrow|outside 0.002|HairJoin	2452.97050697783	2506.1369818746853	points
+wrong	F	smooth 2 Ellipse widen|outside 0.002|HairCommon	3659.3491561771957	904.8732948758782	interval
+wrong	F	smooth 2 Rounded flare|match|HairCommon	2982.211647903447	807.1997510400523	interval
+wrong	F	smooth 2 Rounded narrow|match|HairJoin	2214.4980482115916	2262.432586381351	both
+wrong	F	smooth 3 Circle flare|match|HairJoin	6429.601238884519	6435.030712189558	points
+wrong	F	smooth 3 Ellipse flare|match|HairJoin	6172.463791126269	6177.658221980167	points
+wrong	F	smooth 3 Ellipse flare|outside 0.002|HairCommon	6172.463514822635	899.0190579490182	interval
+wrong	F	smooth 3 Ellipse narrow|match|Through	4295.408898655555	4359.4241466299	points
+wrong	F	smooth 3 Ellipse narrow|outside 0.002|HairJoin	4295.408871543552	4356.597001022871	points
+wrong	F	smooth 3 Ellipse widen|outside 0.002|HairCommon	7046.154630902525	904.8733006605293	interval
+wrong	F	smooth 3 Rounded narrow|match|HairJoin	3877.7959260330617	3933.0629907227417	both
+wrong	F	smooth 3 Rounded widen|match|Through	6361.131079702074	6363.465911218204	points
+wrong	N	ruled 2 Circle flare|bottom|rim|2e-5|join	3424.3417121520606	3430.7224495600394	points
+wrong	N	ruled 2 Circle flare|bottom|rim|5e-5|join	3424.341714491391	3430.731875342736	points
+wrong	N	ruled 2 Circle flare|bottom|rim|1e-4|join	3424.341697085509	3430.7475817678437	points
+wrong	N	ruled 2 Circle flare|bottom|rim|1e-3|join	3427.562721631142	3431.0302949391653	points
+wrong	N	ruled 2 Circle flare down|bottom|rim|2e-5|join	3427.5626730239383	3430.722450298357	points
+wrong	N	ruled 2 Circle flare down|bottom|rim|-2e-5|join	3424.3415524159973	3430.7161653920025	points
+wrong	N	ruled 2 Circle flare down|bottom|rim|5e-5|join	3427.562730546755	3430.73187616799	points
+wrong	N	ruled 2 Circle flare down|bottom|rim|-5e-5|join	3424.341677116765	3430.716165288989	points
+wrong	N	ruled 2 Circle flare down|bottom|rim|1e-4|join	3427.5627411287105	3430.7475824813205	points
+wrong	N	ruled 2 Circle flare down|bottom|rim|-1e-4|join	3424.341677116765	3430.7161686450568	interval
+wrong	N	smooth 2 Circle flare|bottom|rim|5e-5|join	3427.562787247094	3430.7319343748186	points
+wrong	N	smooth 2 Circle flare|bottom|rim|1e-4|join	3424.3417863166837	3430.747640853157	points
+wrong	N	smooth 2 Circle flare|bottom|rim|1e-3|join	3424.341793632123	3431.030354008216	points
+wrong	N	ruled 2 Ellipse flare|bottom|rim|-1e-5|join	3287.394214562783	3293.519473457632	points
+wrong	N	ruled 2 Ellipse flare|bottom|rim|2e-5|intersection	3287.3941825699735	898.52752417227	interval
+wrong	N	ruled 2 Ellipse flare|bottom|rim|5e-5|intersection	3287.3941774080904	898.5275241115562	interval
+wrong	N	ruled 2 Ellipse flare|bottom|rim|-5e-5|join	3287.3942492226784	3293.5194716692404	points
+wrong	N	ruled 2 Ellipse flare|bottom|rim|1e-4|intersection	3287.394183097795	898.5275242619764	interval
+wrong	N	ruled 2 Ellipse flare|bottom|rim|1e-3|intersection	3287.3941906459017	898.5275241602133	interval
+wrong	N	ruled 2 Ellipse flare|top|rim|5e-5|difference	0.000005690541555537227	2257.1473119767115	interval
+wrong	N	ruled 2 Ellipse flare|top|rim|5e-5|intersection	3287.3941624674258	1030.2117296665797	interval
+wrong	N	ruled 2 Ellipse flare|top|rim|1e-4|difference	0.000005690541569003169	2257.1473120042738	interval
+wrong	N	ruled 2 Ellipse flare|top|rim|1e-4|intersection	3287.3941758692777	1030.2117296722015	interval
+wrong	N	ruled 2 Ellipse flare|top|rim|-1e-4|intersection	3287.395434795905	1030.1763989193119	interval
+wrong	N	ruled 2 Ellipse flare|top|rim|1e-3|difference	0.000005690541816364497	2257.1473119098	interval
+wrong	N	ruled 2 Ellipse flare|top|rim|1e-3|intersection	3287.3941721675023	1030.2117296600998	interval
+wrong	N	ruled 2 Rounded flare|bottom|rim|1e-5|intersection	2982.2116430194415	807.20246595193	both
+wrong	N	ruled 2 Rounded flare|bottom|rim|-1e-5|intersection	2982.2116478527632	807.1997510400524	interval
+wrong	N	ruled 2 Rounded flare|bottom|rim|-2e-5|intersection	2982.2117002174605	807.1970206508965	interval
+wrong	N	ruled 2 Rounded flare|bottom|rim|5e-5|intersection	2982.2116405663273	807.2024659710853	interval
+wrong	N	ruled 2 Rounded flare|bottom|rim|1e-4|intersection	2982.2116405649185	807.2024659522297	interval
+wrong	N	ruled 2 Rounded flare|bottom|rim|-1e-4|intersection	2982.211647950931	807.1752376026984	interval
+wrong	N	ruled 2 Rounded flare|bottom|rim|1e-3|intersection	2982.2116403718633	807.2024659793854	interval
+wrong	N	ruled 2 Rounded flare|top|rim|-1e-3|join	2982.211648050342	3014.015243128916	neither
+wrong	N	ruled 2 Rounded flare down|bottom|rim|-1e-4|intersection	2982.211647984039	807.1752382569523	interval
+wrong	N	ruled 2 Rounded flare down|top|rim|-2e-5|join	2982.211647915665	3014.01524897501	neither
+wrong	N	ruled 2 Rounded flare down|top|rim|-1e-3|join	2982.211647915665	3014.015243730578	neither
+wrong	N	ruled 2 Rect flare|bottom|rim|-2e-5|join	3051.9999999999995	3064.6000181962686	neither
+wrong	S	ruled 2 Circle flare|top|match|Join|0.02	3439.10159629505	3453.761011895419	points
+wrong	S	ruled 2 Circle flare|top|match|Join|0.05	3439.0983152952786	3453.7548077208207	points
+wrong	S	ruled 2 Ellipse flare|top|match|Join|0.05	3301.5558093905656	3315.625404140066	points
+wrong	S	ruled 2 Ellipse flare|top|match|Join|0.1	3301.5443224996284	3315.603208454345	points
+wrong	S	ruled 3 Ellipse flare|bottom|match|Join|0.02	5991.696361297178	5997.805948911628	points
+wrong	S	smooth 2 Circle flare|bottom|inside|Join|0.1	3427.2545287758653	3430.102814448316	points
+wrong	S	smooth 2 Circle flare|top|match|Join|0.02	3439.1016409940516	3453.7611523112987	points
+wrong	S	smooth 2 Ellipse flare|bottom|match|Join|0.02	3287.3948257263837	3293.5199638592203	points
+wrong	S	smooth 2 Ellipse flare|top|match|Join|0.05	3301.5562090761846	3315.6259671100042	points
+wrong	S	smooth 3 Circle flare|bottom|inside|Join|0.1	6432.326612096078	6434.4494411258	points
+wrong	S	smooth 3 Circle narrow|bottom|inside|Join|0.05	4474.3696473626815	4536.050695017943	points
+right	L	e400x80|end1|521:73|join
+right	L	c400|end0|399.95:399.95|common
+right	L	c400|end0|400.2:400.2|through
+right	L	e200x40|end1|259:35|sink
+right	L	e200x40|end1|260.05:36.05|cut
+right	L	e400x80|end0|400.05:80.05|hairjoin
+right	L	e200x40|end0|199:39|common
+right	L	e200x40|end1|259.98:35.98|through
+right	L	e200x40|end1|259:35|common
+right	L	e200x40|end0|199.8:39.8|through
+right	L	c200|end1|259.95:179.95|common
+right	L	e400x80|end1|519.98:71.98|sink
+right	X	e200x40|end0|200.5:200.5|join
+right	X	e200x40|end0|199.9:199.9|cut
+right	X	e200x40|end1|260.02:260.02|through
+right	X	e400x80|end1|520.1:520.1|join
+right	X	c200|end0|200.5:40|hairjoin
+right	X	e400x80|end1|519.5:519.5|sink
+right	X	e400x80|end0|400.02:400.02|sink
+right	X	e400x80|end0|80.1:80.1|through
+right	X	c400|end0|400.5:80|join
+right	X	e200x40|end0|39.5:39.5|common
+right	X	e200x40|end1|260.1:260.1|stack
+right	X	e200x40|end0|199.95:199.95|through
+right	F	smooth 2 Hexagon narrow|match|Sink
+right	F	smooth 3 Rect widen|match|Stack
+right	F	ruled 3 Rect widen|match|Sink
+right	F	ruled 2 Circle narrow|inside 0.006|HairJoin
+right	F	smooth 3 Hexagon narrow|match|Stack
+right	F	smooth 3 Hexagon narrow|match|Join
+right	F	smooth 3 Rounded narrow|inside 0.006|Common
+right	F	ruled 3 Circle narrow|outside 0.006|Through
+right	F	smooth 2 Rounded narrow|outside 0.002|Cut
+right	F	ruled 3 Circle widen|inside 0.002|Common
+right	F	smooth 2 Ellipse flare|inside 0.002|Cut
+right	F	ruled 2 Circle flare|outside 0.006|Common
+right	N	ruled 2 Ellipse flare|bottom|block 8|-1e-3|difference
+right	N	smooth 2 Circle flare|bottom|disk 10|-1e-3|intersection
+right	N	ruled 2 Ellipse flare|top|block 8|1e-3|join
+right	N	ruled 2 Circle flare down|top|block 8|1e-3|join
+right	N	ruled 2 Rounded flare|bottom|block 8|-5e-5|intersection
+right	N	ruled 2 Rect flare down|top|disk 10|2e-5|intersection
+right	N	ruled 2 Rect flare|top|rim|-1e-4|join
+right	N	ruled 2 Rect flare|bottom|block 8|-1e-4|intersection
+right	N	ruled 2 Circle flare|top|disk 10|1e-5|intersection
+right	N	ruled 2 Circle flare down|bottom|disk 10|-1e-4|intersection
+right	N	ruled 2 Rect flare down|top|disk 10|1e-3|join
+right	N	smooth 2 Circle flare|bottom|disk 10|1e-6|difference
+right	S	ruled 2 Rounded narrow|bottom|outside|Cut|0.05
+right	S	smooth 2 Rounded narrow|bottom|inside|Cut|0.5
+right	S	ruled 2 Rounded flare|top|outside|Join|0.05
+right	S	smooth 3 Rounded narrow|bottom|inside|Join|1
+right	S	ruled 2 Rounded narrow|bottom|inside|Join|0.005
+right	S	smooth 3 Ellipse narrow|bottom|inside|Cut|0.1
+right	S	ruled 2 Ellipse narrow|top|match|Cut|0.2
+right	S	smooth 2 Ellipse flare|bottom|inside|Join|0.05
+right	S	ruled 3 Circle narrow|top|inside|Cut|0.02
+right	S	ruled 2 Ellipse flare|top|inside|Cut|0.02
+right	S	smooth 3 Rounded narrow|bottom|match|Join|0.05
+right	S	ruled 2 Circle flare|top|outside|Cut|0.02

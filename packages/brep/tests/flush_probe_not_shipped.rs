@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
-// The flush-rim rule's switch and count are for tests only: they build only with the routine-probe feature, which no
-// release build turns on, and the WebAssembly module never has them. The rule itself is in every build.
+// The flush-rim rule's and the loft-end guards' switches and counts are for tests only: they build only with the
+// routine-probe feature, which no release build turns on, and the WebAssembly module never has them. The rule and the
+// guards are in every build.
 use std::path::Path;
 
-const NAMES: [&str; 4] = [
+const NAMES: [&str; 8] = [
     "sx_brep_flush_rule",
     "sx_brep_flush_refusals",
     "flush_rule",
     "flush_refusals",
+    "sx_brep_loft_guards",
+    "sx_brep_guard_refusals",
+    "loft_guards",
+    "guard_refusals",
 ];
 
 fn read(path: &str) -> String {

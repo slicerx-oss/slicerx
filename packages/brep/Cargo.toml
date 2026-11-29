@@ -24,8 +24,9 @@ missing_errors_doc = "allow"
 undocumented_unsafe_blocks = "deny"
 
 [features]
-# tests/routines.rs: the kernel routines we replaced, against what the originals gave; also the flush-rim rule's
-# switch and count for tests (sx_brep::set_flush_rule, flush_refusals). Never on in a release build
+# tests/routines.rs: the kernel routines we replaced, against what the originals gave; also the switches and counts of
+# the flush-rim rule and the loft-end guards for tests (sx_brep::set_flush_rule, flush_refusals, set_loft_guards,
+# guard_refusals). Never on in a release build
 routine-probe = []
 # The kernel as Rust types (bodies, faces, edges, tessellation), reached through a cxx bridge. Off by default: cxx
 # compiles a C++ file of its own even without the kernel, and a plain workspace build needs no C++ compiler.
