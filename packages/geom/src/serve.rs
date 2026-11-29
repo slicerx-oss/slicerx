@@ -96,6 +96,10 @@ pub fn serve_watched_with(
     mut call: impl FnMut(&str, &Value, FileLoader<'_>) -> crate::Result<Value>,
 ) -> io::Result<()> {
     keep_panics();
+    // HELLO goes out before the reader starts: a reader that saw the input already closed ended the process before a
+    // slow first write, and the host then took this binary for one with no serve mode
+    output.write_all(HELLO)?;
+    output.flush()?;
     watch_parent();
     let (frames, next) = mpsc::channel::<io::Result<(Vec<u8>, Vec<Vec<u8>>)>>();
     // read ahead while a call runs, so a close is seen at once rather than at the next frame
@@ -115,8 +119,6 @@ pub fn serve_watched_with(
             }
         }
     });
-    output.write_all(HELLO)?;
-    output.flush()?;
     while let Ok(frame) = next.recv() {
         let (text, files) = frame?;
         let (reply, out) = answer(&text, files, &mut call);
