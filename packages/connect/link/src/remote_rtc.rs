@@ -319,19 +319,33 @@ fn send_frame(
         }
         FrameKind::Jpeg => {
             let Some(id) = st.channel else { return false };
-            let now = Instant::now();
-            if last_jpeg.is_some_and(|l| now.duration_since(l) < Duration::from_secs(1) / JPEG_FPS) {
-                return false;
-            }
             // Already shrunk by the feeder.
             if frame.data.len() > JPEG_MAX {
                 return false;
             }
-            *last_jpeg = Some(now);
-            rtc.channel(id)
-                .is_some_and(|mut c| c.write(true, &frame.data).is_ok())
+            send_jpeg(last_jpeg, Instant::now(), || {
+                rtc.channel(id)
+                    .map_or(Ok(false), |mut c| c.write(true, &frame.data))
+            })
         }
     }
+}
+
+/// One picture over the data channel, at most `JPEG_FPS` a second. True only when the channel took
+/// it: a refused picture (its send buffer is full) leaves the rate limit alone, so the next one goes.
+fn send_jpeg(
+    last_jpeg: &mut Option<Instant>,
+    now: Instant,
+    write: impl FnOnce() -> Result<bool, str0m::RtcError>,
+) -> bool {
+    if last_jpeg.is_some_and(|l| now.duration_since(l) < Duration::from_secs(1) / JPEG_FPS) {
+        return false;
+    }
+    let sent = matches!(write(), Ok(true));
+    if sent {
+        *last_jpeg = Some(now);
+    }
+    sent
 }
 
 /// One STUN binding request (RFC 5389) through the stream's own socket: the public address and
@@ -421,5 +435,33 @@ mod tests {
         );
         assert_eq!(parse_binding_response(&m, &[8u8; 12]), None);
         assert_eq!(parse_binding_response(&m[..10], &id), None);
+    }
+
+    #[test]
+    fn a_refused_picture_is_not_sent_and_the_next_one_still_goes() {
+        let t0 = Instant::now();
+        let mut last = None;
+        assert!(!send_jpeg(&mut last, t0, || Ok(false)));
+        assert_eq!(last, None);
+        assert!(!send_jpeg(&mut last, t0, || Err(str0m::RtcError::NoSenderSource)));
+        assert_eq!(last, None);
+        let t1 = t0 + Duration::from_millis(1);
+        assert!(send_jpeg(&mut last, t1, || Ok(true)));
+        assert_eq!(last, Some(t1));
+    }
+
+    #[test]
+    fn an_accepted_picture_holds_the_next_one_to_the_rate() {
+        let t0 = Instant::now();
+        let mut last = None;
+        assert!(send_jpeg(&mut last, t0, || Ok(true)));
+        let early = t0 + Duration::from_secs(1) / JPEG_FPS / 2;
+        assert!(!send_jpeg(&mut last, early, || unreachable!(
+            "written inside the rate limit"
+        )));
+        assert_eq!(last, Some(t0));
+        let later = t0 + Duration::from_secs(1) / JPEG_FPS;
+        assert!(send_jpeg(&mut last, later, || Ok(true)));
+        assert_eq!(last, Some(later));
     }
 }
