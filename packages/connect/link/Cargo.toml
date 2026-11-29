@@ -44,7 +44,7 @@ tokio-tungstenite = "=0.30.0"
 # Partner names compare after NFKC, as packages/pair's partnerKey does.
 unicode-normalization = "=0.1.24"
 x25519-dalek = { version = "=3.0.0", features = ["static_secrets"] }
-curve25519-dalek = "=5.0.0"
+curve25519-dalek = "=5.1.0"
 # Direct WebRTC video from the hub to a phone away from home (sans-IO, pure Rust crypto).
 str0m = { version = "=0.24.0", default-features = false, features = ["rust-crypto"] }
 # Shrinks camera JPEGs for the remote 1 frame a second fallback (pure Rust decoder).
