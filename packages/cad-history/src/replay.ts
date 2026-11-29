@@ -565,6 +565,10 @@ async function runStep(engine: EngineCall, s: Step, parts: Flat[], fonts: Record
         // as the mesh path below records a shell's open faces
         if (p.op === 'shell' && keys.some((k, j) => k && k !== p.open[j]?.key)) found.keys[s.id] = { openKeys: keys }
       },
+      // as the mesh path below records the edges a round or bevel left as they were
+      (left) => {
+        if (p.op === 'edge.fillet' || p.op === 'edge.chamfer') leftOutFound(found, s.id, p.skipped, left, left.map(leftOutNote))
+      },
     )
     if (done) {
       const every = s.part === -1 && p.op === 'subtract'
@@ -877,14 +881,7 @@ async function runStep(engine: EngineCall, s: Step, parts: Flat[], fonts: Record
         })
         // what was left out, by the step's own edge numbers
         const skipped = r.skipped?.map((x) => ({ ...x, index: p.edges.indexOf(edges[x.index]!) }))
-        if (changed || skipped) found.keys[s.id] = { ...(changed ? { edgeKeys: keys } : {}), ...(skipped ? { skipped } : {}) }
-        const notes = r.notes?.map((n) => n.charAt(0).toUpperCase() + n.slice(1)) ?? []
-        const now = (skipped ?? []).map((x) => x.index)
-        if (before && skipped && JSON.stringify(before) !== JSON.stringify(now)) {
-          const list = (l: number[]) => (l.length ? l.map((i) => i + 1).join(', ') : 'none')
-          notes.unshift(`This step now leaves edges ${list(now)} as they were; when it was made it left ${list(before)}`)
-        }
-        if (notes.length) found.notes[s.id] = notes.join('. ') + '.'
+        leftOutFound(found, s.id, before, skipped, r.notes ?? [], changed ? keys : undefined)
         out[i] = keep(part, r.mesh)
         break
       }
@@ -917,6 +914,27 @@ function copyParams(p: StepParams): StepParams {
   if (q.op !== 'paint' || q.target?.kind !== 'seed' || !q.target.faceKey) return q
   const { faceKey: _key, ...target } = q.target
   return { ...q, target }
+}
+
+/** The note for an edge a round or bevel left as it was, as the mesh path words it (sx-geom edge.rs apply_some). */
+function leftOutNote(x: SkippedEdge): string {
+  return `edge ${x.index + 1} was left as it was: ${x.message}`
+}
+
+/**
+ * What a round or bevel that may leave edges out did, kept for its step the same way on either path: the edges it left
+ * as they were (by the step's own numbers) and the keys it found the others by, its notes, and a note when it leaves
+ * out other edges than when it was made (`before`).
+ */
+function leftOutFound(found: Found, id: string, before: number[] | undefined, skipped: SkippedEdge[] | undefined, said: string[], edgeKeys?: ([number, number] | null)[]): void {
+  if (edgeKeys || skipped) found.keys[id] = { ...(edgeKeys ? { edgeKeys } : {}), ...(skipped ? { skipped } : {}) }
+  const notes = said.map((n) => n.charAt(0).toUpperCase() + n.slice(1))
+  const now = (skipped ?? []).map((x) => x.index)
+  if (before && skipped && JSON.stringify(before) !== JSON.stringify(now)) {
+    const list = (l: number[]) => (l.length ? l.map((i) => i + 1).join(', ') : 'none')
+    notes.unshift(`This step now leaves edges ${list(now)} as they were; when it was made it left ${list(before)}`)
+  }
+  if (notes.length) found.notes[id] = notes.join('. ') + '.'
 }
 
 /** A step that went through: its note, for a pattern of steps which copies landed, and the edges it left out. */

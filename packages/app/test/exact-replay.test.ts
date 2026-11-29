@@ -830,3 +830,57 @@ for (const [host, said] of HOSTS) {
     expect(e.ops()).not.toContain('edge.fillet')
   })
 }
+
+// --- an exact round that may leave edges out leaves out those a key no longer names one face by, as the mesh path does
+
+const MISSING = 'the face reference is missing; repair the reference before editing'
+const SPLIT = 'the face reference was split; repair the reference before editing'
+const edge = (keys: [number, number], y = -5) => ({ a: [10, y, 0] as Vec3, b: [10, y, 5] as Vec3, face: [1, 0, 0] as Vec3, keys })
+const round = (edges: ReturnType<typeof edge>[], more: Record<string, unknown> = {}) => step('fillet-1', { op: 'edge.fillet', edges, radiusMm: 1, ...more } as StepParams)
+const filletEdges = (e: ReturnType<typeof engine>) => e.sent.find((x) => x.op === 'brep.fillet')!.req['edges'] as { keys: number[] }[]
+
+it('leaves out an edge whose key names no face of the part when the step may leave edges out, in the mesh path words', async () => {
+  const e = engine()
+  const r = await replayHistory(e.call, { history: history(box, round([edge([77, 77]), edge([77, 99], 5)], { allOrNothing: false })), exact: true })
+  // the stand-in kernel's part has one face, keyed 77: the edge keyed 99 is left out and the other goes to the kernel
+  expect(filletEdges(e).map((x) => x.keys)).toEqual([[77, 77]])
+  expect(r.status[1]).toEqual({ state: 'done', note: `Edge 2 was left as it was: ${MISSING}.`, skipped: [{ index: 1, code: 'face_reference', message: MISSING }] })
+  expect(e.ops()).not.toContain('edge.fillet')
+})
+
+it('leaves out an edge whose key names two faces of the part, in the mesh path words for a split face', async () => {
+  const e = engine()
+  const two = { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0, 20, 0, 0, 30, 0, 0, 20, 10, 0, 40, 0, 0, 50, 0, 0, 40, 10, 0], indices: [0, 1, 2, 3, 4, 5, 6, 7, 8] }
+  const face = (id: number, key: number) => ({ id, type: 'plane', surface: { kind: 'plane', normal: [0, 0, 1], offset: 0 }, key })
+  const split = async (op: string, req: unknown) => (op === 'brep.tessellate' ? { ...two, faceIds: [0, 1, 2], faces: [face(0, 77), face(1, 77), face(2, 55)] } : e.call(op, req))
+  const r = await replayHistory(split, { history: history(box, round([edge([77, 55]), edge([55, 55], 5)], { allOrNothing: false })), exact: true })
+  expect(filletEdges(e).map((x) => x.keys)).toEqual([[55, 55]])
+  expect(r.status[1]).toEqual({ state: 'done', note: `Edge 1 was left as it was: ${SPLIT}.`, skipped: [{ index: 0, code: 'face_reference', message: SPLIT }] })
+})
+
+it('says when an exact round now leaves out other edges than when it was made, as the mesh path says it', async () => {
+  const e = engine()
+  const r = await replayHistory(e.call, { history: history(box, round([edge([77, 77]), edge([77, 99], 5)], { allOrNothing: false, skipped: [] })), exact: true })
+  expect(r.status[1]!.note).toBe(`This step now leaves edges 2 as they were; when it was made it left none. Edge 2 was left as it was: ${MISSING}.`)
+})
+
+it('sends every edge to the kernel when the step must do all or none, or when every edge would be left out', async () => {
+  for (const more of [{}, { allOrNothing: true }]) {
+    clearReplayCache()
+    const e = engine()
+    const r = await replayHistory(e.call, { history: history(box, round([edge([77, 77]), edge([77, 99], 5)], more)), exact: true })
+    expect(filletEdges(e)).toHaveLength(2)
+    expect(r.status[1]).toEqual({ state: 'done' })
+  }
+  clearReplayCache()
+  const e = engine()
+  const refusing = async (op: string, req: unknown) => {
+    const answer = await e.call(op, req)
+    if (op === 'brep.fillet') throw new Error(`brep: ${REFUSED}`)
+    return answer
+  }
+  const r = await replayHistory(refusing, { history: history(box, round([edge([88, 77]), edge([77, 99], 5)], { allOrNothing: false })), exact: true })
+  expect(filletEdges(e)).toHaveLength(2)
+  expect(r.status[1]).toEqual({ state: 'broken', message: `brep: ${REFUSED}` })
+  expect(e.ops()).not.toContain('edge.fillet')
+})
