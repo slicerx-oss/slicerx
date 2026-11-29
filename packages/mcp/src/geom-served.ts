@@ -197,22 +197,29 @@ export function servedGeomEngine(bin: string, o: ServedOptions): DesignEngine {
       hold(c, false)
     })
 
-  // Whether the binary serves: `serve` with its input closed at once says HELLO and ends, where an sx-geom with no
-  // serve mode reads `serve` as an operation and refuses it. Asked once, before the first start.
+  // Whether the binary serves: `serve` says HELLO, and ends when its input then closes, where an sx-geom with no serve
+  // mode reads `serve` as an operation and refuses it once its input closes. Asked once, before the first start. The
+  // input closes only after HELLO, or at helloMs for a binary that says nothing: a serve whose input closed before it
+  // said HELLO could end without saying it, and the server then ran once per call for its whole life.
   const serves = (): Promise<boolean> =>
     new Promise((resolve) => {
       const c = spawn(bin, serveArgs, { stdio: ['pipe', 'pipe', 'ignore'] })
       track(c)
       let out: Uint8Array = new Uint8Array(0)
-      const timer = setTimeout(() => c.kill('SIGKILL'), helloMs)
+      const close = () => c.stdin!.end()
+      const quiet = setTimeout(close, helloMs)
+      const timer = setTimeout(() => c.kill('SIGKILL'), 2 * helloMs)
       c.on('error', () => resolve(false))
       c.stdin!.on('error', () => {})
-      c.stdout!.on('data', (d: Buffer) => (out = concat(out, new Uint8Array(d))))
+      c.stdout!.on('data', (d: Buffer) => {
+        out = concat(out, new Uint8Array(d))
+        if (out.length >= HELLO_BYTES.length) close()
+      })
       c.on('close', () => {
+        clearTimeout(quiet)
         clearTimeout(timer)
         resolve(out.length >= HELLO_BYTES.length && HELLO_BYTES.every((b, i) => out[i] === b))
       })
-      c.stdin!.end()
     })
 
   const ensure = async (): Promise<boolean> => {
