@@ -7,7 +7,7 @@
 // are kept from the last replays, so an edit of step k starts at k.
 import type { EdgeRef, FaceFrame, MovedFace, Vec3 } from './types'
 import { withTilt } from './tilt'
-import { IDENTITY, SEED_FACE_MM, bakeMesh, direction, findByKey, findTriangle, followed, followsOf, hasFaceOn, invert, keyOfTriangle, multiply, nearestTriangle, newSlot, point, type History, type HistoryMesh, type LoftProfile, type Mat4, type PaintLayer, type PaintTexts, type PatternCopies, type PrimitiveSpec, type ReplayResult, type SkippedEdge, type Step, type StepParams, type StepStatus } from './model'
+import { IDENTITY, SEED_FACE_MM, bakeMesh, direction, movedSurfaces, findByKey, findTriangle, followed, followsOf, hasFaceOn, invert, keyOfTriangle, multiply, nearestTriangle, newSlot, point, type History, type HistoryMesh, type LoftProfile, type Mat4, type PaintLayer, type PaintTexts, type PatternCopies, type PrimitiveSpec, type ReplayResult, type SkippedEdge, type Step, type StepParams, type StepStatus } from './model'
 import { facesMadeBySteps, featureSteps, madeBy } from './provenance'
 import { makesBody, placeBody, stepParts, turnedOff } from './numbering'
 import { stepSalt } from './salt'
@@ -70,6 +70,12 @@ interface Flat {
   splitAt?: Plane[]
   /** Faces left bare, by layer (HistoryMesh.unpainted). */
   unpainted?: Partial<Record<PaintLayer, number[]>>
+  /**
+   * A new body's faces as the step that made it gave them, in the part's frame and without their keys, until a step
+   * changes it: the next engine call reads their surfaces from them, and gives the faces the base keys it gives any
+   * mesh that comes without keys (faces.rs base_keys), so a reference saved to the body still names the same face.
+   */
+  madeWith?: { ids: number[]; table: unknown[] }
 }
 
 const flat = (m: HistoryMesh): Flat => ({ name: m.name, slot: m.slot, positions: Array.from(m.positions), indices: Array.from(m.indices), ...(m.faces ? { faces: { ...m.faces, ids: Array.from(m.faces.ids) } } : {}), ...(m.paint ? { paint: m.paint } : {}), ...(m.primitive ? { primitive: m.primitive } : {}) })
@@ -160,7 +166,7 @@ function boxAt(m: Pick<Flat, 'positions'>, t: Mat4): Box3 {
  * the step's note.
  */
 const next = (part: Flat, m: { positions: ArrayLike<number>; indices: ArrayLike<number>; faces?: Faces }, dropped?: () => void, ended?: () => void): Flat => {
-  const { faces: _old, paint, normals: _normals, smb, body, unmeshed: _keys, primitive: _made, facePaint: _byFace, splitAt: _planes, unpainted: _bare, ...rest } = part
+  const { faces: _old, paint, normals: _normals, smb, body, unmeshed: _keys, primitive: _made, facePaint: _byFace, splitAt: _planes, unpainted: _bare, madeWith: _surfaces, ...rest } = part
   if (paint && dropped) dropped()
   if ((smb || body !== undefined) && ended) ended()
   return { ...rest, positions: m.positions, indices: m.indices, ...(m.faces ? { faces: m.faces } : {}) }
@@ -358,7 +364,7 @@ const missed = (e: unknown): boolean => e instanceof Missed || e instanceof Exac
 
 /** A mesh part: no exact solid, and no shape the kernel would make it as (exact.ts makes no sphere yet). */
 const meshPart = (x: Flat): boolean => !x.smb && x.body === undefined && (!x.primitive || x.primitive.type === 'sphere')
-const meshOnly = ({ smb: _smb, body: _body, unmeshed: _keys, facePaint: _byFace, splitAt: _planes, ...rest }: Flat): Flat => rest
+const meshOnly = ({ smb: _smb, body: _body, unmeshed: _keys, facePaint: _byFace, splitAt: _planes, madeWith: _surfaces, ...rest }: Flat): Flat => rest
 
 /**
  * After an exact step on `from` (the parts it worked on): their paint by face goes on the parts the step made, whose
@@ -403,7 +409,7 @@ const meshedAll = (call: EngineCall, parts: Flat[]): Promise<Flat[]> => (parts.s
 const listed = (v: ArrayLike<number>): number[] => (Array.isArray(v) ? (v as number[]) : Array.from(v))
 
 /** A part's mesh as a mesh step takes it. */
-const meshOf = (p: Flat) => ({ positions: listed(p.positions), indices: listed(p.indices), ...(p.faces ? { faces: Array.isArray(p.faces.ids) ? p.faces : { ...p.faces, ids: listed(p.faces.ids) } } : {}) })
+const meshOf = (p: Flat) => ({ positions: listed(p.positions), indices: listed(p.indices), ...(p.faces ? { faces: Array.isArray(p.faces.ids) ? p.faces : { ...p.faces, ids: listed(p.faces.ids) } } : p.madeWith ? { faces: p.madeWith } : {}) })
 
 /** The bed's frame, which a loft profile with no frame of its own lies on. */
 const BED: FaceFrame = { origin: [0, 0, 0], normal: [0, 0, 1], u: [1, 0, 0], v: [0, 1, 0] }
@@ -656,9 +662,13 @@ async function runStep(engine: EngineCall, s: Step, parts: Flat[], fonts: Record
     if (exact && !found.fellBack.includes(s.id) && !found.notes[s.id]?.includes(EXACT_MESH_FROM_HERE)) noteMore(found, s.id, EXACT_MESH_FROM_HERE)
   }
   // A result in world space, back in the part's frame. Only the name and slot carry over: paint goes, as in next().
-  const local = (m: { positions: ArrayLike<number>; indices: ArrayLike<number> }, like: Pick<Flat, 'name' | 'slot' | 'paint'>): Flat => {
+  // Its faces come along without their keys (Flat.madeWith).
+  const local = (m: { positions: ArrayLike<number>; indices: ArrayLike<number>; faces?: Faces }, like: Pick<Flat, 'name' | 'slot' | 'paint'>): Flat => {
     if (like.paint) dropped()
-    return flat(bakeMesh({ name: like.name, slot: like.slot, ...m }, invert(s.transform)))
+    const back = invert(s.transform)
+    const body = flat(bakeMesh({ name: like.name, slot: like.slot, positions: m.positions, indices: m.indices }, back))
+    const ids = m.faces ? Array.from(m.faces.ids) : []
+    return m.faces && ids.length * 3 === body.indices.length ? { ...body, madeWith: { ids, table: movedSurfaces(m.faces.table, back) } } : body
   }
   const keep = (part: Flat, m: { positions: ArrayLike<number>; indices: ArrayLike<number>; faces?: Faces }) => next(part, m, dropped, ended)
   if (p.op === 'parts.add') return [...out, ...p.parts.map(flat)]
@@ -667,7 +677,7 @@ async function runStep(engine: EngineCall, s: Step, parts: Flat[], fonts: Record
   if (newBody && (p.op === 'shape.extrude' || p.op === 'sketch.revolve' || p.op === 'sketch.loft' || p.op === 'sketch.sweep')) {
     const name = p.name ? p.name : 'Body'
     const req = p.op === 'shape.extrude' ? { frame: p.frame, shape: p.shape, placement: p.placement ?? {}, spec: p.spec, ...(p.font ? { fontBase64: font(p.font, fonts) } : {}), ...(p.pattern ? { pattern: p.pattern } : {}) } : p.op === 'sketch.loft' ? { ...loftOpts(p), operation: 'new' } : p.op === 'sketch.sweep' ? { ...sweepOpts(p), operation: 'new' } : { frame: p.frame, loops: p.loops, axis: p.axis, angleDeg: p.angleDeg, operation: 'new' }
-    const r = lofted ?? ((await call(p.op, req)) as { mesh: { positions: number[]; indices: number[] } })
+    const r = lofted ?? ((await call(p.op, req)) as { mesh: { positions: number[]; indices: number[]; faces?: Faces } })
     const body = local(r.mesh, { name, slot: newSlot(p) ?? out[s.part]?.slot ?? 1 })
     placeBody(out, s.part, body)
     return out

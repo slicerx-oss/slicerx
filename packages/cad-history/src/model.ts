@@ -429,6 +429,46 @@ export function bakeMesh(m: HistoryMesh, t: Mat4): HistoryMesh {
   return { name: m.name, slot: m.slot, positions, indices }
 }
 
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+// sqrt, not hypot: it rounds the same on every platform, so a request built from it has one digest
+const along = (v: Vec3): Vec3 | null => {
+  const l = Math.sqrt(dot(v, v))
+  return l > 1e-12 ? [v[0] / l, v[1] / l, v[2] / l] : null
+}
+const isVec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'number')
+
+/**
+ * A face table's surfaces seen through `t`, as the engine moves them (faces.rs Surface::transformed): a plane through
+ * two of its directions, so a stretch or a mirror keeps it true; a round only through a turn, a move or an even
+ * scale, and a surface with no known form otherwise.
+ */
+export function movedSurfaces(table: readonly unknown[], t: Mat4): unknown[] {
+  if (t.every((v, k) => v === IDENTITY[k])) return table.slice()
+  const det = t[0]! * (t[5]! * t[10]! - t[9]! * t[6]!) - t[4]! * (t[1]! * t[10]! - t[9]! * t[2]!) + t[8]! * (t[1]! * t[6]! - t[5]! * t[2]!)
+  const cols: Vec3[] = [direction(t, [1, 0, 0]), direction(t, [0, 1, 0]), direction(t, [0, 0, 1])]
+  const s = Math.sqrt(dot(cols[0]!, cols[0]!))
+  const even = s > 1e-12 && cols.every((c, i) => Math.abs(Math.sqrt(dot(c, c)) - s) <= 1e-9 * s && cols.every((d, j) => j <= i || Math.abs(dot(c, d)) <= 1e-9 * s * s))
+  const other = { kind: 'other' }
+  return table.map((f) => {
+    const x = f as Record<string, unknown>
+    if (x['kind'] === 'plane' && isVec3(x['normal']) && typeof x['offset'] === 'number') {
+      const n = x['normal']
+      const side: Vec3 = Math.abs(n[0]) <= Math.abs(n[1]) && Math.abs(n[0]) <= Math.abs(n[2]) ? [1, 0, 0] : Math.abs(n[1]) <= Math.abs(n[2]) ? [0, 1, 0] : [0, 0, 1]
+      const t1 = cross(n, side)
+      const m = along(cross(direction(t, t1), direction(t, cross(n, t1))))
+      if (!m) return other
+      const normal: Vec3 = det < 0 ? [-m[0], -m[1], -m[2]] : m
+      return { kind: 'plane', normal, offset: dot(normal, point(t, [n[0] * x['offset'], n[1] * x['offset'], n[2] * x['offset']])) }
+    }
+    if (!even) return other
+    const axis = isVec3(x['axis']) ? along(direction(t, x['axis'])) : null
+    if (x['kind'] === 'cylinder' && isVec3(x['origin']) && axis && typeof x['radius'] === 'number') return { kind: 'cylinder', origin: point(t, x['origin']), axis, radius: x['radius'] * s }
+    if (x['kind'] === 'cone' && isVec3(x['apex']) && axis && typeof x['halfAngle'] === 'number') return { kind: 'cone', apex: point(t, x['apex']), axis, halfAngle: x['halfAngle'] }
+    if (x['kind'] === 'sphere' && isVec3(x['center']) && typeof x['radius'] === 'number') return { kind: 'sphere', center: point(t, x['center']), radius: x['radius'] * s }
+    return other
+  })
+}
+
 /** The key of face of triangle `t`, or 0 when the mesh's faces have no keys. */
 export function keyOfTriangle(mesh: Pick<HistoryMesh, 'faces'>, t: number): number {
   const f = mesh.faces
