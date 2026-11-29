@@ -7,7 +7,8 @@
 // answer of its own, to come after it has ended (SX_STANDIN_LATE_MS later, 1.5 s by default).
 // SX_STANDIN_SLOW=<file>: while the file names an operation, that operation's next call removes the file, logs
 // `{"pid", "slow"}` at once and answers 5 s later, so a test can end the process while the call runs. SX_STANDIN_PANIC=<op>
-// answers each call of that operation with a panic, as the engine answers one it catches.
+// answers each call of that operation with a panic, as the engine answers one it catches. SX_STANDIN_EOF_FIRST=1 is a
+// serve that ends without HELLO when its input closes before it says it (see below).
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { decodeFrame, encodeFrame, HELLO, takeFrame } from '@slicerx/cad-history/served'
@@ -24,7 +25,18 @@ if (served && once && starts >= 2) {
   setTimeout(() => process.exit(4), 60_000)
 } else if (served) {
   if (once) writeFileSync(once, String(starts + 1))
-  process.stdout.write(HELLO)
+  // SX_STANDIN_EOF_FIRST=1: says HELLO 300 ms late, and ends without it when its input closes first, as sx-geom serve
+  // could when its reader saw the input closed before its first write
+  if (process.env['SX_STANDIN_EOF_FIRST'] === '1') {
+    let said = false
+    process.stdin.once('end', () => {
+      if (!said) process.exit(0)
+    })
+    setTimeout(() => {
+      said = true
+      process.stdout.write(HELLO)
+    }, 300)
+  } else process.stdout.write(HELLO)
   let pending: Uint8Array = new Uint8Array(0)
   process.stdin.on('data', (d: Buffer) => {
     const next = new Uint8Array(pending.length + d.length)

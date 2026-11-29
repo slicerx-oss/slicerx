@@ -123,6 +123,16 @@ describe.skipIf(process.platform === 'win32')('the served design engine', () => 
     expect(new Set(calls.map((c) => c.pid)).size).toBe(3)
   }, 30_000)
 
+  it('serves a binary that ends without HELLO when its input closes before it says it, as sx-geom serve could on a busy machine', async () => {
+    const { bin, read } = setUp()
+    vi.stubEnv('SX_STANDIN_EOF_FIRST', '1')
+    const engine = servedGeomEngine(bin, { perCall: geomEngine(bin) })
+    expect(await engine.keepsBodies()).toBe(true)
+    const made = (await engine('brep.extrude', { withKeys: true })) as { body: number }
+    expect(made.body).toBe(PER_PROCESS + 1)
+    expect(new Set(read().filter((c) => c.op).map((c) => c.pid)).size).toBe(1)
+  }, 30_000)
+
   it('starts a binary served with the arguments it is given, as the desktop app takes --sx-geom-engine', async () => {
     const { bin, read } = setUp()
     const engine = servedGeomEngine(bin, { args: ['--sx-geom-engine'], perCall: geomEngine(bin) })
