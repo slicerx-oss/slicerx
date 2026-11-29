@@ -8,12 +8,12 @@
 // it). It stops the app by its process id. On macOS and Linux this check is a manual step (docs/release-gate.md).
 //   node scripts/gate/installer.mjs [--installer <setup.exe>] [--exe <slicerx.exe>] --out <dir> [--account <qa address>]
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { release, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { renderReport, runStatus } from './lib/report.mjs'
-import { mask, QA_ACCOUNT, sha256File, sleep, waitUntil } from './lib/util.mjs'
+import { mask, QA_ACCOUNT, removeTemp, sha256File, sleep, waitUntil } from './lib/util.mjs'
 
 const { values } = parseArgs({
   options: { installer: { type: 'string' }, exe: { type: 'string' }, out: { type: 'string' }, account: { type: 'string' }, port: { type: 'string' }, 'wait-signin': { type: 'string' }, commit: { type: 'string' } },
@@ -198,7 +198,7 @@ try {
     log(`stopped the app, pid ${child.pid}`)
   }
   await sleep(1000)
-  rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+  removeTemp(work, { log })
   rec.endedAt = result.endedAt = new Date().toISOString()
   rec.status = rec.steps.some((s) => s.ok === false) ? 'FAIL' : 'PASS'
   result.status = runStatus(result)

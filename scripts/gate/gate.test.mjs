@@ -4,7 +4,7 @@
 // the gate printer, the command line, the starter list against the starters the Vault is seeded with, and the report.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
@@ -19,7 +19,7 @@ import { exportOffers } from './scenarios/upload.mjs'
 import { isGatePrinter, plateLoaded, waitForPlate } from './scenarios/start.mjs'
 import { heaterSteps, hubDir, racePlan, WATCH_TIMINGS, watchPauseEnv } from './scenarios/watch.mjs'
 import { STARTERS, TOWER } from './lib/starters.mjs'
-import { mask, temperatureChanges, towerCheck, waitUntil } from './lib/util.mjs'
+import { mask, removeTemp, temperatureChanges, towerCheck, waitUntil } from './lib/util.mjs'
 
 const repo = join(import.meta.dirname, '..', '..')
 
@@ -483,6 +483,44 @@ describe('the export menus when the side pane starts shut', () => {
   it('stops with a plain message naming the pane when it will not open', async () => {
     const s = exportFake({ shutPane: true, stuck: true })
     await assert.rejects(() => exportOffers(s), /side pane that holds the Objects card is shut/)
+  })
+})
+
+describe('the temporary folder at the end of a run', () => {
+  const run = (status) => ({ platform: 'windows', scenarios: [{ id: 'a', title: 'Vault', status, steps: [] }] })
+  const refused = () => {
+    throw Object.assign(new Error('EPERM, Permission denied'), { code: 'EPERM' })
+  }
+  it('is named in the log and left when it will not go, and a passed run still passes', () => {
+    const lines = []
+    const dir = join(tmpdir(), 'sx-gate-held')
+    let gone
+    assert.doesNotThrow(() => (gone = removeTemp(dir, { log: (l) => lines.push(l), rm: refused })))
+    assert.equal(gone, false)
+    assert.equal(lines.length, 1)
+    assert.ok(lines[0].includes(dir), lines[0])
+    assert.match(lines[0], /EPERM/)
+    assert.match(lines[0], /left behind/)
+    assert.equal(runStatus(run('PASS')), 'PASS')
+  })
+  it('leaves a failed run failed', () => {
+    removeTemp(join(tmpdir(), 'sx-gate-held'), { log: () => {}, rm: refused })
+    assert.equal(runStatus(run('FAIL')), 'FAIL')
+  })
+  it('goes with no line in the log when it can be removed', () => {
+    const lines = []
+    const dir = mkdtempSync(join(tmpdir(), 'sx-gate-test-'))
+    writeFileSync(join(dir, 'agent-bridge.json'), '{}')
+    assert.equal(removeTemp(dir, { log: (l) => lines.push(l) }), true)
+    assert.equal(existsSync(dir), false)
+    assert.deepEqual(lines, [])
+  })
+  it('is removed only through that path by the bridge run and the signed installer check', () => {
+    for (const f of ['lib/app.mjs', 'installer.mjs']) {
+      const src = readFileSync(join(import.meta.dirname, f), 'utf8')
+      assert.ok(!/\brmSync\(/.test(src), `${f} removes a temporary file without removeTemp`)
+      assert.match(src, /removeTemp\(work, \{ log \}\)/, f)
+    }
   })
 })
 

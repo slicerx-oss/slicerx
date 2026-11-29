@@ -6,13 +6,13 @@
 // Crash reports stay on this computer: the app writes them into the run's own profile and never sends them, and the
 // gate copies any left at the end into the report folder.
 import { spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { sleep } from './util.mjs'
+import { removeTemp, sleep } from './util.mjs'
 
 export const repo = resolve(import.meta.dirname, '../../..')
 const win = process.platform === 'win32'
@@ -152,10 +152,11 @@ export async function startApp({ app, profile, log, extraEnv = {}, waitS = START
     }
     for (let i = 0; i < 20 && child.exitCode === null && child.signalCode === null; i++) await sleep(250)
     const stopped = child.exitCode !== null || child.signalCode !== null
-    rmSync(tokenFile, { force: true })
+    removeTemp(tokenFile, { log })
     // kept before the profile goes, so a stop the gate caused (a timeout, a kill) shows in the report
     const crashes = crashesTo ? keepCrashReports(crashDir(fresh), crashesTo) : []
-    if (!profile) rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+    // one that will not go is named in the log and left; it never fails a run whose checks passed
+    if (!profile) removeTemp(work, { log })
     return { stopped, crashes }
   }
   if (!existsSync(tokenFile)) {
