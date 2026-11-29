@@ -133,6 +133,42 @@ describe.skipIf(process.platform === 'win32')('the served design engine', () => 
     expect(new Set(read().filter((c) => c.op).map((c) => c.pid)).size).toBe(1)
   }, 30_000)
 
+  it('looks again when a look at whether it serves ends without a word, and serves', async () => {
+    const { bin, dir } = setUp()
+    const silent = join(dir, 'silent')
+    writeFileSync(silent, '2')
+    vi.stubEnv('SX_STANDIN_SILENT', silent)
+    const engine = servedGeomEngine(bin, { perCall: geomEngine(bin) })
+    expect(await engine.keepsBodies()).toBe(true)
+    expect(readFileSync(silent, 'utf8')).toBe('0')
+    const made = (await engine('brep.extrude', { withKeys: true })) as { body: number }
+    expect(made.body).toBe(PER_PROCESS + 1)
+  }, 30_000)
+
+  it('is never left once per call for life by looks that end without a word: that call runs per call, and the next one looks again', async () => {
+    const { bin, dir, read } = setUp()
+    const silent = join(dir, 'silent')
+    // three silent looks for the first ask, three more for the call after it
+    writeFileSync(silent, '6')
+    vi.stubEnv('SX_STANDIN_SILENT', silent)
+    const engine = servedGeomEngine(bin, { perCall: geomEngine(bin) })
+    expect(await engine.keepsBodies()).toBe(false)
+    // while it is undecided a call is answered as one per call is, so a replay cannot take it for served: the same
+    // answer as the engine run once per call, its body not named by a served process
+    const perCall = await geomEngine(bin)('brep.extrude', { withKeys: true })
+    const undecided = (await engine('brep.extrude', { withKeys: true })) as { body: number }
+    expect(undecided).toEqual(perCall)
+    expect(undecided.body).toBeLessThan(PER_PROCESS)
+    expect(readFileSync(silent, 'utf8')).toBe('0')
+    // the binary answers now: the server serves it, and names its bodies by its process
+    expect(await engine.keepsBodies()).toBe(true)
+    const made = (await engine('brep.extrude', { withKeys: true })) as { body: number }
+    expect(made.body).toBe(PER_PROCESS + 1)
+    const calls = read().filter((c) => c.op)
+    expect(calls.map((c) => c.op)).toEqual(['brep.extrude', 'brep.extrude', 'brep.extrude'])
+    expect(new Set(calls.map((c) => c.pid)).size).toBe(3)
+  }, 30_000)
+
   it('starts a binary served with the arguments it is given, as the desktop app takes --sx-geom-engine', async () => {
     const { bin, read } = setUp()
     const engine = servedGeomEngine(bin, { args: ['--sx-geom-engine'], perCall: geomEngine(bin) })

@@ -41,6 +41,8 @@ interface Job {
 }
 
 const HELLO_BYTES = new TextEncoder().encode(HELLO)
+// how many times the look at whether a binary serves is made in a row while the binary ends without a word
+const PROBES = 3
 
 /** Why a call that holds a body does not run when the served process stopped and did not start again. */
 export const ENGINE_DID_NOT_RESTART = 'The geometry engine stopped and did not start again, so this step did not run. Try it again.'
@@ -124,10 +126,12 @@ export function servedGeomEngine(bin: string, o: ServedOptions): DesignEngine {
   const timeoutMs = o.timeoutMs ?? 5 * 60_000
   const helloMs = o.helloMs ?? 5_000
   const serveArgs = [...(o.args ?? ['serve'])]
-  // unknown until the first start; a binary that never says HELLO is per call for the server's life
+  // unknown until a look at whether it serves gets an answer; a binary that refuses `serve` is per call for the
+  // server's life, and one that only ever ends silent stays unknown and is asked again
   let mode: 'unknown' | 'served' | 'perCall' = 'unknown'
   let child: ChildProcess | null = null
   let starting: Promise<boolean> | null = null
+  let probing: Promise<'serves' | 'refuses' | 'silent'> | null = null
   // the process that runs now; 0 when none does
   let generation = 0
   let made = 0
@@ -198,10 +202,10 @@ export function servedGeomEngine(bin: string, o: ServedOptions): DesignEngine {
     })
 
   // Whether the binary serves: `serve` says HELLO, and ends when its input then closes, where an sx-geom with no serve
-  // mode reads `serve` as an operation and refuses it once its input closes. Asked once, before the first start. The
-  // input closes only after HELLO, or at helloMs for a binary that says nothing: a serve whose input closed before it
-  // said HELLO could end without saying it, and the server then ran once per call for its whole life.
-  const serves = (): Promise<boolean> =>
+  // mode reads `serve` as an operation and refuses it once its input closes. The input closes only after HELLO, or at
+  // helloMs for a binary that says nothing: a serve whose input closed before it said HELLO could end without saying it.
+  // 'silent' (no output at all, or no process) is no answer either way, so it never decides the server's mode.
+  const serves = (): Promise<'serves' | 'refuses' | 'silent'> =>
     new Promise((resolve) => {
       const c = spawn(bin, serveArgs, { stdio: ['pipe', 'pipe', 'ignore'] })
       track(c)
@@ -209,7 +213,7 @@ export function servedGeomEngine(bin: string, o: ServedOptions): DesignEngine {
       const close = () => c.stdin!.end()
       const quiet = setTimeout(close, helloMs)
       const timer = setTimeout(() => c.kill('SIGKILL'), 2 * helloMs)
-      c.on('error', () => resolve(false))
+      c.on('error', () => resolve('silent'))
       c.stdin!.on('error', () => {})
       c.stdout!.on('data', (d: Buffer) => {
         out = concat(out, new Uint8Array(d))
@@ -218,18 +222,27 @@ export function servedGeomEngine(bin: string, o: ServedOptions): DesignEngine {
       c.on('close', () => {
         clearTimeout(quiet)
         clearTimeout(timer)
-        resolve(out.length >= HELLO_BYTES.length && HELLO_BYTES.every((b, i) => out[i] === b))
+        if (!out.length) resolve('silent')
+        else resolve(out.length >= HELLO_BYTES.length && HELLO_BYTES.every((b, i) => out[i] === b) ? 'serves' : 'refuses')
       })
     })
+
+  // Asked before the first start, up to PROBES times while the binary ends silent. Only HELLO or a refusal decides the
+  // mode; three silent ends leave it unknown, so this call runs per call and the next call asks again.
+  const probe = async (): Promise<'serves' | 'refuses' | 'silent'> => {
+    let r: 'serves' | 'refuses' | 'silent' = 'silent'
+    for (let i = 0; i < PROBES && r === 'silent'; i++) r = await serves()
+    return r
+  }
 
   const ensure = async (): Promise<boolean> => {
     if (child) return true
     if (mode === 'perCall') return false
     if (mode === 'unknown') {
-      starting ??= serves().finally(() => (starting = null))
-      const ok = await starting
-      if (mode === 'unknown') mode = ok ? 'served' : 'perCall'
-      if (!ok) return false
+      probing ??= probe().finally(() => (probing = null))
+      const r = await probing
+      if (mode === 'unknown' && r !== 'silent') mode = r === 'serves' ? 'served' : 'perCall'
+      if (r !== 'serves') return false
     }
     starting ??= start().finally(() => (starting = null))
     return starting
