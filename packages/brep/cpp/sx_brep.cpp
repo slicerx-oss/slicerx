@@ -667,7 +667,7 @@ void clear_merge_keys(SmBrep* a, SmBrep* b)
 //
 // rule: 0 asks nothing (tests only), 2 refuses such pairs
 const int kFlushRule = 2;
-// what a boolean refused for a rim says
+// what a boolean refused for a rim says: before the kernel is asked, and after it fails or answers wrong
 const char* const kFlushWords =
     "This lines up exactly with the edge of a lofted end, which the exact solid can't do yet. Draw it a little larger or "
     "smaller across than the end.";
@@ -684,8 +684,9 @@ const int kRimSamples = 16;
 // that stray. Every case that faulted in the sweeps lies within it; the kernel answers right on most cases between
 // 0.002 and 0.005, so those go to the kernel and its answer is checked (the loft-end guards)
 const double kRimMm = 0.002;
-// the band that says a flat face has a drawn rim at all, mm: half of the 0.01 mm a loft promises to stay within of
-// its drawing (sx_brep::DRAWN_MM), which stays below a tool drawn 0.01 mm off the rim
+// the band that says a flat face has a drawn rim at all, and that a failed, open or wrong boolean met a rim, mm:
+// half of the 0.01 mm a loft promises to stay within of its drawing (sx_brep::DRAWN_MM), which stays below a tool
+// drawn 0.01 mm off the rim
 const double kRimBandMm = 0.005;
 
 // points along each edge of a loop, kRimSamples spans apart
@@ -800,8 +801,10 @@ bool flush_rim(SmBrep* a, SmBrep* b, int rule)
 // body, a common that is the whole loft, a union that drops part or all of the tool. So where a flat face of either
 // body has a drawn rim and comes within kGuardGapMm of the other body's box (g_loft_end_near), each answer is checked
 // two ways before it is taken: its volume against what the inputs' volumes allow (g_interval), and points of the tool
-// classified against the body before and the result after (g_points_wrong). Either refuses it with kGuardWords. The
-// cases are in packages/geom/tests/exact_flush_cap.rs. A loft end with only straight edges is not checked.
+// classified against the body before and the result after (g_points_wrong). Either refuses it. A refused, failed or
+// open answer whose rim lies within kRimBandMm of the other body says the rule's words, since a size off the rim is
+// the way out; otherwise a wrong answer says kGuardWords and a failed one the kernel's own. The cases are in
+// packages/geom/tests/exact_flush_cap.rs. A loft end with only straight edges is not checked.
 const char* const kGuardWords =
     "The exact solid's answer for this step doesn't add up, so it wasn't used. Try the shape a little larger, smaller "
     "or moved; on a lofted end no size is sure to work.";
@@ -811,8 +814,9 @@ const double kGuardGapMm = 0.1;
 const double kGuardOnMm = 1e-3;
 // steps of a tool face's parameter grid on each side
 const int kGuardGrid = 5;
-// the guards in force: 1 the volume interval, 2 the tool points
-const int kGuards = 3;
+// the guards in force: 1 the volume interval, 2 the tool points, 4 the rule's words for a failed, open or wrong answer
+// on a rim
+const int kGuards = 7;
 #ifdef SX_BREP_FLUSH_PROBE
 // the guards in force and how many answers they refused: test builds only (the routine-probe feature)
 int loft_guards = kGuards;
@@ -952,6 +956,16 @@ bool g_points_wrong(const std::string& op, SmBrep* r, const std::vector<std::pai
     return false;
 }
 
+// whether every edge of b lies between two faces
+bool g_closed(SmBrep* b)
+{
+    SmTArray<SmEdge*> es;
+    if (SmApiGetEdges(b, es) != SM_SUCCESS) return false;
+    for (ULONG i = 0; i < es.GetSize(); ++i)
+        if (!es[i]->IsManifold()) return false;
+    return true;
+}
+
 // a op b; a and b are consumed whatever happens
 SmBrep* combine(SmBrep* a, SmBrep* b, const std::string& op)
 {
@@ -977,16 +991,25 @@ SmBrep* combine(SmBrep* a, SmBrep* b, const std::string& op)
         delete b;
         throw Error("kernel", kFlushWords);
     }
-    // near a loft's end: the inputs' volumes and the tool's points against the body, read now since the boolean
-    // consumes both
+    // near a loft's end: the inputs' volumes, the tool's points against the body, and whether a rim lies along the
+    // other body, read now since the boolean consumes both
     const bool near = guards && (g_loft_end_near(a, b) || g_loft_end_near(b, a));
+    bool rim = false;
     double va = 0, vb = 0;
     std::vector<std::pair<SmPoint3d, int>> ps;
     if (near) {
+        rim = (guards & 4) && (rim_on(a, b, kRimBandMm) || rim_on(b, a, kRimBandMm));
         if (guards & 1) va = g_vol(a), vb = g_vol(b);
         if (guards & 2)
             for (const SmPoint3d& q : g_points(b)) ps.push_back({q, g_where(a, q)});
     }
+    // a refusal after the kernel ran
+    auto refuse = [&](const char* words) {
+#ifdef SX_BREP_FLUSH_PROBE
+        ++guard_refusals;
+#endif
+        throw Error("kernel", words);
+    };
     if (op == "union") {
         clear_merge_keys(a, b);
         st = SmApiBooleanUnion(a, b, r);
@@ -996,18 +1019,18 @@ SmBrep* combine(SmBrep* a, SmBrep* b, const std::string& op)
     if (st != SM_SUCCESS || !r) {
         delete a;
         delete b;
+        // any status the kernel fails with on a rim; the sweeps measured only 1001
+        if (rim) refuse(kFlushWords);
         check(st == SM_SUCCESS ? SM_ERR : st, ("boolean " + op).c_str());
     }
     // the result is a, and b went into it
     if (near) {
-        bool wrong = (guards & 1) && g_interval(op, va, vb, g_vol(r));
+        bool wrong = rim && face_count(r) && !g_closed(r);
+        wrong = wrong || ((guards & 1) && g_interval(op, va, vb, g_vol(r)));
         wrong = wrong || ((guards & 2) && g_points_wrong(op, r, ps));
         if (wrong) {
             delete r;
-#ifdef SX_BREP_FLUSH_PROBE
-            ++guard_refusals;
-#endif
-            throw Error("kernel", kGuardWords);
+            refuse(rim ? kFlushWords : kGuardWords);
         }
     }
     return r;
@@ -2466,7 +2489,7 @@ void sx_brep_flush_rule(int rule) { flush_rule = rule; }
 // how many booleans the flush-rim rule has refused so far
 unsigned long long sx_brep_flush_refusals() { return flush_refusals; }
 
-// the loft-end guards for the booleans from now on (a sum of 1 and 2, as kGuards), for tests
+// the loft-end guards for the booleans from now on (a sum of 1, 2 and 4, as kGuards), for tests
 void sx_brep_loft_guards(int guards) { loft_guards = guards; }
 
 // how many answers the loft-end guards have refused so far

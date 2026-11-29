@@ -106,10 +106,10 @@ Cached objects include the source, recursive wrapper and kernel headers, compile
 
 | File | Bytes | gzip | SHA-256 |
 | --- | --- | --- | --- |
-| `lib/sx_brep.wasm` | 3,277,654 | 1,296,610 | `570f672b1900f09f23763d7dc830239aa23e05fd9d61d21d16b1a3a6b5af25d1` |
+| `lib/sx_brep.wasm` | 3,277,884 | 1,296,892 | `be15fa841da00db85370ac34d40dcf46acebf1eaeff567ce02160b46f8132324` |
 | `lib/sx_brep.mjs` | 63,340 | 17,861 | `ecda0a5fb31873ad175525b589c3fc45c98ed0aa967b23186df002eb0997760c` |
 
-Gzip sizes use Node zlib at level 9, matching the web bundle gate. The previous WASM was 1,294,758 bytes by the same method; this build adds 1,852 bytes and remains below the 1,400,000-byte ceiling.
+Gzip sizes use Node zlib at level 9, matching the web bundle gate. The previous WASM was 1,296,610 bytes by the same method; this build adds 282 bytes and remains below the 1,400,000-byte ceiling.
 
 ## Licenses
 

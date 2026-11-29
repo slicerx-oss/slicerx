@@ -203,8 +203,9 @@ unsafe extern "C" {
     fn sx_brep_guard_refusals() -> u64;
 }
 
-/// Sets which checks a boolean near a loft's end holds the kernel's answer to: a sum of 1 (the volume interval) and 2
-/// (the tool's points); 3 is the built set, 0 checks nothing.
+/// Sets which checks a boolean near a loft's end holds the kernel's answer to: a sum of 1 (the volume interval), 2
+/// (the tool's points) and 4 (the rim's words for a failed, open or wrong answer on a rim); 7 is the built set, 0
+/// checks nothing.
 /// Only a test build has the switch (the routine-probe feature); it says whether it was set.
 #[cfg(all(sx_brep_kernel, feature = "routine-probe"))]
 pub fn set_loft_guards(guards: i32) -> bool {

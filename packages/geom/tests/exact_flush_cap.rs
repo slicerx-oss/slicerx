@@ -2063,3 +2063,71 @@ fn right_answers_near_a_loft_end_pass_the_guards() {
     });
     assert!(bad.is_empty(), "{} of 60:\n{}", bad.len(), bad.join("\n"));
 }
+
+/// cases whose rim lies within 0.005 mm of the tool, past the rule's 0.002: what the kernel answers, and what the
+/// guards without the rim's words say
+const RECHECKED: [(&str, &str, &str); 6] = [
+    (
+        "F",
+        "ruled 2 Ellipse flare|outside 0.006|Sink",
+        "boolean union failed (SMLib status 1001)",
+    ),
+    (
+        "N",
+        "ruled 2 Circle flare|top|rim|1e-3|join",
+        "boolean union failed (SMLib status 1001)",
+    ),
+    (
+        "N",
+        "ruled 2 Circle flare|top|rim|1e-4|join",
+        "boolean union failed (SMLib status 1001)",
+    ),
+    (
+        "F",
+        "smooth 3 Rounded flare|outside 0.006|Sink",
+        "the result is not a solid: it is not closed",
+    ),
+    ("N", "ruled 2 Circle flare|top|rim|-1e-4|difference", GUARD_WORDS),
+    (
+        "N",
+        "ruled 2 Circle flare|top|rim|-1e-4|intersection",
+        GUARD_WORDS,
+    ),
+];
+
+// A boolean the kernel fails, answers open or answers wrong, with a loft's rim within 0.005 mm of the other body, says
+// the rule's words, since a size off the rim is the way out; the kernel's or the guards' own words say nothing of it.
+// The first three fail with the kernel's 1001, and the other three answer shells that are not closed (the guards also
+// find the last two wrong). All are past the rule's 0.002 mm, so it never asks them; with the routine-probe
+// feature they run with the rule off, and also without the rim's words to show what those replace.
+#[test]
+fn a_failed_open_or_wrong_answer_on_a_rim_says_the_rules_words() {
+    if std::env::var_os(KEYED_CASE).is_some() {
+        return;
+    }
+    let probe = sx_brep::guard_refusals().is_some();
+    let rows: Vec<Vec<String>> = RECHECKED
+        .iter()
+        .map(|(k, key, w)| vec![(*k).to_owned(), (*key).to_owned(), (*w).to_owned()])
+        .collect();
+    let bad = each_row(&rows, |f| {
+        let (kind, key) = (f[0].as_str(), f[1].as_str());
+        let mut bad = vec![];
+        let rule = if probe { Some(0) } else { None };
+        let got = keyed_in_process(kind, key, rule, None);
+        if !got.starts_with("refused") || !got.contains(RULE_WORDS) {
+            bad.push(format!("{kind} {key}: {got}"));
+        }
+        if probe {
+            let plain = keyed_in_process(kind, key, Some(0), Some(3));
+            if !plain.contains(f[2].as_str()) || plain.contains(RULE_WORDS) {
+                bad.push(format!(
+                    "{kind} {key}: without the rim's words {plain}, not {}",
+                    f[2]
+                ));
+            }
+        }
+        bad
+    });
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
