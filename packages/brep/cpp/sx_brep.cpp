@@ -653,11 +653,161 @@ void clear_merge_keys(SmBrep* a, SmBrep* b)
     }
 }
 
+// --- a loft's rim lying along the other body's edges or sides
+
+// The kernel's boolean faults (it reads an edge record that its own split of an edge has freed) or answers a wrong
+// solid with no error when a loft's curved rim (a circle, an ellipse or a rounded corner, drawn as a cubic spline)
+// lies along its whole length on the other body's edges or sides: a tool drawn on the end along its rim and joined,
+// stacked, cut or kept in common, the same a hair off the face, or a solid whose side runs through the rim. A loft's
+// curved rim was measured up to 1.26e-3 mm off the true circle or ellipse: close enough that the kernel takes the two
+// as one edge, too far for them to be one. So a pair whose rim lies within kRimMm is refused before the kernel is
+// asked (flush_rim); the cases are in packages/geom/tests/exact_flush_cap.rs. Other tool faces within the kernel's
+// contact tolerance of an end face are not refused: the answer may come out as if they touched, as it does on any
+// body.
+//
+// rule: 0 asks nothing (tests only), 2 refuses such pairs
+const int kFlushRule = 2;
+// what a boolean refused for a rim says
+const char* const kFlushWords =
+    "This lines up exactly with the edge of a lofted end, which the exact solid can't do yet. Draw it a little larger or "
+    "smaller across than the end.";
+#ifdef SX_BREP_FLUSH_PROBE
+// the rule in force and how many booleans it refused: test builds only (the routine-probe feature)
+int flush_rule = kFlushRule;
+unsigned long long flush_refusals = 0;
+#endif
+
+// samples along each edge of a rim
+const int kRimSamples = 16;
+// how near the other body a rim must lie along its whole length to be refused before the kernel is asked, mm. A loft's
+// rim was measured up to 1.26e-3 mm off its circle or ellipse (exact_flush_cap.rs), so 0.002 keeps a margin over
+// that stray. Every case that faulted in the sweeps lies within it, and the kernel answers right on most cases
+// between 0.002 and 0.005
+const double kRimMm = 0.002;
+// points along each edge of a loop, kRimSamples spans apart
+std::vector<SmPoint3d> rim_points(SmLoop* l)
+{
+    std::vector<SmPoint3d> out;
+    SmTArray<SmEdge*> es;
+    l->GetEdges(es);
+    for (ULONG i = 0; i < es.GetSize(); ++i) {
+        SmCurve* c = es[i]->GetCurve();
+        double t0 = 0, t1 = 0;
+        if (!c || SmApiEdgeParameterRange(es[i], t0, t1) != SM_SUCCESS) continue;
+        for (int k = 0; k <= kRimSamples; ++k) {
+            SmPoint3d p;
+            if (c->EvaluatePoint(t0 + (t1 - t0) * k / kRimSamples, p) == SM_SUCCESS) out.push_back(p);
+        }
+    }
+    return out;
+}
+
+// whether any edge of a loop is a curved drawn spline: a B-spline that is not rational and strays more than mm from
+// the straight line between its ends, as a loft's rim does where it follows a circle or an ellipse. The kernel's own
+// arcs, circles and ellipses are rational, lines are lines, and a loft's straight rim edges are drawn straight
+bool drawn_rim(SmLoop* l, double mm)
+{
+    SmTArray<SmEdge*> es;
+    l->GetEdges(es);
+    for (ULONG i = 0; i < es.GetSize(); ++i) {
+        SmCurve* c = es[i]->GetCurve();
+        double t0 = 0, t1 = 0;
+        if (!c || c->GetType() != SmBSplineCurve_TYPE || c->IsRational() || SmApiEdgeParameterRange(es[i], t0, t1) != SM_SUCCESS) continue;
+        SmPoint3d a, b;
+        if (c->EvaluatePoint(t0, a) != SM_SUCCESS || c->EvaluatePoint(t1, b) != SM_SUCCESS) continue;
+        SmVector3d ab(b.x - a.x, b.y - a.y, b.z - a.z);
+        const double len2 = dot(ab, ab);
+        for (int k = 1; k < kRimSamples; ++k) {
+            SmPoint3d p;
+            if (c->EvaluatePoint(t0 + (t1 - t0) * k / kRimSamples, p) != SM_SUCCESS) continue;
+            SmVector3d ap(p.x - a.x, p.y - a.y, p.z - a.z);
+            // off the chord, or off its one point for a closed edge
+            double off2 = len2 > 0 ? dot(ap, ap) - dot(ap, ab) * dot(ap, ab) / len2 : dot(ap, ap);
+            if (off2 > mm * mm) return true;
+        }
+    }
+    return false;
+}
+
+// whether p is within mm of an edge of b, or of a face of b that is not flat and square to n (the rim's plane): a
+// face that is flat and parallel to the rim's plane is where a flush tool's face lies, and a rim inside it is no
+// trouble unless it lies on that face's edges too
+bool near_body(const SmPoint3d& p, const SmTArray<SmEdge*>& es, const SmTArray<SmFace*>& fs, const SmVector3d& n, double mm)
+{
+    for (ULONG i = 0; i < es.GetSize(); ++i) {
+        SmCurve* c = es[i]->GetCurve();
+        double t0 = 0, t1 = 0;
+        if (!c || SmApiEdgeParameterRange(es[i], t0, t1) != SM_SUCCESS) continue;
+        SmBoolean ok = FALSE;
+        double t = 0, d = 0;
+        if (c->DropPoint(SmExtent1d(t0, t1), p, nullptr, mm, nullptr, ok, t, d) == SM_SUCCESS && ok && d <= mm) return true;
+    }
+    for (ULONG i = 0; i < fs.GetSize(); ++i) {
+        SmPoint3d o;
+        SmVector3d fn;
+        SmSurface* s = fs[i]->GetSurface();
+        if (!s || (s->IsPlanar(1e-6, &o, &fn) && std::fabs(std::fabs(dot(fn, n)) - 1) < 1e-6)) continue;
+        SmPoint3d c;
+        double d = 0;
+        if (SmApiFaceClosestPoint(fs[i], p, c, d) == SM_SUCCESS && d <= mm) return true;
+    }
+    return false;
+}
+
+// whether a flat face of a has a rim, a curved drawn spline, that lies along its whole length within mm of b's edges
+// or of b's faces that are not parallel to it
+bool rim_on(SmBrep* a, SmBrep* b, double mm)
+{
+    SmPoint3d blo, bhi;
+    if (SmApiBrepBoundingBox(b, FALSE, blo, bhi) != SM_SUCCESS) return false;
+    SmTArray<SmFace*> af, bf;
+    SmTArray<SmEdge*> be;
+    SmApiGetFaces(a, af);
+    SmApiGetFaces(b, bf);
+    SmApiGetEdges(b, be);
+    for (ULONG i = 0; i < af.GetSize(); ++i) {
+        SmPoint3d o;
+        SmVector3d n;
+        if (!af[i]->GetSurface() || !af[i]->GetSurface()->IsPlanar(1e-6, &o, &n)) continue;
+        SmPoint3d lo, hi;
+        if (SmApiFaceBoundingBox(af[i], FALSE, lo, hi) != SM_SUCCESS || lo.x > bhi.x + mm || blo.x > hi.x + mm || lo.y > bhi.y + mm || blo.y > hi.y + mm ||
+            lo.z > bhi.z + mm || blo.z > hi.z + mm)
+            continue;
+        SmTArray<SmLoop*> ls;
+        af[i]->GetLoops(ls);
+        for (ULONG k = 0; k < ls.GetSize(); ++k) {
+            if (!drawn_rim(ls[k], mm)) continue;
+            std::vector<SmPoint3d> ps = rim_points(ls[k]);
+            if (!ps.empty() && std::all_of(ps.begin(), ps.end(), [&](const SmPoint3d& p) { return near_body(p, be, bf, n, mm); })) return true;
+        }
+    }
+    return false;
+}
+
+// whether a boolean of a and b meets a rim the kernel faults on (rule 2 and up)
+bool flush_rim(SmBrep* a, SmBrep* b, int rule)
+{
+    return rule >= 2 && (rim_on(a, b, kRimMm) || rim_on(b, a, kRimMm));
+}
+
 // a op b; a and b are consumed whatever happens
 SmBrep* combine(SmBrep* a, SmBrep* b, const std::string& op)
 {
     SmBrep* r = nullptr;
     long st;
+#ifdef SX_BREP_FLUSH_PROBE
+    const int rule = flush_rule;
+#else
+    const int rule = kFlushRule;
+#endif
+    if ((op == "union" || op == "difference" || op == "intersection") && flush_rim(a, b, rule)) {
+#ifdef SX_BREP_FLUSH_PROBE
+        ++flush_refusals;
+#endif
+        delete a;
+        delete b;
+        throw Error("kernel", kFlushWords);
+    }
     if (op == "union") {
         clear_merge_keys(a, b);
         st = SmApiBooleanUnion(a, b, r);
@@ -2123,6 +2273,14 @@ char* sx_brep_call(const char* op, const char* request)
 }
 
 void sx_brep_free(char* reply_text) { std::free(reply_text); }
+
+#ifdef SX_BREP_FLUSH_PROBE
+// the flush-rim rule for the booleans from now on (0 or 2, as kFlushRule), for tests
+void sx_brep_flush_rule(int rule) { flush_rule = rule; }
+
+// how many booleans the flush-rim rule has refused so far
+unsigned long long sx_brep_flush_refusals() { return flush_refusals; }
+#endif
 
 // The hand-over between this table and bodies owned as Rust values (src/handover.rs). Temporary: these three, `lent`
 // and its check in `free` go when the last operation that takes or makes a body here is made over typed bodies (the
