@@ -3,7 +3,7 @@
 // Small helpers for the release gate (docs/release-gate.md): masking what could be a secret, bounded waits, file
 // hashes and reading temperature changes out of G-code. No dependencies beyond Node.
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, rmSync } from 'node:fs'
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -37,6 +37,21 @@ export async function waitUntil(check, { timeoutMs, everyMs = 1000, onWait } = {
     if (waitedMs >= timeoutMs) return { value: null, waitedMs, timedOut: true }
     await onWait?.(waitedMs)
     await sleep(Math.min(everyMs, Math.max(0, timeoutMs - waitedMs)))
+  }
+}
+
+/**
+ * Removes a run's temporary folder or file. When that fails (Windows can hold a stopped web view's folder for a while
+ * and answer EPERM), the run keeps its result: the log names what was left behind. True when it went.
+ */
+export function removeTemp(path, { log = (line) => process.stderr.write(`${line}
+`), rm = rmSync } = {}) {
+  try {
+    rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+    return true
+  } catch (e) {
+    log(`could not remove the temporary ${path} (${e?.code ?? (e instanceof Error ? e.message : String(e))}); it was left behind`)
+    return false
   }
 }
 
