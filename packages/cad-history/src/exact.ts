@@ -7,7 +7,7 @@
 // leaves is the solid's tessellation, with the solid's faces and keys.
 import type { FaceFrame, FreeShape, MovedFace, Polygon, Shape, Vec2, Vec3 } from './types'
 import { placeBody } from './numbering'
-import { direction, findTriangle, IDENTITY, invert, multiply, newSlot, point, type HistoryMesh, type Mat4, type PaintLayer, type PaintTarget, type PaintTexts, type PrimitiveSpec, type SolidSpec, type Step, type StepParams } from './model'
+import { direction, findTriangle, IDENTITY, invert, multiply, newSlot, point, type HistoryMesh, type Mat4, type PaintLayer, type PaintTarget, type PaintTexts, type PrimitiveSpec, type SkippedEdge, type SolidSpec, type Step, type StepParams } from './model'
 
 export type Call = (op: string, request: unknown) => Promise<unknown>
 
@@ -899,8 +899,10 @@ export const EXACT_SHELL = 'brep.shell'
  * `missed` is told which copies (from 0, in `copies` order) left no face of their own in the result, from the kernel's
  * `missed` list of outlines or cutters, or null when the kernel's reply does not say (an engine from before it did).
  * `opened` is told the key of each face a shell left open, as it found them (0 for one without).
+ * `leftOut` is told the edges a round or bevel that may leave some out left as they were (edgesLeftOut), when it left
+ * some or the step was saved leaving some.
  */
-export async function exactStep(call: Call, s: Step, given: ExactPart[], fellBack: (error?: unknown) => void, solids: Solids = { keep: false, made: () => {} }, pushed: Pushed = () => {}, copies?: readonly Mat4[], tooBig?: (chars: number, limit: number) => void, missed?: (copies: number[] | null) => void, opened?: (keys: number[]) => void): Promise<ExactPart[] | null> {
+export async function exactStep(call: Call, s: Step, given: ExactPart[], fellBack: (error?: unknown) => void, solids: Solids = { keep: false, made: () => {} }, pushed: Pushed = () => {}, copies?: readonly Mat4[], tooBig?: (chars: number, limit: number) => void, missed?: (copies: number[] | null) => void, opened?: (keys: number[]) => void, leftOut?: (edges: SkippedEdge[]) => void): Promise<ExactPart[] | null> {
   const p = s.params
   let parts = given
   const frame = rigidFrame(s.transform)
@@ -1066,9 +1068,13 @@ export async function exactStep(call: Call, s: Step, given: ExactPart[], fellBac
         const edges = p.edges.map((e) => ({ a: point(inv, e.a), b: point(inv, e.b), ...(e.center ? { center: point(inv, e.center) } : {}), ...(e.keys ? { keys: e.keys } : {}) }))
         // an edge a band split in pieces would be found by its place as one of them: never a part of the edge in silence
         if (target.splitAt?.length && edges.some((e) => edgeCrosses(target.splitAt!, e.a, e.b, e.center))) throw new ExactBroken(EDGE_SPLIT_BY_BAND)
+        // a step that may leave edges out leaves out those a key no longer names one face by, as the mesh path does
+        const left = edgesLeftOut(p.edges, target.faces?.keys?.length ? target.faces.keys : target.unmeshed, p.allOrNothing)
+        const asked = left.length ? edges.filter((_, i) => !left.some((x) => x.index === i)) : edges
         const size = p.op === 'edge.fillet' ? { radiusMm: p.radiusMm } : { distanceMm: p.distanceMm, ...(p.distance2Mm !== undefined ? { distance2Mm: p.distance2Mm } : {}) }
-        const r = await call(p.op === 'edge.fillet' ? 'brep.fillet' : 'brep.chamfer', { body: b, edges, ...size, ...kept })
+        const r = await call(p.op === 'edge.fillet' ? 'brep.fillet' : 'brep.chamfer', { body: b, edges: asked, ...size, ...kept })
         out[s.part] = await part(target, r)
+        if (p.allOrNothing === false && (left.length || p.skipped?.length)) leftOut?.(left)
         return out
       }
       case 'plane.cut': {
@@ -1098,4 +1104,25 @@ export async function exactStep(call: Call, s: Step, given: ExactPart[], fellBac
     fellBack(e)
     return null
   }
+}
+
+/** What the mesh path says of a saved key that names no face of the part, and of one that names more than one. */
+const KEY_MISSING = 'the face reference is missing; repair the reference before editing'
+const KEY_SPLIT = 'the face reference was split; repair the reference before editing'
+
+/**
+ * The edges of a round or bevel that may leave some out (`allOrNothing` false) that one of their keys no longer names
+ * exactly one face of the part by (`keys`, one per face), by their place in `edges`, each as the mesh path leaves it
+ * out: code face_reference, in its words for the first key that fails. None for a step that must do all or none, a
+ * part whose keys are not known, or when every edge would be left out: the kernel then refuses the step as before.
+ */
+export function edgesLeftOut(edges: readonly { keys?: readonly [number, number] }[], keys: readonly number[] | undefined, allOrNothing: boolean | undefined): SkippedEdge[] {
+  if (allOrNothing !== false || !keys?.length) return []
+  const named = (k: number) => keys.filter((x) => x === k).length
+  const left: SkippedEdge[] = []
+  edges.forEach((e, index) => {
+    const n = e.keys?.map(named).find((c) => c !== 1)
+    if (n !== undefined) left.push({ index, code: 'face_reference', message: n ? KEY_SPLIT : KEY_MISSING })
+  })
+  return left.length === edges.length ? [] : left
 }
