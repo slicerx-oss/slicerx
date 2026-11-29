@@ -945,7 +945,8 @@ fn shell_op(req: &Value, enc: MeshOut, files: FileLoader<'_>) -> Result<Value> {
     let open: Vec<OpenFace> = field_or_default(req, "open")?;
     let wall: f64 = field(req, "wallMm")?;
     let opts: BooleanOptions = field_or_default(req, "options")?;
-    let (mut m, mut r) = shell::shell(&it.world(), &open, wall, &opts)?;
+    let made = made_faces(req, &it);
+    let (mut m, mut r) = shell::shell_made(&it.world(), made.as_ref(), &open, wall, &opts)?;
     // a cavity that crosses itself takes the robust cut, which leaves slivers and triangles with no area on the
     // wall's flat patches: they go as a boolean's do. Its flat faces are not filled again, so a clean result stays
     // as it was
@@ -960,6 +961,24 @@ fn shell_op(req: &Value, enc: MeshOut, files: FileLoader<'_>) -> Result<Value> {
     let mut v = mesh_report(&m, enc);
     insert(&mut v, "report", to_value(&r)?);
     Ok(v)
+}
+
+/// The faces a part's mesh came with but no keys for (the faces the step that made the body gave it), placed as
+/// the part is. The mesh itself has the faces found on it (`faces::base_keys`), so a saved reference still names
+/// the face it named; these are only what its surfaces were made as.
+#[cfg(feature = "shell")]
+fn made_faces(req: &Value, it: &Item) -> Option<crate::faces::Faces> {
+    let v = req.get("mesh")?;
+    let f = v.get("mesh").unwrap_or(v).get("faces")?;
+    let f: crate::faces::Faces = serde_json::from_value(f.clone()).ok()?;
+    if !f.keys.is_empty() || f.ids.len() != it.mesh.triangles.len() {
+        return None;
+    }
+    Some(if it.transform == IDENTITY {
+        f
+    } else {
+        f.transformed(&it.transform)
+    })
 }
 
 /// [`boolean::storage_mesh`] for a shell, refused at the shell with what it can change: its wall
@@ -1224,6 +1243,79 @@ mod tests {
         );
         // In the item's own frame, as other ops reply.
         assert!(out["bounds"]["min"][0].as_f64().unwrap().abs() < 1e-6);
+    }
+
+    /// A half hull extruded with its plane faces, sent with them but no keys as a replay sends a new body, placed by
+    /// a quarter turn and a move: the shell reads its planes, and the keys stay the ones found on the mesh.
+    #[cfg(feature = "shell")]
+    #[test]
+    fn a_new_body_shelled_with_the_faces_it_was_made_with_through_the_worker() {
+        let f = crate::vec3::Frame {
+            origin: [0.0; 3],
+            u: [0.0, 1.0, 0.0],
+            v: [0.0, 0.0, 1.0],
+            w: [1.0, 0.0, 0.0],
+        };
+        let outline = vec![
+            [0.0, 30.0],
+            [0.0, 8.0],
+            [3.0, 3.0],
+            [8.0, 0.5],
+            [15.0, 0.0],
+            [22.0, 2.0],
+            [25.0, 8.0],
+            [25.0, 30.0],
+        ];
+        let hull = build::extrude(&[crate::poly2d::Polygon::simple(outline)], &f, 0.0, 120.0).unwrap();
+        assert!(hull.faces.as_ref().is_some_and(|f| f.keys.is_empty()));
+        let turned = [
+            0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, -3.0, 2.0, 1.0,
+        ];
+        // the top and the centerline (local y 0, facing -y), in world: a quarter turn takes local -y to world +x
+        let open = json!([{ "at": [5.0 - 12.5, -3.0 + 60.0, 32.0], "normal": [0, 0, 1] }, { "at": [5.0, -3.0 + 60.0, 22.0], "normal": [1, 0, 0] }]);
+        let ask = |mesh: Value| {
+            run(
+                "shell",
+                &json!({ "mesh": { "mesh": mesh, "transform": turned }, "open": open, "wallMm": 1.5, "keySalt": 9, "withFaces": true }),
+            )
+        };
+        let voxel = ask(MeshOut::Flat.mesh(&hull));
+        let exact = ask(MeshOut::FlatFaces.mesh(&hull));
+        assert_eq!(voxel["report"]["exact"], false);
+        assert_eq!(exact["report"]["exact"], true, "{}", exact["report"]);
+        assert_eq!(exact["report"]["openFaces"], 2);
+        assert_eq!(exact["report"]["openKeys"], voxel["report"]["openKeys"]);
+        assert!(
+            exact["triangles"].as_u64().unwrap() < 1000,
+            "{}",
+            exact["triangles"]
+        );
+        let (a, b) = (
+            exact["volumeMm3"].as_f64().unwrap(),
+            voxel["volumeMm3"].as_f64().unwrap(),
+        );
+        assert!((a - b).abs() < 0.02 * b, "{a} vs {b}");
+        // the outside keeps the keys found on the mesh, where the voxel wall keeps none
+        let mut found = hull.clone();
+        found.faces = None;
+        crate::faces::with_key_salt(Some(9), || crate::faces::base_keys(&mut found));
+        let base = found.faces.unwrap().keys;
+        let kept = |v: &Value| {
+            let mut k: Vec<u64> = v["mesh"]["faces"]["keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_u64)
+                .filter(|k| base.contains(k))
+                .collect();
+            k.sort_unstable();
+            k.dedup();
+            k
+        };
+        let mut all = base.clone();
+        all.sort_unstable();
+        assert_eq!(kept(&exact), all);
+        assert!(kept(&voxel).is_empty());
     }
 
     #[cfg(feature = "threads")]
