@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
 // A vitest reporter for runs with --retry. It names each test that failed and then passed on a retry, so a retry
-// cannot hide a flaky test: a GitHub annotation, and the name appended to the file in SX_FLAKY_OUT, which
+// cannot hide a flaky test: a GitHub annotation with the first line of the failed try's error, that error in full in
+// the log (vitest prints only the pass), and the name appended to the file in SX_FLAKY_OUT, which
 // `flaky-check.sh retried` checks against scripts/ci/flaky.d. It also writes each test that failed on every try to the
 // file in SX_FAILED_OUT, for `flaky-check.sh failed`, which lets the run pass only when each of them is quarantined.
 // An error outside any test (a file that did not load, a suite or hook error, an unhandled error, an interrupted run)
@@ -39,15 +40,18 @@ export default class FlakyReporter {
 
   onTestCaseResult(testCase) {
     const diagnostic = testCase.diagnostic()
-    if (testCase.result().state === 'passed' && diagnostic && diagnostic.retryCount > 0) {
-      this.#flaky.push(`${fileOf(testCase.module, process.cwd())} > ${testCase.fullName}`)
+    const result = testCase.result()
+    if (result.state === 'passed' && diagnostic && diagnostic.retryCount > 0) {
+      // a passed result keeps the errors of the tries before it, so the log can say why the first one failed
+      this.#flaky.push({ name: `${fileOf(testCase.module, process.cwd())} > ${testCase.fullName}`, errors: result.errors ?? [] })
     }
   }
 
   onTestRunEnd(testModules = [], unhandledErrors = [], reason = 'failed') {
     const file = process.env.SX_FLAKY_OUT
-    for (const name of this.#flaky) {
-      console.log(`::warning title=Flaky test (passed on retry)::${name}`)
+    for (const { name, errors } of this.#flaky) {
+      console.log(`::warning title=Flaky test (passed on retry)::${name}${errors.length ? `: ${firstLine(errors[0])}` : ''}`)
+      for (const error of errors) console.log(`failed try of ${name}:\n${String(error?.stack ?? error?.message ?? error)}`)
       if (file) appendFileSync(file, `${name}\n`)
     }
     const failedOut = process.env.SX_FAILED_OUT
