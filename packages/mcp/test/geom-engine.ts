@@ -3,15 +3,14 @@
 // The engine for design tests. With a built engine (packages/geom/wasm/pkg/sx_geom_wasm.wasm, or SX_GEOM_WASM) calls
 // run in the real wasm, the build the app loads; without one they replay replies recorded from it in
 // fixtures/<name>.json.gz, keyed by test, so the tests run anywhere. SX_GEOM_RECORD=1 with a built engine records again,
-// packed: each long number array (a mesh's positions, indices, face ids) once, as binary (packReplies); a fixture recorded
-// whole before that still replays as it is.
+// packed: each long number array (a mesh's positions, indices, face ids) once, as raw binary (packReplies); a fixture
+// recorded whole, or in the older packed form, still replays as it is.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { gunzipSync, gzipSync } from 'node:zlib'
 import { dirname, join } from 'node:path'
 import { clearReplayCache, type EngineCall } from '@slicerx/cad-history'
-import { packReplies, unpackReplies } from './geom-replies-pack'
-export { PACKED_FORMAT, packReplies, unpackReplies } from './geom-replies-pack'
+import { packedFile, readReplies } from './geom-replies-pack'
+export { PACKED_FORMAT, packReplies, readFixture, readReplies, unpackReplies } from './geom-replies-pack'
 import { afterAll, afterEach, beforeAll, beforeEach, expect } from 'vitest'
 
 export type { Recorded } from './geom-replies-pack'
@@ -197,7 +196,7 @@ export function replayEngine(fixture: string, replies: Record<string, Recorded[]
 export function writeRecording(fixture: string, recorded: Record<string, Recorded[]>): boolean {
   if (Object.values(recorded).every((list) => list.length === 0)) return false
   mkdirSync(dirname(fixture), { recursive: true })
-  writeFileSync(fixture, gzipSync(`${JSON.stringify(packReplies(recorded))}\n`, { level: 9 }))
+  writeFileSync(fixture, packedFile(recorded))
   return true
 }
 
@@ -210,7 +209,7 @@ export function useGeomEngine(name: string, opts: { live?: () => EngineCall } = 
   const fixture = join(__dirname, 'fixtures', `${name}.json.gz`)
   const record = liveEngine && process.env['SX_GEOM_RECORD'] === '1'
   const recorded: Record<string, Recorded[]> = {}
-  const replies: Record<string, Recorded[]> = !liveEngine && existsSync(fixture) ? unpackReplies(JSON.parse(gunzipSync(readFileSync(fixture)).toString('utf8'))) : {}
+  const replies: Record<string, Recorded[]> = !liveEngine && existsSync(fixture) ? readReplies(readFileSync(fixture)) : {}
   const replay = liveEngine ? undefined : replayEngine(fixture, replies)
   const out: { engine: EngineCall } = { engine: () => Promise.reject(new Error('the engine is set in beforeAll')) }
   beforeAll(async () => {
