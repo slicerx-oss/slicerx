@@ -159,7 +159,8 @@ test('each Bambu Lab series is told where its access code is, and that Developer
   }
   for (const id of ['bambu-p1p', 'bambu-p1s']) assert.match(find(id).ip, /Settings, then WLAN/, id)
   for (const id of ['bambu-a1', 'bambu-a1-mini']) assert.match(find(id).credential!, /swipe to page 3 and tap LAN Only Mode/, id)
-  for (const m of PRINTER_MODELS.filter((x) => x.brand === 'bambu-lab')) {
+  // The P3C's guide leaves Developer Mode out until a source names the firmware that brought it.
+  for (const m of PRINTER_MODELS.filter((x) => x.brand === 'bambu-lab' && x.id !== 'bambu-p3c')) {
     assert.match(m.find.credential!, /Developer Mode \(.*firmware [0-9.]+ and later\)/, m.id)
     assert.match(m.find.credential!, /Optional, for printing directly/, m.id)
     assert.match(m.find.credential!, /Bambu Connect/, m.id)
@@ -167,4 +168,7 @@ test('each Bambu Lab series is told where its access code is, and that Developer
     assert.doesNotMatch(m.find.credential!, /changes each time/, m.id)
   }
   assert.match(find('bambu-x1-carbon').credential!, /micro SD card/)
+  assert.match(find('bambu-p3c').ip, /Settings, then LAN Only/)
+  assert.match(find('bambu-p3c').credential!, /access code \(8 characters\)/)
+  assert.doesNotMatch(find('bambu-p3c').credential!, /firmware|Developer Mode/)
 })

@@ -366,6 +366,25 @@ describe('the model grid', () => {
     expect(adoptFound(EMPTY_FORM, { ...FOUND, name: 'Workshop H3C', model: 'H3C' }).modelId).toBe('bambu-h3c')
   })
 
+  it('offers the Bambu Lab P3C under Bambu Lab and in search, with its picture', () => {
+    const tile = modelsForTile(brandTile('bambu-lab')!)
+    const p3c = tile.find((m) => m.id === 'bambu-p3c')
+    expect(p3c).toMatchObject({ name: 'P3C', kinematics: 'corexy', enclosed: true, nozzles: [0.2, 0.4, 0.6, 0.8], nozzleCount: 7, filamentSystem: 'ams' })
+    const [id, m, name, code, tools] = ['bambu-p3c', p3c, 'P3C', 'N11', 7] as const
+    expect(searchSetup(name.toLowerCase()).models.map((x) => x.id), id).toEqual([id])
+    expect(printerImage(id), id).toMatch(new RegExp(`printer-images/${id}\\.webp$`))
+    const r = render(createElement(PrinterPicture, { model: m!, brand: 'Bambu Lab' }))
+    expect(r.el.querySelector('img')?.getAttribute('alt'), id).toBe(`Bambu Lab ${name}`)
+    r.done()
+    const form = pickModel(EMPTY_FORM, id)
+    expect(form.nozzles, id).toHaveLength(tools)
+    expect(form.nozzles[0], id).toMatchObject({ size: 0.4 })
+    expect(form.connection, id).toBe('bambu-lan')
+    expect(profileIdOf(form), id).toBe(id)
+    // A printer that announces itself by its model code's name picks its own profile.
+    expect(adoptFound(EMPTY_FORM, { ...FOUND, name: `Workshop ${name}`, model: name }).modelId, `${id} ${code}`).toBe(id)
+  })
+
   it('every catalog printer resolves to a picture or the placeholder, never a broken image', () => {
     for (const m of PRINTER_MODELS) {
       const r = render(createElement(PrinterPicture, { model: m, brand: 'Brand' }))

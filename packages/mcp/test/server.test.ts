@@ -376,6 +376,20 @@ describe('the Prusa Core One L', () => {
   })
 })
 
+describe('the Bambu Lab P3C', () => {
+  it('is found by a client and comes with its own machine settings', async () => {
+    const h = await connect()
+    const [id, bed, height, tools] = ['bambu-p3c', [256, 256], 260, 7] as const
+    const hits = data<{ output: { id: string }[] }>(await h.call('slicerx_printer_profile_search', { query: id.replace('-', ' ') }))
+    expect(hits.output.map((x) => x.id), id).toContain(id)
+    const p = data<{ config: Record<string, unknown> }>(await h.call('slicerx_get_profile', { profile: `machine:${id}` }))
+    expect(p.config['printable_height'], id).toBe(height)
+    expect(p.config['printable_area'], id).toEqual([[0, 0], [bed[0], 0], [bed[0], bed[1]], [0, bed[1]]])
+    // One nozzle per extruder is the setting's default, which a profile leaves out.
+    expect(p.config['extruder_max_nozzle_count'] ?? [1], id).toEqual([tools])
+  })
+})
+
 describe('the Bambu Lab H3C', () => {
   it('is found by a client and comes with its own machine settings', async () => {
     const h = await connect()
