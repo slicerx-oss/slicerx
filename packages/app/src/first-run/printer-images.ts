@@ -35,6 +35,7 @@ export const IMAGE_IDS: ReadonlySet<string> = new Set([
   'creality-k1c',
   'creality-k2-plus',
   'elegoo-centauri-carbon',
+  'elegoo-centauri-carbon-2',
   'elegoo-neptune-4-max',
   'elegoo-neptune-4-plus',
   'elegoo-neptune-4-pro',

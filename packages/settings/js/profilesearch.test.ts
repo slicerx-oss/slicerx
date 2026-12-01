@@ -27,6 +27,8 @@ describe('searchProfiles', () => {
     expect(await names('core')).toEqual(['Prusa Research Core One', 'Prusa Research Core One INDX', 'Prusa Research Core One L'])
     expect((await names('mk3.5'))[0]).toBe('Prusa Research MK3.5')
     expect((await names('prusa mk3'))).toEqual(expect.arrayContaining(['Prusa Research MK3.5', 'Prusa Research MK3.9']))
+    expect((await names('centauri carbon 2'))[0]).toBe('Elegoo Centauri Carbon 2')
+    expect(await names('centauri')).toEqual(expect.arrayContaining(['Elegoo Centauri Carbon', 'Elegoo Centauri Carbon 2']))
   })
   it('forgives typos', async () => {
     expect(await names('bamboo lab')).toContain('Bambu Lab A1')
@@ -35,7 +37,7 @@ describe('searchProfiles', () => {
   })
   it('finds nothing for nonsense and lists everything for an empty query', async () => {
     expect(await names('zzzzqqqq')).toEqual([])
-    expect((await searchProfiles('')).length).toBe(76)
+    expect((await searchProfiles('')).length).toBe(77)
   })
   it('uses an installed provider, and returns an empty list when it throws', async () => {
     setProfileProvider(() => [{ id: 'mine', vendor: 'Acme', model: 'Rocket 3000', nozzles: [0.4] }])

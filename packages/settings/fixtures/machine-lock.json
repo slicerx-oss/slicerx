@@ -30,6 +30,7 @@
   "creality-k1c": "17215c6e",
   "creality-k2-plus": "0cac04c7",
   "elegoo-centauri-carbon": "0da5317f",
+  "elegoo-centauri-carbon-2": "fc56c07a",
   "elegoo-neptune-4": "0fd35bed",
   "elegoo-neptune-4-max": "47dc90d8",
   "elegoo-neptune-4-plus": "47f83862",
@@ -120,6 +121,7 @@
   "gcode maker_bambu_h3c": "85c5be8b",
   "gcode maker_bambu_p3c": "e78a6c70",
   "gcode maker_prusa_mk3.5": "51c9eee1",
-  "gcodeModels": "8c41dd41"
+  "gcode maker_elegoo_centauri_carbon_2": "9f72c839",
+  "gcodeModels": "ee57f01e"
  }
 }

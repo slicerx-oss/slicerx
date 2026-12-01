@@ -429,6 +429,20 @@ describe('the model grid', () => {
     expect(profileIdOf(form)).toBe('prusa-mk3.5')
   })
 
+  it('offers the Elegoo Centauri Carbon 2 under Elegoo and in search, with its picture and the maker nozzles', () => {
+    const cc2 = modelsForTile(brandTile('elegoo')!).find((m) => m.id === 'elegoo-centauri-carbon-2')
+    expect(cc2).toMatchObject({ name: 'Centauri Carbon 2', kinematics: 'corexy', enclosed: true, nozzles: [0.2, 0.4, 0.6, 0.8] })
+    expect(searchSetup('centauri carbon 2').models.map((m) => m.id)).toContain('elegoo-centauri-carbon-2')
+    expect(printerImage('elegoo-centauri-carbon-2')).toMatch(/printer-images\/elegoo-centauri-carbon-2\.webp$/)
+    const r = render(createElement(PrinterPicture, { model: cc2!, brand: 'Elegoo' }))
+    expect(r.el.querySelector('img')?.getAttribute('alt')).toBe('Elegoo Centauri Carbon 2')
+    r.done()
+    // SlicerX does not speak its network protocol yet, so setup saves G-code for it.
+    const form = pickModel(EMPTY_FORM, 'elegoo-centauri-carbon-2')
+    expect(form.connection).toBe('export')
+    expect(profileIdOf(form)).toBe('elegoo-centauri-carbon-2')
+  })
+
   it('falls back to the placeholder when a picture fails to load', () => {
     const m = PRINTER_MODELS.find((x) => x.id === 'bambu-h2d')!
     const r = render(createElement(PrinterPicture, { model: m, brand: 'Bambu Lab' }))

@@ -1246,6 +1246,26 @@
     "951c6d35232a084fab2899f0b86ccda1"
    ]
   },
+  "elegoo-centauri-carbon-2": {
+   "before_layer_change_gcode": [
+    "65005d455eb43b8b7d2468843796d85b"
+   ],
+   "change_filament_gcode": [
+    "b697ff08c53ff0745c54415107d876e7"
+   ],
+   "layer_change_gcode": [
+    "8ca20d2b375f9a72e88e08c040547c93"
+   ],
+   "machine_end_gcode": [
+    "10bc61eb47e56d58808322f8b8a42e56"
+   ],
+   "machine_pause_gcode": [
+    "dd9965c086fc5fa6b3d9759ea204a568"
+   ],
+   "machine_start_gcode": [
+    "f0f23df2cd6212459495169b4e6e72fd"
+   ]
+  },
   "elegoo-neptune-4": {
    "before_layer_change_gcode": [
     "65005d455eb43b8b7d2468843796d85b"
