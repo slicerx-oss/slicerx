@@ -103,7 +103,7 @@ test('a workflow with the wrong number of parts, the wrong --of or a second save
   try {
     const bad = workflow
       .replace('part: [1, 2, 3]', 'part: [1, 2]')
-      .replace('windows-rust-tests.mjs ${{ matrix.part }} --of 3\n        timeout-minutes: 40', 'windows-rust-tests.mjs ${{ matrix.part }} --of 2\n        timeout-minutes: 40')
+      .replace('windows-rust-tests.mjs ${{ matrix.part }} --of 3\n        timeout-minutes: 55', 'windows-rust-tests.mjs ${{ matrix.part }} --of 2\n        timeout-minutes: 55')
       .replace('save-if: ${{ matrix.part == 1 }}', 'save-if: true')
     const { problems } = check({ root, metadata, weights, workflow: bad })
     assert.ok(problems.some((p) => /rust-macos-parts: the matrix has parts \[1, 2\], the split has 3/.test(p)), problems.join('\n'))
