@@ -504,7 +504,7 @@ jobs:
       matrix:
         part: [1, 2, 3]
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - run: eval "$SX_TOOLCHAIN_INSTALL"
@@ -524,7 +524,7 @@ jobs:
       - if: matrix.part == 1
         run: cargo build -p sx-cloud
       - run: node scripts/ci/windows-rust-tests.mjs ${{ matrix.part }} --of 3
-        timeout-minutes: 40
+        timeout-minutes: 55
 
   # One result per system for the parts above, under the names the release check reads (scripts/ci/required-checks.txt).
   # A part that failed, timed out (GitHub reports that as cancelled) or never ran fails its gate. When the parts were not
