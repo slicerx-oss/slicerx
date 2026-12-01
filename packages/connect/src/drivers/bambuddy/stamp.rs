@@ -104,6 +104,12 @@ const MODELS: &[Model] = &[
         extra: &[],
     },
     Model {
+        short: "P3C",
+        display: "Bambu Lab P3C",
+        id: "N11",
+        extra: &[],
+    },
+    Model {
         short: "H2S",
         display: "Bambu Lab H2S",
         id: "O1S",

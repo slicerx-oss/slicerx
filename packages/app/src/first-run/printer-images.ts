@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
 // Pictures of catalog printers for the model grid: the makers' cover images from the OrcaSlicer
-// profile resources (Bambu Studio 2.9.1's for the H3C), 240 px webp where the source is that
+// profile resources (Bambu Studio 2.9.1's for the H3C, 2.9.2's for the P3C), 240 px webp where the source is that
 // large, in packages/profiles/printer-images (AGPL-3.0-or-later, see REUSE.toml). A model
 // without one gets the drawn placeholder. A test keeps this list and the folder in step.
 
@@ -18,6 +18,7 @@ export const IMAGE_IDS: ReadonlySet<string> = new Set([
   'bambu-p1p',
   'bambu-p1s',
   'bambu-p2s',
+  'bambu-p3c',
   'bambu-x1-carbon',
   'bambu-x1',
   'bambu-x1e',

@@ -28,6 +28,13 @@ const FIND_H2 = find({
   serial: SERIAL,
 })
 
+// The H2 steps without the Developer Mode line: no source names the P3C's first firmware with Developer Mode yet.
+const FIND_P3C = find({
+  ip: FIND_H2.ip,
+  credential: `Open the same LAN Only page. ${CODE} ${REACH} ${LIVEVIEW}`,
+  serial: SERIAL,
+})
+
 const FIND_P1 = find({
   ip: 'On the printer screen, open Settings, then WLAN. The IP address is shown there.',
   credential: `The access code (8 characters) is on the WLAN page. If the printer later refuses it, read it again there. If the printer can't be reached, open LAN Only Mode on that page and choose Yes. Optional, for printing directly: with LAN Only Mode on, scroll down the WLAN page to Developer Mode (firmware 01.08.02.00 and later), read the notice to the end and choose Enable. Without it, prints go through Bambu Connect, where you press Print.`,
@@ -77,6 +84,18 @@ export const BAMBU: PrinterModel[] = [
     filamentSystem: 'ams',
   }),
   bambu({ id: 'bambu-p2s', name: 'P2S', kinematics: 'corexy', enclosed: true, buildVolume: rect(256, 256, 256), nozzles: STD, filamentSystem: 'ams', find: FIND_H2 }),
+  bambu({
+    id: 'bambu-p3c',
+    name: 'P3C',
+    kinematics: 'corexy',
+    enclosed: true,
+    buildVolume: rect(256, 256, 260),
+    nozzles: STD,
+    nozzleCount: 7,
+    filamentSystem: 'ams',
+    find: FIND_P3C,
+    note: 'Seven print tools that swap on one carriage. Each filament prints on a tool of its own. Every tool is sliced with the one nozzle size picked for the printer, so a rack with nozzles of different sizes is not supported yet.',
+  }),
   bambu({
     id: 'bambu-a1',
     find: FIND_A1,

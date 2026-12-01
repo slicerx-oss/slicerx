@@ -36,7 +36,7 @@ const table = (): Record<string, string> => ({
 
 describe('machine settings', () => {
   it('covers the models Orca has a profile for and records what was checked', () => {
-    expect(Object.keys(models)).toHaveLength(63)
+    expect(Object.keys(models)).toHaveLength(64)
     expect(MACHINE_CHECKED_COMMIT).toMatch(/^[0-9a-f]{7,}$/)
     for (const [id, e] of Object.entries(models)) {
       // A model no slicer has a profile for is written from the maker's own documents, which it names.
@@ -85,7 +85,8 @@ describe('machine settings', () => {
     const ids = listPrinterProfiles().map((p) => p.id)
     // The MK3.5's maker G-code family goes into packages/profiles/gcode.json as a change of its own. Until it is there
     // the printer takes the schema's start and end G-code; once it is, it is held to this check like every other model.
-    const awaiting = ['prusa-mk3.5'].filter((id) => !gcode.models[id])
+    // The P3C waits the same way for its own.
+    const awaiting = ['prusa-mk3.5', 'bambu-p3c'].filter((id) => !gcode.models[id])
     for (const id of ids) if (!awaiting.includes(id)) expect(gcodeStatus(id), id).toBeDefined()
     expect(Object.keys(gcode.models).filter((id) => gcode.pending.includes(id))).toEqual([])
     for (const id of ids) {
@@ -231,6 +232,24 @@ describe('dual and multi nozzle printers', () => {
     expect(c['machine_switch_extruder_time']).toBe(4)
     expect(c['support_chamber_temp_control']).toBe(true)
     expect((printerConfig('bambu-h3c', 0.8) as Record<string, unknown>)['max_layer_height']).toEqual([0.56])
+  })
+  it('has the P3C from Bambu Studio 2.9.2\'s presets: seven nozzles on one extruder', () => {
+    const [id, name, bed, height, tools] = ['bambu-p3c', 'P3C', [256, 256], 260, 7] as const
+    const e = machineEntry(id)
+    expect(e?.orca?.profile, id).toBe(`Bambu Lab ${name} 0.4 nozzle`)
+    expect(e?.bambuStudio, id).toBe('02.09.02.62')
+    expect(Object.keys(e?.nozzles ?? {}), id).toEqual(['0.2', '0.6', '0.8'])
+    for (const n of [0.2, 0.4, 0.6, 0.8]) {
+      const c = printerConfig(id, n) as Record<string, unknown>
+      expect(c['nozzle_diameter'], `${id} ${n}`).toEqual([n])
+      expect(c['printable_area'], `${id} ${n}`).toEqual([[0, 0], [bed[0], 0], [bed[0], bed[1]], [0, bed[1]]])
+      expect(c['printable_height'], `${id} ${n}`).toBe(height)
+      expect(c['extruder_max_nozzle_count'], `${id} ${n}`).toEqual([tools])
+    }
+    expect((printerConfig(id, 0.8) as Record<string, unknown>)['max_layer_height'], id).toEqual([0.56])
+    const p3c = printerConfig('bambu-p3c') as Record<string, unknown>
+    expect(p3c['machine_switch_extruder_time']).toBe(4)
+    expect(p3c['support_chamber_temp_control']).toBe(true)
   })
   it('has the H2C and Kobra X from the makers profiles', () => {
     const h2c = printerConfig('bambu-h2c') as Record<string, unknown>

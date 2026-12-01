@@ -37,6 +37,12 @@
     "https://store.bblcdn.com/s7/default/2d1a01cd2dca425eb071ccc28c26c9fa/spec.pdf"
    ]
   },
+  "bambu-p3c": {
+   "flavor": "marlin",
+   "sources": [
+    "https://bambulab.com/en-us/p3c/specs"
+   ]
+  },
   "bambu-a1": {
    "flavor": "marlin",
    "sources": [

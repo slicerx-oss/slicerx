@@ -14,7 +14,8 @@
 // parents and the MCP server's tiers read the model's resolved presets instead, with the same widths.
 // packages/profiles/overlays/bbl-2.9.json holds whole resolved entries from Bambu Studio 2.9's own presets for the Bambu Lab
 // models OrcaSlicer 2.4.2 has no presets for (the H3C): an entry the brand file lacks is written from them, and one it
-// has is left as it is.
+// has is left as it is. packages/profiles/overlays/bbl-2.9.2.json does the same with Bambu Studio 2.9.2's presets for
+// the P3C.
 // scripts/gen-resolved.ts applies them before writing, and scripts/apply-overlay.ts applies them to the shipped files, so
 // a regeneration of any of these files keeps them. Applying one twice changes nothing.
 import { sameValue } from './diff'
@@ -76,6 +77,8 @@ export const PRUSA_FIRST_LAYER_OVERLAY = 'overlays/prusa-first-layer.json'
 export const CREALITY_V3_OVERLAY = 'overlays/creality-ender-3-v3.json'
 /** Whole resolved entries from Bambu Studio 2.9's presets (the H3C), relative to packages/profiles. */
 export const BBL_29_OVERLAY = 'overlays/bbl-2.9.json'
+/** Whole resolved entries from Bambu Studio 2.9.2's presets (the P3C), relative to packages/profiles. */
+export const BBL_292_OVERLAY = 'overlays/bbl-2.9.2.json'
 
 /**
  * Every maker overlay, in the order they apply: the brand whose resolved file it writes, the vendor filament file it
@@ -83,7 +86,8 @@ export const BBL_29_OVERLAY = 'overlays/bbl-2.9.json'
  * process-speeds.json.
  */
 export const MAKER_OVERLAYS: readonly { path: string; brand: string; filaments?: string; machineJson: boolean; processSpeeds?: boolean }[] = [
-  // First, so the 2.8 values for every process tier reach the entries it writes.
+  // First, so the 2.8 values for every process tier reach the entries they write.
+  { path: BBL_292_OVERLAY, brand: 'bambu-lab', machineJson: false },
   { path: BBL_29_OVERLAY, brand: 'bambu-lab', machineJson: false },
   { path: BBL_OVERLAY, brand: 'bambu-lab', filaments: 'filaments/BBL.json', machineJson: false },
   { path: PRUSA_OVERLAY, brand: 'prusa', machineJson: true },

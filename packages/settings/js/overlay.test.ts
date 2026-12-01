@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { addModelEntries, applyFilamentOverlay, applyMachineOverlay, applyProcessPresetOverlay, applyResolvedOverlay, BBL_29_OVERLAY, BBL_OVERLAY, CREALITY_V3_OVERLAY, MAKER_OVERLAYS, PRUSA_BRIM_OVERLAY, PRUSA_FIRST_LAYER_OVERLAY, PRUSA_OVERLAY, type MachineFile, type MakerOverlay, type ResolvedBrand, type SpeedsFile, type VendorData } from './overlay'
+import { addModelEntries, applyFilamentOverlay, applyMachineOverlay, applyProcessPresetOverlay, applyResolvedOverlay, BBL_29_OVERLAY, BBL_292_OVERLAY, BBL_OVERLAY, CREALITY_V3_OVERLAY, MAKER_OVERLAYS, PRUSA_BRIM_OVERLAY, PRUSA_FIRST_LAYER_OVERLAY, PRUSA_OVERLAY, type MachineFile, type MakerOverlay, type ResolvedBrand, type SpeedsFile, type VendorData } from './overlay'
 import { printerConfig, printerProfile, processConfig, processSpeedSource } from './profiles'
 import { resolvedProfile } from './resolved'
 import { loadFilamentPreset } from './filaments'
@@ -390,5 +390,49 @@ describe('Bambu Studio 2.9 presets for the H3C', () => {
   it('needs a default nozzle preset to write an entry', () => {
     const o: MakerOverlay = { filament: {}, machine: {}, process: {}, models: { m: { orca: { vendor: 'BBL', profile: 'x' }, nozzles: { '0.6': { machine: { preset: 'x', values: {} }, filament: { preset: 'f', values: {} }, process: {} } } } } }
     expect(() => addModelEntries({ models: {} }, o, () => 0.4)).toThrow(/no 0.4 mm nozzle presets/)
+  })
+})
+
+describe('Bambu Studio 2.9.2 presets for the P3C', () => {
+  const v292 = (): MakerOverlay => read<MakerOverlay>(BBL_292_OVERLAY)
+  const v29 = (): MakerOverlay => read<MakerOverlay>(BBL_29_OVERLAY)
+
+  it('is listed before the 2.9 and 2.8 overlays and writes whole entries only', () => {
+    const paths = MAKER_OVERLAYS.map((o) => o.path)
+    expect(paths.indexOf(BBL_292_OVERLAY)).toBeLessThan(paths.indexOf(BBL_29_OVERLAY))
+    expect(Object.keys(v292().models ?? {})).toEqual(['bambu-p3c'])
+    expect(v292().machine).toEqual({})
+    expect(v292().process).toEqual({})
+    expect(v292().filament).toEqual({})
+    expect(v292().source).toMatchObject({ app: 'Bambu Studio 02.09.02.62' })
+  })
+
+  it('leaves the models the data already has alone, and writes the shipped entries again from nothing', () => {
+    const shipped = readFileSync(profiles + 'resolved/bambu-lab.json', 'utf8')
+    const kept = JSON.parse(shipped) as ResolvedBrand
+    applyResolvedOverlay(kept, v292(), nozzle)
+    expect(JSON.stringify(kept) + '\n').toBe(shipped)
+    // Without the entries, the overlay writes them, and the 2.9 and 2.8 values for every tier go on top, as shipped.
+    const data = JSON.parse(shipped) as ResolvedBrand
+    delete data.models['bambu-p3c']
+    applyResolvedOverlay(data, v292(), nozzle)
+    applyResolvedOverlay(data, v29(), nozzle)
+    applyResolvedOverlay(data, overlay, nozzle)
+    expect(JSON.stringify(data) + '\n').toBe(shipped)
+  })
+
+  it('gives the P3C the maker presets on every nozzle, with Bambu PLA Basic as its filament', async () => {
+    const [id, height] = ['bambu-p3c', 260] as const
+    for (const [n, layer] of [[0.2, 0.1], [0.4, 0.2], [0.6, 0.3], [0.8, 0.4]] as const) {
+      const r = await resolvedProfile(id, 'standard', n)
+      expect(r, `${id} ${n}`).toBeDefined()
+      expect(r!.process['layer_height'] ?? defaultConfig()['layer_height'], `${id} ${n}`).toBe(layer)
+      expect(r!.orca?.filamentId, `${id} ${n}`).toBe('GFA00')
+    }
+    expect((await resolvedProfile(id, 'fine'))!.process['layer_height'], id).toBe(0.12)
+    const layer = await stockLayer({ printerId: id, tier: 'standard', slots: [] })
+    expect(layer!.source, id).toBe('orca')
+    expect(layer!.filamentIds, id).toEqual(['GFA00'])
+    expect(layer!.values['printable_height'], id).toBe(height)
   })
 })

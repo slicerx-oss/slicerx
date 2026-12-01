@@ -1011,6 +1011,78 @@
     },
     {
       "identity": {
+        "model": "bambu-p3c",
+        "firmware": "marlin"
+      },
+      "key": "change_filament_gcode",
+      "source": "BambuStudio",
+      "version": "2.9.2",
+      "exactFingerprint": "03d6033adb3f12378e997db13e88a11b564e8501b3476babdceba7edc2cfa0f7",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "bddbdaf9176b2bb821b67a92ed4bd4e4e3fc61747997333a41cb4b5767515ebd"
+    },
+    {
+      "identity": {
+        "model": "bambu-p3c",
+        "firmware": "marlin"
+      },
+      "key": "layer_change_gcode",
+      "source": "BambuStudio",
+      "version": "2.9.2",
+      "exactFingerprint": "2909353fb12e1f83a440a04fe24480e8931c9298f6908874d41355be418e0c44",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "7e8d6cdaf079ed85493456046729482a14681558d8b3cc40c99fddbb38f90e36"
+    },
+    {
+      "identity": {
+        "model": "bambu-p3c",
+        "firmware": "marlin"
+      },
+      "key": "machine_end_gcode",
+      "source": "BambuStudio",
+      "version": "2.9.2",
+      "exactFingerprint": "7605588ff2ac7909bee41c4f03f3871927dd6b472be7b1c4e9755a2c191cfeac",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "dbeed29dba26e34319e2cc9aa452fb062e8d205391f6133a192d814c60fd52bd"
+    },
+    {
+      "identity": {
+        "model": "bambu-p3c",
+        "firmware": "marlin"
+      },
+      "key": "machine_pause_gcode",
+      "source": "BambuStudio",
+      "version": "2.9.2",
+      "exactFingerprint": "3ba8fe3c593046dd6662a6befdebff2f4695dfa447462bc1e0414fadc3c5637c",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "3ba8fe3c593046dd6662a6befdebff2f4695dfa447462bc1e0414fadc3c5637c"
+    },
+    {
+      "identity": {
+        "model": "bambu-p3c",
+        "firmware": "marlin"
+      },
+      "key": "machine_start_gcode",
+      "source": "BambuStudio",
+      "version": "2.9.2",
+      "exactFingerprint": "8525552b461aed3a58fb4f7ecb0c298a3057499873afd80aafae880bf6b35366",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "9c5fe24548916c4d777cb9bea0875daa587bbe99a167c719acd9f780bf3a6d40"
+    },
+    {
+      "identity": {
+        "model": "bambu-p3c",
+        "firmware": "marlin"
+      },
+      "key": "time_lapse_gcode",
+      "source": "BambuStudio",
+      "version": "2.9.2",
+      "exactFingerprint": "6407e11190db4cab5aea8cd4bc5055453b7e38ba48870c0e383071a504633f98",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "2e47974f16d8d1f4b3d4ee4dd229a1cbbc280e371d91f9f82fbeb5a442fa25f6"
+    },
+    {
+      "identity": {
         "model": "bambu-p1p",
         "firmware": "marlin"
       },

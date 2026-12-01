@@ -37,7 +37,7 @@ async function table(): Promise<{ files: Record<string, string>; families: Recor
 
 describe('filament presets', () => {
   it('covers the brands and materials people print with', () => {
-    expect(filamentPresetCount()).toBe(6980)
+    expect(filamentPresetCount()).toBe(7120)
     expect(listFilamentFamilies()).toHaveLength(1119)
     const brands = filamentBrands()
     for (const b of ['Bambu Lab', 'Generic', 'Polymaker', 'eSUN', 'SUNLU', 'Elegoo', 'Overture', 'Prusa Polymers', 'HATCHBOX', 'JAYO', 'Creality', 'QIDI', 'Snapmaker']) expect(brands, b).toContain(b)
@@ -71,6 +71,9 @@ describe('filament presets', () => {
     expect(tpu['filament_diameter']).toEqual([2.85])
     expect(tpu['filament_extruder_variant']).toEqual(['Direct Drive TPU285'])
     expect(listFilamentFamilies({ brand: 'Bambu Lab' }).find((f) => f.family === 'Bambu PLA Basic')!.variants).toContain('BBL H3C 0.2 nozzle')
+    // The P3C's presets come from Bambu Studio 2.9.2.
+    expect(await loadFilamentPreset('BBL', 'Bambu PLA Basic', 'BBL P3C')).toMatchObject({ filamentId: 'GFA00', source: { app: 'Bambu Studio', commit: '02.09.02.62' } })
+    expect(listFilamentFamilies({ brand: 'Bambu Lab' }).find((f) => f.family === 'Bambu PLA Basic')!.variants).toContain('BBL P3C 0.2 nozzle')
   })
   it('marks every filament setting advanced, except material, brand and color', () => {
     for (const d of SETTINGS.filter((s) => s.section === 'filament')) expect(d.mode, d.key).toBe(['filament_type', 'filament_vendor', 'default_filament_colour'].includes(d.key) ? 'simple' : d.group === 'profile' && d.key !== 'filament_notes' ? 'hidden' : 'advanced')
