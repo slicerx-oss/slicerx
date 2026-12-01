@@ -118,6 +118,7 @@
   "gcode sovol_sv04": "8f5352bb",
   "gcode prusa_core_one_indx": "205c4780",
   "gcode maker_bambu_h3c": "85c5be8b",
-  "gcodeModels": "d688989b"
+  "gcode maker_bambu_p3c": "e78a6c70",
+  "gcodeModels": "90e02ca2"
  }
 }
