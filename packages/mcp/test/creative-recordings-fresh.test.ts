@@ -26,8 +26,6 @@ const ELSEWHERE: Record<string, string> = {
  */
 const PAUSED: Record<string, string> = {
   'planetary-gear': 'the gear-mesh check now refuses its recorded tooth counts; needs a new capture',
-  'flexi-fish': 'exact solids changed its fit check (8 pieces, 0.4 mm limit); needs a new capture',
-  'articulated-lizard': 'the mesh fillet now rounds the 4 edges its recorded step 13 was refused on; needs a new capture',
 }
 
 // the replays build real geometry: with the engine built they call it, and without it (or with SX_GEOM_REPLAY=1) they
