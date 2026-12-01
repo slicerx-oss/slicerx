@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
-// Writes the whole entries of packages/profiles/overlays/bbl-2.9.json (Bambu Studio 2.9's presets for the H3C, which
-// OrcaSlicer 2.4.2 has none for) into resolved/bambu-lab.json where the file has none for the model, then applies
+// Writes the whole entries of packages/profiles/overlays/bbl-2.9.2.json (Bambu Studio 2.9.2's presets for the P3C)
+// and packages/profiles/overlays/bbl-2.9.json (Bambu Studio 2.9's presets for the H3C), which OrcaSlicer 2.4.2 has
+// none for, into resolved/bambu-lab.json where the file has none for the model, then applies
 // packages/profiles/overlays/bbl-2.8.json (Bambu Studio 2.8's values for the settings the engine reads) to the
 // shipped Bambu Lab data: filaments/BBL.json and resolved/bambu-lab.json. Run it after anything that writes either file
 // again (gen-resolved.ts runs it on its own output). Applying it twice changes nothing.

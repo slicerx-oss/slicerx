@@ -195,6 +195,34 @@
    ]
   },
   {
+   "id": "bambu-p3c",
+   "brand": "bambu-lab",
+   "vendor": "Bambu Lab",
+   "model": "P3C",
+   "kinematics": "corexy",
+   "enclosed": true,
+   "buildVolume": {
+    "shape": "rectangular",
+    "x": 256,
+    "y": 256,
+    "z": 260
+   },
+   "nozzles": [
+    0.2,
+    0.4,
+    0.6,
+    0.8
+   ],
+   "defaultNozzle": 0.4,
+   "nozzleCount": 7,
+   "flavor": "marlin",
+   "directDrive": true,
+   "limits": {},
+   "sources": [
+    "https://bambulab.com/en-us/p3c/specs"
+   ]
+  },
+  {
    "id": "bambu-a1",
    "brand": "bambu-lab",
    "vendor": "Bambu Lab",

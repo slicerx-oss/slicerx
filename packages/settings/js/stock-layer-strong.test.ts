@@ -70,8 +70,8 @@ describe('Strong on a stock printer', () => {
       expect([s['wall_loops'], s['sparse_infill_density']], p.id).toEqual([5, 35])
       expect(l.goalValues.strong['wall_loops'], p.id).toBe(5)
     }
-    // 18 printers at 2 walls and 11 at 3 before this change
-    expect(n).toBe(29)
+    // 18 printers at 2 walls and 11 at 3 before this change, and the P3C since
+    expect(n).toBe(30)
   })
 
   it('keeps the maker\'s own strong preset, including the H2D\'s Balanced Strength', async () => {

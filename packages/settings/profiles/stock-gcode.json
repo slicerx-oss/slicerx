@@ -14,7 +14,8 @@
    "02.08.03.66",
    "02.08.04.57",
    "02.08.04.61",
-   "02.09.01.70"
+   "02.09.01.70",
+   "02.09.02.62"
   ],
   "orcaSlicerApp": [
    "2.4.2"
@@ -236,6 +237,7 @@
     "d665986a265d649048d30e296e49ebc4",
     "e6c9f212502b7f8e084fb06eb9a16976",
     "e72b02375378aaa4c321e4f72af3ce60",
+    "e8aba4cfada30efa4ef742266352b2c3",
     "e8bb4a37cfd577dfe8e9b641a3abfab3",
     "f5481289b7ab5d1ea2c73172bad7a76d",
     "f63787ad50981891ee997ce900394fb3"
@@ -309,6 +311,7 @@
     "e4fe3eabe90178657404eb8192f43c0b",
     "ebfd0bfaa4734415ed531ac7dff9326e",
     "ec231e595853256a1b1499f936195b33",
+    "f4d1fead3b5ee5b6b986f669d3a0fce2",
     "fda1d66f37e7cc7d43dacdd98b66576a",
     "fdf0ad46291343db634143c45d0b8c2e"
    ],
@@ -348,27 +351,33 @@
   "bambu-h2d-pro": {
    "change_filament_gcode": [
     "694ec2930c14c793348005b892075d76",
-    "afc5a4d642e512394ff3a6a10ce3e422"
+    "afc5a4d642e512394ff3a6a10ce3e422",
+    "fe8fb2fbdfe2727bc8f4b7e56cd61617"
    ],
    "layer_change_gcode": [
+    "68ce5f18f055eaf092daccb24a4b1d65",
     "f4b60fd235cc79bd54bcf7246dbdda9d"
    ],
    "machine_end_gcode": [
     "37e2aa0a5d44507d0918d12d1a5ade9a",
-    "7dc7986138aec953bf0407200f0855d3"
+    "7dc7986138aec953bf0407200f0855d3",
+    "863500500528fde994f700156abd160d"
    ],
    "machine_pause_gcode": [
     "3ba8fe3c593046dd6662a6befdebff2f"
    ],
    "machine_start_gcode": [
+    "07d807e0bc181c5ea3db9f2dd08bca39",
     "6f2be3a652d27cef6b62c4e22e5041aa",
     "9a4091bb0ff45c25b06d128eff0dd674"
    ],
    "time_lapse_gcode": [
     "2137110147c4dad93db6b42a8937447d",
-    "903a7f43b3cadb1ac37e23ade66e4ec6"
+    "903a7f43b3cadb1ac37e23ade66e4ec6",
+    "c9dda83142404b89e4381fbc48c785ed"
    ],
    "wrapping_detection_gcode": [
+    "3459d5753d4a98e3dde8ecbda5712633",
     "f933bf496f18a7f109c64f25d00ba512"
    ]
   },
@@ -418,7 +427,8 @@
   },
   "bambu-h3c": {
    "change_filament_gcode": [
-    "777c4e48e7c6d13c2cab991f4e4eb7c1"
+    "777c4e48e7c6d13c2cab991f4e4eb7c1",
+    "fbf0d284570f686167167614432459de"
    ],
    "layer_change_gcode": [
     "bd96008a665ddde0a275824b1ed29763"
@@ -431,7 +441,8 @@
     "3ba8fe3c593046dd6662a6befdebff2f"
    ],
    "machine_start_gcode": [
-    "105b89bfd61cb33a7366aef6e5de4615"
+    "105b89bfd61cb33a7366aef6e5de4615",
+    "4e058d8f2391edefc649a6bed44b1d40"
    ],
    "time_lapse_gcode": [
     "8f05998596388c9ad2199a73f17ccedf"
@@ -680,6 +691,26 @@
    "wrapping_detection_gcode": [
     "229a9f0cce9cf4d6f1cdfbded70ca157",
     "8b5470dc02b8f92f611ae9ab166d3990"
+   ]
+  },
+  "bambu-p3c": {
+   "change_filament_gcode": [
+    "3743b2710ad977821aca3e1d32e8347c"
+   ],
+   "layer_change_gcode": [
+    "207cdf465816cbe45dc8440bcb96f09a"
+   ],
+   "machine_end_gcode": [
+    "5ca652e5ae407dffe1c1e92c251820d6"
+   ],
+   "machine_pause_gcode": [
+    "3ba8fe3c593046dd6662a6befdebff2f"
+   ],
+   "machine_start_gcode": [
+    "687f9c74be34b25f2b47ab83206edfb6"
+   ],
+   "time_lapse_gcode": [
+    "e3546bdd741d446dba36cb391d731751"
    ]
   },
   "bambu-x1": {
