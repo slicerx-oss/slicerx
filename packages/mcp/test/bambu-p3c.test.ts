@@ -57,6 +57,9 @@ describe('the stock bambu-p3c', () => {
       const zs = [...gcode.matchAll(/^; Z_HEIGHT: ([\d.]+)/gm)].map((m) => Number(m[1]))
       expect(zs.length, String(n)).toBeGreaterThan(5)
       expect(zs[2]! - zs[1]!, String(n)).toBeCloseTo(Number(config.layer_height), 3)
+      // The P3C prints with the maker's own start and end G-code.
+      expect(gcode.includes(';===== machine: P3C start ======'), String(n)).toBe(true)
+      expect(gcode.includes(';===== P3C endgcode;====='), String(n)).toBe(true)
     }
   })
 })
