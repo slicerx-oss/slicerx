@@ -3483,6 +3483,78 @@
     },
     {
       "identity": {
+        "model": "elegoo-centauri-carbon-2",
+        "firmware": "klipper"
+      },
+      "key": "before_layer_change_gcode",
+      "source": "OrcaSlicer",
+      "version": "2.4.2",
+      "exactFingerprint": "6959ea732c861892a0c288b31d82a58866b6daeb6c9c300a9ec60b0ccf05e27f",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "3b02d9d6531efb8fa29aa2740c883523618daf5add37ce44e40d7515e79faa3e"
+    },
+    {
+      "identity": {
+        "model": "elegoo-centauri-carbon-2",
+        "firmware": "klipper"
+      },
+      "key": "change_filament_gcode",
+      "source": "OrcaSlicer",
+      "version": "2.4.2",
+      "exactFingerprint": "603c6f6c5b8e8169618e7ed57e93cd9090fe72a3d08e4fe6fc3915aab3233364",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "e2a5e852f64f55c20e7d7a249fb92c78e5734aca27ac7aee9753acce6838757d"
+    },
+    {
+      "identity": {
+        "model": "elegoo-centauri-carbon-2",
+        "firmware": "klipper"
+      },
+      "key": "layer_change_gcode",
+      "source": "OrcaSlicer",
+      "version": "2.4.2",
+      "exactFingerprint": "8ca20d2b375f9a72e88e08c040547c932efb401e421a736b16c7b9ba53bef2f5",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "8ca20d2b375f9a72e88e08c040547c932efb401e421a736b16c7b9ba53bef2f5"
+    },
+    {
+      "identity": {
+        "model": "elegoo-centauri-carbon-2",
+        "firmware": "klipper"
+      },
+      "key": "machine_end_gcode",
+      "source": "OrcaSlicer",
+      "version": "2.4.2",
+      "exactFingerprint": "7b5c7b504263a28a1b5c446ef216ffef9e1404c7cfa927079c4c6832480dba3e",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "40af79dd46a09ab630c17152970359bd35187f1b0d447f2837c971d2baf967b9"
+    },
+    {
+      "identity": {
+        "model": "elegoo-centauri-carbon-2",
+        "firmware": "klipper"
+      },
+      "key": "machine_pause_gcode",
+      "source": "OrcaSlicer",
+      "version": "2.4.2",
+      "exactFingerprint": "dd9965c086fc5fa6b3d9759ea204a568f355e53fdd4d495913857701f9887969",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "dd9965c086fc5fa6b3d9759ea204a568f355e53fdd4d495913857701f9887969"
+    },
+    {
+      "identity": {
+        "model": "elegoo-centauri-carbon-2",
+        "firmware": "klipper"
+      },
+      "key": "machine_start_gcode",
+      "source": "OrcaSlicer",
+      "version": "2.4.2",
+      "exactFingerprint": "57048661ccef6891c9ba88a6d23694c8a6abe726dd65a1eedb6c15e5f55d98fd",
+      "canonicalVersion": 1,
+      "canonicalFingerprint": "17fcf3482b1205c9f19eea45912f417d645f568ab2b733c0331bb3a6ba93110f"
+    },
+    {
+      "identity": {
         "model": "elegoo-neptune-4-max",
         "firmware": "klipper"
       },

@@ -414,6 +414,20 @@ describe('the Prusa MK3.5', () => {
   })
 })
 
+describe('the Elegoo Centauri Carbon 2', () => {
+  it('is found by a client and comes with its own machine settings and maker G-code', async () => {
+    const h = await connect()
+    const hits = data<{ output: { id: string }[] }>(await h.call('slicerx_printer_profile_search', { query: 'centauri carbon 2' }))
+    expect(hits.output.map((x) => x.id)).toContain('elegoo-centauri-carbon-2')
+    const p = data<{ config: Record<string, unknown> }>(await h.call('slicerx_get_profile', { profile: 'machine:elegoo-centauri-carbon-2' }))
+    expect(p.config['printable_height']).toBe(256)
+    expect(p.config['printable_area']).toEqual([[0, 0], [256, 0], [256, 256], [0, 256]])
+    expect(p.config['gcode_flavor']).toBe('klipper')
+    expect(p.config['extruder_offset']).toEqual([[0, 1.5]])
+    expect(String(p.config['machine_start_gcode'])).toContain('CC2_START_GCODE')
+  })
+})
+
 describe('the Prusa Core One with INDX', () => {
   it('is found by a client and reads back as eight tools with a 12 s change and our own tool change G-code', async () => {
     const h = await connect()

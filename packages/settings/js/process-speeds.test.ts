@@ -19,7 +19,7 @@ const num = (c: unknown, k: string): number[] => ((c as Record<string, unknown>)
 describe('process tier speeds', () => {
   it('follow the maker for each printer and tier', () => {
     const models = listPrinterProfiles().map((p) => p.id).filter((id) => processSpeedSource(id, 'standard'))
-    expect(models).toHaveLength(67)
+    expect(models).toHaveLength(68)
     expect(PROCESS_SPEED_SOURCES.bambuStudio).toMatch(/^[0-9a-f]{7,}$/)
     expect(processSpeedSource('bambu-p2s', 'fine')).toBe('Bambu Studio/BBL/0.12mm High Quality @BBL P2S')
     expect(processSpeedSource('bambu-p2s', 'strong')).toBe(processSpeedSource('bambu-p2s', 'standard'))
@@ -32,6 +32,11 @@ describe('process tier speeds', () => {
     expect(processSpeedSource('bambu-h3c', 'fine')).toBe('Bambu Studio/BBL/0.12mm High Quality @BBL H3C')
     expect(processSpeedSource('bambu-h3c', 'extra_fine')).toBe('Bambu Studio/BBL/0.08mm High Quality @BBL H3C')
     expect(num(processConfig('standard', 0.4, 'bambu-h3c'), 'outer_wall_speed')[0]).toBe(200)
+    // The Centauri Carbon 2's tiers are its own CC2 presets, picked as the Centauri Carbon's are.
+    for (const [tier, preset] of [['draft', '0.28mm Extra Draft'], ['standard', '0.20mm Standard'], ['fine', '0.12mm Fine'], ['extra_fine', '0.12mm Fine'], ['strong', '0.20mm Strength']]) {
+      expect(processSpeedSource('elegoo-centauri-carbon-2', tier!), tier).toMatch(new RegExp(`/Elegoo/${preset!.replace('.', '\\.')} @Elegoo CC2 0\\.4 nozzle$`))
+    }
+    expect(num(processConfig('standard', 0.4, 'elegoo-centauri-carbon-2'), 'outer_wall_speed')[0]).toBe(160)
     // The P3C's tiers come from Bambu Studio 2.9.2's presets, picked as the H3C's are.
     const name = 'P3C'
     const id = `bambu-${name.toLowerCase()}`

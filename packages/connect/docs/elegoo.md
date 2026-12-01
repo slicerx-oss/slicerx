@@ -2,6 +2,8 @@
 
 Connects to the Elegoo Centauri Carbon over its network protocol, SDCP: status, temperatures, uploads, start, pause, resume, cancel and camera snapshots. Elegoo printers that run Klipper (Neptune 4) work through the Moonraker connector instead.
 
+The Centauri Carbon 2 uses a newer Elegoo protocol that this connector does not speak yet. Setup offers it with its own printer profile and saves G-code for it.
+
 ## For users
 
 ### On the printer

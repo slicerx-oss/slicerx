@@ -1108,6 +1108,33 @@
    ]
   },
   {
+   "id": "elegoo-centauri-carbon-2",
+   "brand": "elegoo",
+   "vendor": "Elegoo",
+   "model": "Centauri Carbon 2",
+   "kinematics": "corexy",
+   "enclosed": true,
+   "buildVolume": {
+    "shape": "rectangular",
+    "x": 256,
+    "y": 256,
+    "z": 256
+   },
+   "nozzles": [
+    0.2,
+    0.4,
+    0.6,
+    0.8
+   ],
+   "defaultNozzle": 0.4,
+   "nozzleCount": 1,
+   "flavor": "klipper",
+   "limits": {},
+   "sources": [
+    "https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.4.2/resources/profiles/Elegoo/machine/ECC2/Elegoo%20Centauri%20Carbon%202.json"
+   ]
+  },
+  {
    "id": "elegoo-neptune-4",
    "brand": "elegoo",
    "vendor": "Elegoo",

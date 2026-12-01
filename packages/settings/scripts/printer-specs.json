@@ -228,6 +228,12 @@
     "https://www.tomshardware.com/3d-printing/elegoo-centauri-carbon-review"
    ]
   },
+  "elegoo-centauri-carbon-2": {
+   "flavor": "klipper",
+   "sources": [
+    "https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.4.2/resources/profiles/Elegoo/machine/ECC2/Elegoo%20Centauri%20Carbon%202.json"
+   ]
+  },
   "elegoo-neptune-4": {
    "flavor": "klipper",
    "sources": [

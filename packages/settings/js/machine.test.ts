@@ -36,7 +36,7 @@ const table = (): Record<string, string> => ({
 
 describe('machine settings', () => {
   it('covers the models Orca has a profile for and records what was checked', () => {
-    expect(Object.keys(models)).toHaveLength(64)
+    expect(Object.keys(models)).toHaveLength(65)
     expect(MACHINE_CHECKED_COMMIT).toMatch(/^[0-9a-f]{7,}$/)
     for (const [id, e] of Object.entries(models)) {
       // A model no slicer has a profile for is written from the maker's own documents, which it names.
@@ -91,6 +91,25 @@ describe('machine settings', () => {
       expect(has.length, id).toBeGreaterThanOrEqual(gcodeStatus(id) === 'written' ? 5 : 0)
     }
     expect(gcode.pending).toEqual([])
+  })
+  it('has the Elegoo Centauri Carbon 2 from the maker profiles, every nozzle the maker covers', () => {
+    const e = machineEntry('elegoo-centauri-carbon-2')
+    expect(e?.orca?.profile).toBe('Elegoo Centauri Carbon 2 0.4 nozzle')
+    expect(Object.keys(e?.nozzles ?? {})).toEqual(['0.2', '0.6', '0.8'])
+    expect(gcodeStatus('elegoo-centauri-carbon-2')).toBe('written')
+    for (const n of [0.2, 0.4, 0.6, 0.8]) {
+      const c = printerConfig('elegoo-centauri-carbon-2', n) as unknown as Record<string, unknown>
+      expect(c['nozzle_diameter'], String(n)).toEqual([n])
+      expect(c['printable_area'], String(n)).toEqual([[0, 0], [256, 0], [256, 256], [0, 256]])
+      expect(c['printable_height'], String(n)).toBe(256)
+      expect(c['gcode_flavor'], String(n)).toBe('klipper')
+    }
+    // Its own values, where they differ from the Centauri Carbon's.
+    const c = printerConfig('elegoo-centauri-carbon-2') as unknown as Record<string, unknown>
+    expect(c['extruder_offset']).toEqual([[0, 1.5]])
+    expect(c['machine_max_jerk_e']).toEqual([1, 1])
+    expect(c['retraction_length']).toEqual([0.8])
+    expect((printerConfig('elegoo-centauri-carbon-2', 0.8) as unknown as Record<string, unknown>)['max_layer_height']).toEqual([0.56])
   })
   it('has the Prusa MK3.5 from the maker profiles, every nozzle the maker covers', () => {
     const e = machineEntry('prusa-mk3.5')
