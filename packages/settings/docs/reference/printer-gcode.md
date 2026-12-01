@@ -94,7 +94,7 @@ G-code at the very top of the file, before the header. Use it for lines a printe
 **Machine start G-code**
 
 - Type: G-code text
-- Default: "G28 ; home all axes\nG1 Z5 F5000 ; lift nozzle\n"
+- Default: empty
 - Changing it redoes: G-code only
 - mimir class: read (not in the catalog: never written)
 

@@ -142,6 +142,21 @@ describe.skipIf(!binBuilt(sxBin, SX_BUILD))('a slice waits for the bed and the n
     const app = appSlice(mcp.request, await appConfig(MK35), join(dir, 'stl-app'))
     expect(waitsForHeat(app)).toEqual({ bed: true, nozzle: true })
   })
+
+  // A printer with no G-code family has no start text, and the engine writes its own: set the bed and the nozzle,
+  // home, then wait for the bed and the nozzle, the start a plain model gets with no printer profile.
+  it('on a printer SlicerX has no G-code for, in the app, the MCP server and with project_gcode "profile"', { timeout: 120_000 }, async () => {
+    const unknown = { printer_settings_id: 'Workshop bench printer 0.4 nozzle', printer_model: 'Workshop bench printer', gcode_flavor: 'marlin2' }
+    const bare = await mcpSlice(await project('unknown-no-gcode.3mf', unknown), [], join(dir, 'unknown-bare'))
+    expect(waitsForHeat(bare.gcode)).toEqual({ bed: true, nozzle: true })
+    // The project's own start waits; "profile" must not put a start that does not in its place.
+    const own = await mcpSlice(await project('unknown-own-start.3mf', unknown, OWN_START), [], join(dir, 'unknown-own'), { project_gcode: 'profile' })
+    expect(waitsForHeat(own.gcode)).toEqual({ bed: true, nozzle: true })
+    expect(heatBeforeFirstExtrusion(own.gcode).map((l) => l.split(' ')[0])).toEqual(['M140', 'M104', 'M190', 'M109'])
+    expect(own.gcode).toMatch(/\nM140 S\d+\nM104 S\d+\nG28\nM190 S\d+\nM109 S\d+\n/)
+    const app = appSlice(bare.request, await appConfig({ id: 'my-bench', vendor: 'Workshop', model: 'Bench printer' }), join(dir, 'unknown-app'))
+    expect(waitsForHeat(app)).toEqual({ bed: true, nozzle: true })
+  })
 })
 
 /**
