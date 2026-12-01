@@ -1,5 +1,5 @@
 {
- "comment": "Start, end, layer change and filament change G-code per printer family, and the models that use them, for printers the extraction that writes gcode.json has no preset for: families written for SlicerX by hand, and maker_* families holding the maker's own text from a release that extraction does not read (maker_bambu_h3c, the Bambu Lab H3C's G-code from the maker's 02.09.01.70 stock presets). It has the shape of gcode.json and is merged with it when the profiles load; a family or model in both files is refused. Edit this file, not gcode.json.",
+ "comment": "Start, end, layer change and filament change G-code per printer family, and the models that use them, for printers gcode.json has no family for: families written for SlicerX by hand, and maker_* families holding the maker's own text that gcode.json does not carry (maker_bambu_h3c, the Bambu Lab H3C's G-code from the maker's 02.09.01.70 stock presets, a release the extraction that writes gcode.json does not read; maker_prusa_mk3.5, the Prusa MK3.5's G-code from the maker's \"Prusa MK3.5 0.4 nozzle\" machine preset with its parents applied, read the way gcode.json's maker_prusa_mk4 is read). It has the shape of gcode.json and is merged with it when the profiles load; a family or model in both files is refused. Edit this file, not gcode.json.",
  "families": {
   "sovol_sv04": {
    "start": "; Sovol SV04 in its default auto-park mode: on a tool change the firmware parks the idle carriage at its end of X\nG90 ; absolute moves\nM83 ; relative extrusion\nM140 S[bed_temperature_initial_layer_single]\nM104 T0 S150 ; keep the nozzles from oozing while homing\n{if is_extruder_used[1]}M104 T1 S150\n{endif}G28 ; home, both carriages go to their ends\nM190 S[bed_temperature_initial_layer_single]\nM104 T0 S{nozzle_temperature_initial_layer[0]} ; heat both nozzles together\n{if is_extruder_used[1]}M104 T1 S{nozzle_temperature_initial_layer[1]}\n{endif}M109 T0 S{nozzle_temperature_initial_layer[0]}\n{if is_extruder_used[1]}M109 T1 S{nozzle_temperature_initial_layer[1]}\nT1 ; prime the right tool along the right edge\nG1 Z5 F600\nG1 X298 Y10 F3000\nG1 Z0.28 F240\nG92 E0\nG1 Y140 E10 F1500 ; prime line\nG1 X297.6 F5000\nG92 E0\nG1 Y10 E10 F1200 ; prime line back\nG92 E0\nG1 Z5 F600\n{endif}T0 ; prime the left tool along the left edge\nG1 Z5 F600\nG1 X2 Y10 F3000\nG1 Z0.28 F240\nG92 E0\nG1 Y140 E10 F1500 ; prime line\nG1 X2.4 F5000\nG92 E0\nG1 Y10 E10 F1200 ; prime line back\nG92 E0\nG1 Z2 F600\nT[initial_tool] ; the first tool of the print comes out, the other stays parked",
@@ -27,11 +27,24 @@
    "templateCustom": "",
    "wrappingDetection": "",
    "fileStart": ""
+  },
+  "maker_prusa_mk3.5": {
+   "start": "M17 ; enable steppers\nM862.1 P[nozzle_diameter] ; nozzle diameter check\nM862.3 P \"MK3.5\" ; printer model check\nM862.5 P2 ; g-code level check\nM862.6 P\"Input shaper\" ; FW feature check\nM115 U6.4.0+11974\n\nM555 X{(min(print_bed_max[0], first_layer_print_min[0] + 32) - 32)} Y{(max(0, first_layer_print_min[1]) - 4)} W{((min(print_bed_max[0], max(first_layer_print_min[0] + 32, first_layer_print_max[0])))) - ((min(print_bed_max[0], first_layer_print_min[0] + 32) - 32))} H{((first_layer_print_max[1])) - ((max(0, first_layer_print_min[1]) - 4))}\n\nG90 ; use absolute coordinates\nM83 ; extruder relative mode\n\nG28 ; home all\n\nM140 S[first_layer_bed_temperature] ; set bed temp\nM104 T0 S170 ; set extruder temp for bed leveling\nM109 T0 R170 ; wait for temp\nM190 S[first_layer_bed_temperature] ; wait for bed temp\n\nG29 P1 ; invalidate mbl & probe print area\nG29 P1 X23 Y5 W80 H20 C ; probe near purge place\nG29 P3.2 ; interpolate mbl probes\nG29 P3.13 ; extrapolate mbl outside probe area\nG29 A ; activate mbl\n\n; prepare for purge\nM104 S{first_layer_temperature[0]}\nG0 X0 Y-4 Z15 F4800 ; move away and ready for the purge\nM109 S{first_layer_temperature[0]}\n\n; Extrude purge line\n\nG92 E0 ; reset extruder position\nG0 E7 X15 Z0.2 F500 ; purge\nG0 X25 E4 F500 ; purge\nG0 X35 E4 F650 ; purge\nG0 X45 E4 F800 ; purge\nG0 X{45 + 3} Z0.05 F8000 ; wipe, move close to the bed\nG0 X{45 + 3 * 2} Z0.2 F8000 ; wipe, move quickly away from the bed\n\nG92 E0\nM221 S100 ; reset flow to 100%\n",
+   "end": "{if layer_z < max_print_height}G1 Z{z_offset+min(layer_z+1, max_print_height)} F720 ; Move print head up{endif}\nM104 S0 ; turn off temperature\nM140 S0 ; turn off heatbed\nM107 ; turn off fan\nG1 X241 Y201 F3600 ; park\n{if layer_z < max_print_height}G1 Z{z_offset+min(layer_z+23, max_print_height)} F300 ; Move print head up{endif}\nG4 ; wait\nM572 S0 ; reset PA\nM593 X T2 F0 ; disable IS\nM593 Y T2 F0 ; disable IS\nM84 X Y E ; disable motors\n; max_layer_z = [max_layer_z]",
+   "beforeLayerChange": ";BEFORE_LAYER_CHANGE\nG92 E0.0\n;[layer_z]\nM201 X{interpolate_table(extruded_weight_total, (0,4000), (1400,2500), (10000,2500))} Y{interpolate_table(extruded_weight_total, (0,4000), (1400,2500), (10000,2500))}\n",
+   "layerChange": ";AFTER_LAYER_CHANGE\n;[layer_z]\n{if ! spiral_mode}M74 W[extruded_weight_total]{endif}\n",
+   "changeFilament": "M600",
+   "pause": "M601",
+   "timeLapse": "",
+   "templateCustom": "",
+   "wrappingDetection": "",
+   "fileStart": ""
   }
  },
  "models": {
   "sovol-sv04": "sovol_sv04",
   "prusa-core-one-indx": "prusa_core_one_indx",
-  "bambu-h3c": "maker_bambu_h3c"
+  "bambu-h3c": "maker_bambu_h3c",
+  "prusa-mk3.5": "maker_prusa_mk3.5"
  }
 }
