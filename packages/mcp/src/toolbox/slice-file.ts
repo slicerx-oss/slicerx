@@ -9,7 +9,7 @@ export default (d: ServerToolDeps) =>
   serverTool({
     name: 'slice_file',
     title: 'Slice a model file',
-    version: '1.18.1',
+    version: '1.18.2',
     source: 'command',
     permission: 'read',
     toolset: 'core',

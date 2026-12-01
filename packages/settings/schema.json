@@ -10035,7 +10035,7 @@
    "type": "gcode",
    "label": "Machine start G-code",
    "mode": "advanced",
-   "default": "G28 ; home all axes\nG1 Z5 F5000 ; lift nozzle\n",
+   "default": "",
    "group": "gcode",
    "invalidates": "gcode"
   },
