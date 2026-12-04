@@ -1072,7 +1072,11 @@ export async function exactStep(call: Call, s: Step, given: ExactPart[], fellBac
         const left = edgesLeftOut(p.edges, target.faces?.keys?.length ? target.faces.keys : target.unmeshed, p.allOrNothing)
         const asked = left.length ? edges.filter((_, i) => !left.some((x) => x.index === i)) : edges
         const size = p.op === 'edge.fillet' ? { radiusMm: p.radiusMm } : { distanceMm: p.distanceMm, ...(p.distance2Mm !== undefined ? { distance2Mm: p.distance2Mm } : {}) }
-        const r = await call(p.op === 'edge.fillet' ? 'brep.fillet' : 'brep.chamfer', { body: b, edges: asked, ...size, ...kept })
+        // an edge that bends or runs along a curved face has no mesh path to fall back on: the kernel's answer is final
+        const bends = p.edges.some((e) => e.curved)
+        const r = await call(p.op === 'edge.fillet' ? 'brep.fillet' : 'brep.chamfer', { body: b, edges: asked, ...size, ...kept }).catch((e: unknown) => {
+          throw bends && (e as { name?: string }).name !== 'AbortError' ? new ExactBroken(engineWords(e)) : e
+        })
         out[s.part] = await part(target, r)
         if (p.allOrNothing === false && (left.length || p.skipped?.length)) leftOut?.(left)
         return out

@@ -1081,6 +1081,7 @@ fn a_loft_too_coarse_to_hold_its_drawing_is_refused_in_words() {
     let coarse = Density {
         arc_step_deg: 180.0,
         least: 2,
+        per_span: 0,
     };
     let start = table::count();
     assert_eq!(
@@ -1093,6 +1094,85 @@ fn a_loft_too_coarse_to_hold_its_drawing_is_refused_in_words() {
     // allowed to double, the same rails come close enough
     let doubled = exact::lofted_through(&profiles, &opts, &coarse, 6).expect("doubled until it holds");
     assert!(doubled.doublings > 0 && doubled.drawn_mm <= sx_brep::DRAWN_MM);
+}
+
+/// A floor that falls along a part's back, with a hump: 87 points 4 mm apart, 1 mm apart over the hump, drawn as one
+/// spline of 86 spans. It hardly turns, so rails by its turn alone are few.
+#[rustfmt::skip]
+const FLOOR: [[f64; 2]; 87] = [
+    [-126.0, 96.5649], [-122.0, 96.3039], [-118.0, 96.0391], [-114.0, 95.7705], [-110.0, 95.4980], [-106.0, 95.2217],
+    [-102.0, 94.9415], [-98.0, 94.6575], [-94.0, 94.3697], [-90.0, 94.0780], [-86.0, 93.7825], [-82.0, 93.4831],
+    [-78.0, 93.1799], [-74.0, 92.8729], [-70.0, 92.5620], [-66.0, 92.2473], [-62.0, 91.9287], [-58.0, 91.6063],
+    [-54.0, 91.2801], [-50.0, 90.9500], [-46.0, 90.6161], [-42.0, 90.2783], [-38.0, 89.9367], [-34.0, 89.5913],
+    [-30.0, 89.2420], [-26.0, 88.8889], [-22.0, 88.5319], [-18.0, 88.1711], [-14.0, 87.8065], [-10.0, 87.4380],
+    [-6.0, 87.0657], [-2.0, 86.6895], [2.0, 86.3095], [6.0, 85.9257], [10.0, 85.5380], [14.0, 85.1465],
+    [18.0, 84.7511], [22.0, 84.3519], [26.0, 83.9489], [30.0, 83.5420], [34.0, 83.1313], [37.0, 82.8207],
+    [38.0, 82.7509], [39.0, 82.7392], [40.0, 82.7716], [41.0, 82.8351], [42.0, 82.9180], [43.0, 83.0095],
+    [44.0, 83.1002], [45.0, 83.1815], [46.0, 83.2462], [47.0, 83.2880], [48.0, 83.3020], [49.0, 83.2842],
+    [50.0, 83.2317], [51.0, 83.1429], [52.0, 83.0172], [53.0, 82.8552], [54.0, 82.6586], [55.0, 82.4301],
+    [56.0, 82.1738], [57.0, 81.8946], [58.0, 81.5988], [59.0, 81.2937], [60.0, 80.9877], [61.0, 80.6903],
+    [62.0, 80.4123], [63.0, 80.1654], [64.0, 79.9626], [65.0, 79.8180], [66.0, 79.7073], [70.0, 79.2620],
+    [74.0, 78.8129], [78.0, 78.3599], [82.0, 77.9031], [86.0, 77.4425], [90.0, 76.9780], [94.0, 76.5097],
+    [98.0, 76.0375], [102.0, 75.5615], [106.0, 75.0817], [110.0, 74.5980], [114.0, 74.1105], [118.0, 73.6191],
+    [122.0, 73.1239], [126.0, 72.6249], [130.0, 72.1220],
+];
+
+/// The floor `drop` mm lower, closed with straight sides 70 mm above it.
+fn floor(z: f64, drop: f64) -> Value {
+    let at = |i: usize| [FLOOR[i][0], FLOOR[i][1] - drop];
+    let last = FLOOR.len() - 1;
+    let points: Vec<[f64; 2]> = (1..last).map(at).collect();
+    level(
+        z,
+        &json!({
+            "start": at(0),
+            "segments": [
+                { "type": "spline", "points": points, "to": at(last) },
+                { "type": "line", "to": [130.0, 160.0] },
+                { "type": "line", "to": [-126.0, 160.0] },
+                { "type": "line", "to": at(0) },
+            ],
+        }),
+    )
+}
+
+// a spline through 87 drawn points has 86 spans: a face skinned across fewer rails than that cuts across its
+// bends, so a spline piece gets a rail for each span, and the loft holds its drawing to 0.01 mm
+#[test]
+fn a_spline_of_many_drawn_points_gets_a_rail_for_each_span_and_holds_its_drawing() {
+    if !sx_brep::KERNEL {
+        return;
+    }
+    let profiles = json!([floor(0.0, 0.0), floor(130.0, 16.0)]);
+    let (profiles, opts) = parsed(&profiles, &json!({ "smooth": true }));
+    // rails by the spline's turn alone, doubled twice: too few to follow 86 spans
+    let by_turn = Density {
+        per_span: 0,
+        ..Density::default()
+    };
+    let start = table::count();
+    match exact::lofted_through(&profiles, &opts, &by_turn, 2) {
+        Ok(l) => panic!("held on {} rails: {} mm", l.rails.rails.len(), l.drawn_mm),
+        Err(e) => assert_eq!(
+            e.to_string(),
+            "loft: the exact solid came out more than 0.01 mm from a drawn section"
+        ),
+    }
+    assert_eq!(table::count(), start);
+    let lofted = exact::lofted_through(&profiles, &opts, &Density::default(), exact::MOST_DOUBLINGS)
+        .expect("the floor");
+    let spline = lofted
+        .rails
+        .pieces
+        .iter()
+        .find(|p| p.curves.iter().any(|c| matches!(c, Curve::Spline { .. })))
+        .expect("a spline piece");
+    println!(
+        "SPANS floor: {} stretches, {} doublings, {:.5} mm from the drawing",
+        spline.stretches, lofted.doublings, lofted.drawn_mm
+    );
+    assert!(spline.stretches >= 86, "{}", spline.stretches);
+    assert!(lofted.drawn_mm <= sx_brep::DRAWN_MM, "{}", lofted.drawn_mm);
 }
 
 /// What a body's triangles are held to at a chord: every triangle's middle and the middle of each of its sides is
@@ -1360,4 +1440,49 @@ fn no_operation_takes_triangles_as_the_kernel_made_them() {
         let text = std::fs::read_to_string(&file).expect("a source file");
         assert!(!text.contains("tessellate_as_made"), "{}", file.display());
     }
+}
+
+/// A part lofted through five drawn sections, cut by a floor lofted along a spline and then by a notch lofted through
+/// eight sections, the three loft calls as a design sends them. The mesh must be closed: every side between two
+/// triangles. Where the kernel ends the faces either side of an edge with a fin on the same three points, the
+/// readback folds one of them (its own tests in sx-brep hold that case).
+#[test]
+fn a_part_cut_by_two_lofts_reads_back_closed() {
+    if !sx_brep::KERNEL {
+        return;
+    }
+    let lofts: Value =
+        serde_json::from_str(include_str!("fixtures/exact-loft-two-cuts.json")).expect("the fixture's calls");
+    let start = table::count();
+    let body = |reply: String| -> Value {
+        let reply: Value = serde_json::from_str(&reply).expect("JSON");
+        reply["body"].clone()
+    };
+    let made = |name: &str| body(op("sketch.loft", &lofts[name]));
+    let cut = |a: &Value, b: &Value| body(op("brep.boolean", &json!({ "op": "difference", "a": a, "b": b })));
+    let part = made("part");
+    let floor = made("floor");
+    let floored = cut(&part, &floor);
+    let notch = made("notch");
+    let done = cut(&floored, &notch);
+    let mesh: Value = serde_json::from_str(&op("brep.tessellate", &json!({ "body": done }))).expect("JSON");
+    let corners: Vec<u64> = mesh["indices"]
+        .as_array()
+        .expect("indices")
+        .iter()
+        .filter_map(Value::as_u64)
+        .collect();
+    let mut users: std::collections::HashMap<(u64, u64), usize> = std::collections::HashMap::new();
+    for t in corners.chunks(3) {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            *users.entry((a.min(b), a.max(b))).or_default() += 1;
+        }
+    }
+    let odd: Vec<_> = users.iter().filter(|&(_, &n)| n != 2).collect();
+    assert!(odd.is_empty(), "sides without two triangles: {odd:?}");
+    for b in [&part, &floor, &floored, &notch, &done] {
+        op("brep.free", &json!({ "body": b }));
+    }
+    assert_eq!(table::count(), start);
 }

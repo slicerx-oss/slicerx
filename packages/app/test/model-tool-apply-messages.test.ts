@@ -97,6 +97,12 @@ describe('a size past the engine limit', () => {
     expect(toolError(err, { radiusMm: 30 })).toBe('Radius 30 mm does not fit on this face; at most 20 mm.')
     expect(toolError(new Error('lengthMm: the thread needs at least one pitch of length (0.7 mm for M4)'), { lengthMm: 0.1 })).toBe('The thread needs at least one pitch of length (0.7 mm for M4).')
   })
+
+  it('shows a curved edge refusal as a sentence, without the field the engine names', () => {
+    expect(toolError(new Error('radiusMm: 12 mm does not fit along these edges; try a smaller radius'), { radiusMm: 12 })).toBe('Radius 12 mm does not fit along these edges; try a smaller radius.')
+    expect(toolError(new Error('edges: edge 1 is curved; a chamfer takes straight edges only, so round it instead'))).toBe('Edge 1 is curved; a chamfer takes straight edges only, so round it instead.')
+    expect(toolError(new Error('edges: edge 1 is curved; only an exact solid rounds it'))).toBe('Edge 1 is curved; only an exact solid rounds it.')
+  })
 })
 
 describe('a custom hole too small to print', () => {

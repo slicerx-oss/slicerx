@@ -151,6 +151,8 @@ export interface EdgeRef {
   center?: Vec3
   /** The keys of the two faces either side, the one `face` faces first: the edge is found between them first. */
   keys?: [number, number]
+  /** An edge that bends or runs along a curved face: only the exact solid rounds it, so a refusal there is final. */
+  curved?: boolean
 }
 
 /** A round hole: its entry center (world) and the way out through it, its size and depth. */
