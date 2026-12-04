@@ -16,7 +16,7 @@ import { currentValues } from '../value-table'
 import { bindFor } from '../values'
 import { direction, followField, followFor, followsOf, invert, madeName, mainNumber, multiply, point, recordedOnSketch, replayHistory, unstopped, withFound, withPlaced, type History, type Placed, type HistoryMesh, type Mat4, type ReplayRequest, type ReplayResult, type SketchItem, type Step, type StepParams, type StepStatus } from '@slicerx/cad-history'
 import { sessionFonts, takeBind } from './record'
-import { exactSolids, noteFallBack, noteQuietLofts } from './exact-flag'
+import { exactSolids, noteFallBack, noteQuietLofts, noteReplay } from './exact-flag'
 import { brandAccent, editionHasCad } from '../../edition'
 import { opensDesign } from '../../workspaces/design/shelf-tools'
 import { historyPart } from '@slicerx/cad-history/mesh-part'
@@ -42,6 +42,7 @@ export async function runReplay(req: ReplayRequest, signal?: AbortSignal): Promi
           if (signal?.aborted) throw abortError()
         },
       })
+  noteReplay({ exact: !!full.exact || !!req.history.exact, steps: r.status.length, done: r.status.filter((s) => s.state === 'done').length, broken: r.status.filter((s) => s.state === 'broken').length, fellBack: r.exactFellBack?.length ?? 0, meshLofts: r.exactLoftsQuiet?.length ?? 0 })
   if (req.history.exact) {
     const broken = r.status.find(s => s.state === 'broken' || s.state === 'skipped')
     if (broken || r.exactFellBack?.length) throw new Error(`Exact replay stopped: ${unstopped(broken?.message ?? 'a step requires the mesh path')}. The design is unchanged.`)
