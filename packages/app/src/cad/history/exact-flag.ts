@@ -63,3 +63,27 @@ export function noteQuietLofts(lofts: readonly { step: string; why: string }[]):
 export function quietLofts(): { count: number; steps: Record<string, string> } {
   return { count: quiet.count, steps: { ...quiet.steps } }
 }
+
+/**
+ * The last history replay this session, as the agent bridge's state shows it: whether it ran on exact solids, its
+ * steps and how many went through or broke, and how many steps or lofts went to the mesh instead. Opening a project
+ * runs no replay (the file keeps the mesh), so this is null until an edit, a look back or a new step replays a history.
+ */
+export interface ReplaySummary {
+  exact: boolean
+  steps: number
+  done: number
+  broken: number
+  fellBack: number
+  meshLofts: number
+}
+
+let last: ReplaySummary | null = null
+
+export function noteReplay(r: ReplaySummary): void {
+  last = r
+}
+
+export function lastReplay(): ReplaySummary | null {
+  return last && { ...last }
+}

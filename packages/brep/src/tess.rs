@@ -298,6 +298,9 @@ impl Body {
         let face_list = solid.faces()?;
         let edge_list = solid.edges()?;
         let joined = faces_of_edges(&face_list, &edge_list)?;
+        if held_to_chord {
+            crate::readback::fold_fins(&mut polygons);
+        }
         // the kernel does not always hold the chord it is asked for: read it back, and split what is past it
         if held_to_chord && params.chord > 0.0 {
             crate::readback::held_to_chord(&face_list, &edge_list, &joined, &mut polygons, params.chord)?;
