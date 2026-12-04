@@ -1441,3 +1441,48 @@ fn no_operation_takes_triangles_as_the_kernel_made_them() {
         assert!(!text.contains("tessellate_as_made"), "{}", file.display());
     }
 }
+
+/// A part lofted through five drawn sections, cut by a floor lofted along a spline and then by a notch lofted through
+/// eight sections, the three loft calls as a design sends them. The mesh must be closed: every side between two
+/// triangles. Where the kernel ends the faces either side of an edge with a fin on the same three points, the
+/// readback folds one of them (its own tests in sx-brep hold that case).
+#[test]
+fn a_part_cut_by_two_lofts_reads_back_closed() {
+    if !sx_brep::KERNEL {
+        return;
+    }
+    let lofts: Value =
+        serde_json::from_str(include_str!("fixtures/exact-loft-two-cuts.json")).expect("the fixture's calls");
+    let start = table::count();
+    let body = |reply: String| -> Value {
+        let reply: Value = serde_json::from_str(&reply).expect("JSON");
+        reply["body"].clone()
+    };
+    let made = |name: &str| body(op("sketch.loft", &lofts[name]));
+    let cut = |a: &Value, b: &Value| body(op("brep.boolean", &json!({ "op": "difference", "a": a, "b": b })));
+    let part = made("part");
+    let floor = made("floor");
+    let floored = cut(&part, &floor);
+    let notch = made("notch");
+    let done = cut(&floored, &notch);
+    let mesh: Value = serde_json::from_str(&op("brep.tessellate", &json!({ "body": done }))).expect("JSON");
+    let corners: Vec<u64> = mesh["indices"]
+        .as_array()
+        .expect("indices")
+        .iter()
+        .filter_map(Value::as_u64)
+        .collect();
+    let mut users: std::collections::HashMap<(u64, u64), usize> = std::collections::HashMap::new();
+    for t in corners.chunks(3) {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            *users.entry((a.min(b), a.max(b))).or_default() += 1;
+        }
+    }
+    let odd: Vec<_> = users.iter().filter(|&(_, &n)| n != 2).collect();
+    assert!(odd.is_empty(), "sides without two triangles: {odd:?}");
+    for b in [&part, &floor, &floored, &notch, &done] {
+        op("brep.free", &json!({ "body": b }));
+    }
+    assert_eq!(table::count(), start);
+}

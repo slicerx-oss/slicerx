@@ -929,6 +929,144 @@ fn split(mesh: &mut Polygons, new: &HashMap<Place, Corner>) -> Option<(Polygons,
     Some((out, whole))
 }
 
+/// Where a face's triangles meet an edge of the body the kernel can end the face with a fin: a triangle on three
+/// points along the edge, beside a triangle of the face across the side between the outer two. That is a fair cover of
+/// the face alone, but where the face across the edge has a fin on the same three points, the side between the outer
+/// two is in both faces and four triangles use it, so the mesh is not closed: a cut lofted part read back so, its
+/// middle point 0.004 mm off a 1.2 mm side. Then one of the two fins goes and the triangle beside it is split at the
+/// middle point, and the faces meet along the edge side for side. Taken only where the fin's two short sides are
+/// sides of one other face's triangles (they lie on one edge) and that face has its long side too, its middle corner
+/// lies between the other two along the long side, and the split triangles both turn the way the one they replace did;
+/// anything else is left as the kernel made it.
+pub(crate) fn fold_fins(mesh: &mut Polygons) {
+    // the triangles on each side, and which ones are gone
+    let mut on: HashMap<Side, Vec<usize>> = HashMap::new();
+    for (triangle, corners) in mesh.triangles.iter().enumerate() {
+        for k in 0..3 {
+            on.entry(side(corners[k], corners[(k + 1) % 3]))
+                .or_default()
+                .push(triangle);
+        }
+    }
+    let mut gone = vec![false; mesh.triangles.len()];
+    let mut added: Vec<(usize, [Corner; 3])> = Vec::new();
+    for fin in 0..mesh.triangles.len() {
+        if gone[fin] {
+            continue;
+        }
+        let face = mesh.faces[fin];
+        let users = |of: Side, gone: &[bool]| -> Vec<usize> {
+            on.get(&of)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .copied()
+                .filter(|&t| t != fin && !gone.get(t).copied().unwrap_or(false))
+                .collect()
+        };
+        for k in 0..3 {
+            // the fin's corners from its long side's start: a, m (the point on the edge), b
+            let [a, m, b] = [k, (k + 1) % 3, (k + 2) % 3].map(|j| corner(mesh, fin, j));
+            // the one other face whose triangles use a short side, even one whose fin went already: the face across
+            // the edge it lies on
+            let across = |of: Side| {
+                let mut faces = users(of, &[]).into_iter().map(|t| mesh.faces[t]);
+                let first = faces.next()?;
+                (first != face && faces.all(|f| f == first)).then_some(first)
+            };
+            // both short sides on the edge to one face, so m is a point along it, not a corner where two edges meet
+            let other = match (across(side(a.vertex, m.vertex)), across(side(m.vertex, b.vertex))) {
+                (Some(one), Some(other)) if one == other => one,
+                _ => continue,
+            };
+            // and that face has the long side as well: the two faces do not meet side for side
+            if !users(side(a.vertex, b.vertex), &gone)
+                .iter()
+                .any(|&t| mesh.faces[t] == other)
+            {
+                continue;
+            }
+            let beside: Vec<usize> = users(side(b.vertex, a.vertex), &gone)
+                .into_iter()
+                .filter(|&t| mesh.faces[t] == face)
+                .collect();
+            let &[next] = beside.as_slice() else { continue };
+            // the triangle beside, from its third corner: p, then a and b, the way it runs the shared side
+            let Some(at) =
+                (0..3).find(|&j| mesh.triangles[next][j] != a.vertex && mesh.triangles[next][j] != b.vertex)
+            else {
+                continue;
+            };
+            let [p, na, nb] = [at, (at + 1) % 3, (at + 2) % 3].map(|j| corner(mesh, next, j));
+            // the same records at both ends, so not the far side of a seam
+            if na.vertex != a.vertex
+                || nb.vertex != b.vertex
+                || p.vertex == m.vertex
+                || na.record != a.record
+                || nb.record != b.record
+            {
+                continue;
+            }
+            let pos = |c: Corner| -> [f64; 3] { point(mesh, c.vertex) };
+            // m between a and b along the side
+            let (ab, am) = (sub(pos(b), pos(a)), sub(pos(m), pos(a)));
+            let along = dot(am, ab) / dot(ab, ab);
+            if !(along > 0.0 && along < 1.0) {
+                continue;
+            }
+            let turn = |x: Corner, y: Corner, z: Corner| cross(sub(pos(y), pos(x)), sub(pos(z), pos(x)));
+            let was = turn(p, na, nb);
+            let (first, second) = ([p, na, m], [p, m, nb]);
+            if dot(turn(first[0], first[1], first[2]), was) <= 0.0
+                || dot(turn(second[0], second[1], second[2]), was) <= 0.0
+            {
+                continue;
+            }
+            gone[fin] = true;
+            gone[next] = true;
+            added.push((next, first));
+            added.push((next, second));
+            break;
+        }
+    }
+    if !added.is_empty() {
+        *mesh = folded(mesh, &gone, added);
+    }
+}
+
+/// The mesh with the `gone` triangles left out and each triangle `added` names replaced by its two parts, where it
+/// stood; the rest in their order.
+fn folded(mesh: &mut Polygons, gone: &[bool], added: Vec<(usize, [Corner; 3])>) -> Polygons {
+    let mut out = Polygons {
+        positions: std::mem::take(&mut mesh.positions),
+        ..Polygons::default()
+    };
+    let push = |out: &mut Polygons, face: u32, part: [Corner; 3]| {
+        out.triangles.push(part.map(|c| c.vertex));
+        out.faces.push(face);
+        out.normals.push(part.map(|c| c.normal));
+        out.records.push(part.map(|c| c.record));
+        out.uvs.push(part.map(|c| c.uv));
+    };
+    let mut parts: HashMap<usize, Vec<[Corner; 3]>> = HashMap::new();
+    for (at, part) in added {
+        parts.entry(at).or_default().push(part);
+    }
+    for (triangle, &went) in gone.iter().enumerate() {
+        if let Some(two) = parts.get(&triangle) {
+            for &part in two {
+                push(&mut out, mesh.faces[triangle], part);
+            }
+        } else if !went {
+            push(
+                &mut out,
+                mesh.faces[triangle],
+                [0, 1, 2].map(|k| corner(mesh, triangle, k)),
+            );
+        }
+    }
+    out
+}
+
 /// Read back of a tessellation: every triangle's middle and the middle of each of its sides is within `chord` of
 /// the triangle's own face, by the kernel's own surface. The kernel does not always hold the chord it is asked
 /// for (a spline face that narrows to a point comes back five times too coarse), so triangles past it are split
@@ -978,4 +1116,108 @@ pub(crate) fn held_to_chord(
         (*mesh, splitting.settled) = split(mesh, &new).ok_or_else(|| coarse(worst, chord))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The four triangles either side of an edge where the kernel left a fin on both faces: the edge runs 0, 2, 1 (2 is
+    /// 0.004 mm off the line from 0 to 1), face 10 is on one side with 3 inside it and face 13 on the other with 4.
+    fn fins() -> Polygons {
+        let positions: Vec<Vec3> = [
+            [0.0, 0.0, 0.0],
+            [1.2, 0.0, 0.0],
+            [0.75, 0.004, 0.0],
+            [0.5, 0.3, 1.1],
+            [0.4, 0.3, -1.0],
+        ]
+        .into_iter()
+        .map(Vec3::from)
+        .collect();
+        let triangles = vec![[0, 1, 2], [3, 1, 0], [0, 2, 1], [0, 1, 4]];
+        let n = triangles.len();
+        Polygons {
+            positions,
+            triangles,
+            faces: vec![10, 10, 13, 13],
+            normals: vec![[None; 3]; n],
+            records: vec![[None; 3]; n],
+            uvs: vec![[None; 3]; n],
+        }
+    }
+
+    fn users(mesh: &Polygons) -> HashMap<Side, Vec<u32>> {
+        let mut out: HashMap<Side, Vec<u32>> = HashMap::new();
+        for (t, &face) in mesh.triangles.iter().zip(&mesh.faces) {
+            for k in 0..3 {
+                out.entry(side(t[k], t[(k + 1) % 3])).or_default().push(face);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn mirrored_fins_along_an_edge_leave_each_side_with_two_triangles() {
+        let mut mesh = fins();
+        // as the kernel made it, four triangles share the side from 0 to 1
+        assert_eq!(users(&mesh)[&(0, 1)].len(), 4);
+        fold_fins(&mut mesh);
+        // face 10's fin went and the triangle beside it was split at 2; face 13 keeps its fin, which now meets face
+        // 10 side for side
+        assert_eq!(mesh.triangles, [[3, 1, 2], [3, 2, 0], [0, 2, 1], [0, 1, 4]]);
+        assert_eq!(mesh.faces, [10, 10, 13, 13]);
+        let after = users(&mesh);
+        assert_eq!(after[&(0, 1)], [13, 13]);
+        for along in [(0, 2), (1, 2)] {
+            let mut faces = after[&along].clone();
+            faces.sort_unstable();
+            assert_eq!(faces, [10, 13], "{along:?}");
+        }
+        // the split triangles turn the way the one they replace did
+        let turn = |t: [u32; 3]| {
+            let [a, b, c] = t.map(|v| point(&mesh, v));
+            cross(sub(b, a), sub(c, a))
+        };
+        let was = turn([3, 1, 0]);
+        assert!(dot(turn([3, 1, 2]), was) > 0.0 && dot(turn([3, 2, 0]), was) > 0.0);
+    }
+
+    #[test]
+    fn a_fin_the_face_across_does_not_mirror_is_left() {
+        // face 13 meets the edge side for side (0-2, 2-1), so face 10's fin is a fair cover and stays
+        let mut mesh = fins();
+        mesh.triangles = vec![[0, 1, 2], [3, 1, 0], [4, 0, 2], [4, 2, 1]];
+        let made = mesh.clone();
+        fold_fins(&mut mesh);
+        assert_eq!(mesh, made);
+    }
+
+    #[test]
+    fn a_corner_where_two_edges_meet_is_not_a_fin() {
+        // a square face 0 cut 0-1-2 / 0-2-3, its sides 0-1 and 1-2 on two other faces: 1 is a corner, kept
+        let positions: Vec<Vec3> = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, -1.0],
+            [1.0, 1.0, -1.0],
+        ]
+        .into_iter()
+        .map(Vec3::from)
+        .collect();
+        let triangles = vec![[0, 1, 2], [0, 2, 3], [1, 0, 4], [2, 1, 5]];
+        let n = triangles.len();
+        let mut mesh = Polygons {
+            positions,
+            triangles: triangles.clone(),
+            faces: vec![0, 0, 1, 2],
+            normals: vec![[None; 3]; n],
+            records: vec![[None; 3]; n],
+            uvs: vec![[None; 3]; n],
+        };
+        fold_fins(&mut mesh);
+        assert_eq!(mesh.triangles, triangles);
+    }
 }
