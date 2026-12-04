@@ -1764,8 +1764,18 @@ SmBrep* key_new_faces(SmBrep* b)
     return b;
 }
 
+// whether a boolean changed the body's volume: a tool whose every face lands on one of the body's planes (a block cut
+// off flush with the face under it, a join that fills a notch) leaves no face of its own but still changes it
+bool volume_changed(SmBrep* before, SmBrep* after)
+{
+    double v0 = 0, v1 = 0;
+    if (SmApiBrepComputeVolume(before, 1e-6, v0) != SM_SUCCESS || SmApiBrepComputeVolume(after, 1e-6, v1) != SM_SUCCESS) return false;
+    return std::fabs(v1 - v0) > 1e-6 * std::max(1.0, std::fabs(v0));
+}
+
 // joins t to a copy of a or cuts it out (t is consumed). touches says the result has a face that came only from the
-// tool (else it missed, sat inside a join, or met the body flush) and a join left no piece standing apart
+// tool, or a changed volume (else it missed, sat inside a join, or met the body flush), and a join left no piece
+// standing apart
 SmBrep* join_or_cut(SmBrep* a, SmBrep* t, bool join, bool& touches, const char* what)
 {
     ULONG l0 = lumps(a);
@@ -1781,7 +1791,8 @@ SmBrep* join_or_cut(SmBrep* a, SmBrep* t, bool join, bool& touches, const char* 
         delete m;
         throw Error(what, "the cut removes the whole body");
     }
-    touches = unmark_faces(m) && (!join || lumps(m) <= l0);
+    bool fresh = unmark_faces(m);
+    touches = (fresh || volume_changed(a, m)) && (!join || lumps(m) <= l0);
     return m;
 }
 
