@@ -428,6 +428,14 @@ function localProfile(q: LoftProfile, inv: Mat4): LoftProfile {
   return { ...q, frame: { origin: point(inv, f.origin), normal: direction(inv, f.normal), u: direction(inv, f.u), v: direction(inv, f.v) } }
 }
 
+/**
+ * Why an exact loft was not made, as a replay that must stay exact says it: there the step is refused and nothing is
+ * made, so a clause saying the loft was made as a mesh instead goes.
+ */
+export function loftNotMade(why: string): string {
+  return why.replace(/,\s*so (?:this loft|it) was made as a mesh(?:, not an exact solid)?(?=\.?\s*$)/, '')
+}
+
 /** What a new-body loft notes when its step is stretched or mirrored, so the engine was not asked for an exact solid. */
 export const EXACT_LOFT_NOT_PLACED = 'This loft is stretched or mirrored where it sits, so it was made as a mesh, not an exact solid.'
 
@@ -607,7 +615,7 @@ async function runStep(engine: EngineCall, s: Step, parts: Flat[], fonts: Record
     // a loft the engine made no body for runs on the mesh, with the engine's own sentence on the step; asked by
     // `exactLofts` alone, the step has no note and the sentence goes to the quiet list
     const fell = (why: string) => {
-      if (strict) throw new Broken(`Exact operation failed: ${why}`)
+      if (strict) throw new Broken(`Exact operation failed: ${loftNotMade(why)}`)
       if (!exact) {
         found.quiet.push({ step: s.id, why })
         return
