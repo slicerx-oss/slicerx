@@ -930,6 +930,7 @@ mod tests {
             moved: true,
             center: None,
             keys: None,
+            curved: false,
         }
     }
 

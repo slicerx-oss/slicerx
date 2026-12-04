@@ -416,11 +416,13 @@ export interface EdgePick {
   chain: EdgeRef[]
   /** Every edge around the picked face's ring holding this edge, starting with it. */
   loop: { edge: EdgeRef; supported: boolean }[]
+  /** The edge's points in order when it bends (edge.curved), for drawing it. */
+  path?: Vec3[]
 }
 
-/** The sharp edge of the picked flat face nearest the pick. */
-export function pickEdge(mesh: MeshItem, pick: Pick, signal?: AbortSignal) {
-  return geom().call<EdgePick>('edge.pick', { mesh, triangle: pick.triangle, at: pick.at }, signal)
+/** The sharp edge of the picked flat face nearest the pick. On an exact solid's part (`exact`) a curved edge too. */
+export function pickEdge(mesh: MeshItem, pick: Pick, signal?: AbortSignal, exact?: boolean) {
+  return geom().call<EdgePick>('edge.pick', { mesh, triangle: pick.triangle, at: pick.at, ...(exact ? { exact } : {}) }, signal)
 }
 
 export type EdgeProfile =

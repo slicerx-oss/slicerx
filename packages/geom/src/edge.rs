@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
+mod curved;
 mod rim;
 
 #[cfg(feature = "holes")]
@@ -57,6 +58,9 @@ pub struct EdgeRef {
     /// between those faces before it is looked for at `a` and `b` (docs/cad-history.md, "Face keys").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keys: Option<[u64; 2]>,
+    /// an edge that bends or runs along a curved face (`curved`): the exact solid rounds it, the mesh does not
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub curved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -96,6 +100,9 @@ pub struct EdgePick {
     pub chain: Vec<EdgeRef>,
     #[serde(rename = "loop")]
     pub ring: Vec<LoopEdge>,
+    /// the edge's points in order when it bends, for drawing it; empty otherwise
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<V3>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -706,6 +713,16 @@ fn setback(g: &Geom, r: f64) -> f64 {
     r / (g.phi * 0.5).m_tan()
 }
 
+/// `pick_edge` on the tessellation of an exact solid: an edge the flat faces cannot take may be one the solid rounds,
+/// along a curved face or bending (`curved`). a mesh part keeps `pick_edge`'s answer
+pub fn pick_exact_edge(mesh: &TriMesh, triangle: u32, at: V3) -> Result<EdgePick> {
+    match pick_edge(mesh, triangle, at) {
+        Ok(p) if p.supported => Ok(p),
+        Ok(p) => Ok(curved::pick(mesh, triangle, at).unwrap_or(p)),
+        Err(e) => curved::pick(mesh, triangle, at).ok_or(e),
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "the pick, its faces, chain and loop in one pass"
@@ -756,6 +773,7 @@ pub fn pick_edge(mesh: &TriMesh, triangle: u32, at: V3) -> Result<EdgePick> {
             moved: false,
             center: Some(rim.center),
             keys: None,
+            curved: false,
         };
         let floor = |w: f64| (w * 1000.0 + 1e-6).floor() / 1000.0;
         let room = rim.room.map(floor);
@@ -782,6 +800,7 @@ pub fn pick_edge(mesh: &TriMesh, triangle: u32, at: V3) -> Result<EdgePick> {
                 edge,
                 supported: true,
             }],
+            path: Vec::new(),
         });
     }
     let edge = EdgeRef {
@@ -791,6 +810,7 @@ pub fn pick_edge(mesh: &TriMesh, triangle: u32, at: V3) -> Result<EdgePick> {
         moved: false,
         center: None,
         keys: None,
+        curved: false,
     };
     let mut out = EdgePick {
         edge,
@@ -808,6 +828,7 @@ pub fn pick_edge(mesh: &TriMesh, triangle: u32, at: V3) -> Result<EdgePick> {
         loop_max_radius_mm: 0.0,
         chain: vec![edge],
         ring: Vec::new(),
+        path: Vec::new(),
     };
     // every side of an ellipse's rim is refused, so its loop shows no size
     let rim = !faces.regions[r].curved && ellipse_rim(&faces, r, ring);
@@ -860,6 +881,7 @@ pub fn pick_edge(mesh: &TriMesh, triangle: u32, at: V3) -> Result<EdgePick> {
         moved: false,
         center: None,
         keys: None,
+        curved: false,
     };
     if out.supported && n > 1 {
         let mut fwd = Vec::new();
@@ -1597,6 +1619,12 @@ fn tools(
     if edges.is_empty() {
         return Err(Error::invalid("edges", "pick at least one edge").into());
     }
+    if let Some(i) = edges.iter().position(|e| e.curved) {
+        return Err(on(vec![i])(Error::invalid(
+            "edges",
+            format!("edge {} is curved; only an exact solid rounds it", num[i]),
+        )));
+    }
     let faces = Faces::new(mesh);
     let tol = REF_MM.max(faces.size * 1e-7);
     // a key whose face a later step left in pieces still holds an edge, but only where the edge was saved
@@ -1969,6 +1997,7 @@ fn relocate(mesh: &TriMesh, e: &EdgeRef) -> Option<(EdgeRef, bool)> {
                 moved: false,
                 center: None,
                 keys: e.keys,
+                curved: false,
             },
             false,
         ));
@@ -1987,6 +2016,7 @@ fn relocate(mesh: &TriMesh, e: &EdgeRef) -> Option<(EdgeRef, bool)> {
             moved: false,
             center: None,
             keys: e.keys,
+            curved: false,
         },
         spans.len() > 1,
     ))
@@ -2299,6 +2329,7 @@ mod tests {
             moved: false,
             center: None,
             keys: None,
+            curved: false,
         }
     }
 

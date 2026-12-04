@@ -10,6 +10,7 @@ import { commitMade, goneError, placedNow } from './commit'
 import { edgeOp, type EdgePick, type EdgeRef } from './edge-api'
 import type { StepParams } from '@slicerx/cad-history'
 import { reserveStepId, withStep } from './history/record'
+import { applyHistory } from './history/ops'
 
 type Loader = { loadParts(name: string, parts: MeshPart[]): Promise<MeshHandle> }
 
@@ -43,6 +44,11 @@ export function edgeLines(e: Pick<EdgeRef, 'a' | 'b' | 'face' | 'center'>): { fr
     return [k.c[0] + k.u[0] * cs + v[0] * sn, k.c[1] + k.u[1] * cs + v[1] * sn, k.c[2] + k.u[2] * cs + v[2] * sn]
   }
   return Array.from({ length: 64 }, (_, i) => ({ from: at(i), to: at(i + 1) }))
+}
+
+/** A bending edge's points (EdgePick.path) as line segments to draw. */
+export function pathLines(path: readonly Vec3[]): { from: Vec3; to: Vec3 }[] {
+  return path.slice(1).map((to, i) => ({ from: path[i]!, to }))
 }
 
 /** How far a point is from an edge, in mm: from the segment, or from the circle of a round edge. */
@@ -83,6 +89,8 @@ export interface EdgeFit {
 
 /** The fits of the edges a pick added: the picked edge alone, or every supported edge of its loop at the loop's limit. */
 export function fitsOf(p: EdgePick, whole: boolean): EdgeFit[] {
+  // a bending edge has no size known before the exact solid tries it
+  if (p.edge.curved) return []
   if (!whole) return [{ edge: p.edge, radiusMm: p.maxRadiusMm, distanceMm: Math.min(...p.maxDistanceMm) }]
   const distanceMm = Math.min(...p.loopMaxDistanceMm)
   return p.loop.filter((l) => l.supported).map((l) => ({ edge: l.edge, radiusMm: p.loopMaxRadiusMm, distanceMm }))
@@ -113,12 +121,19 @@ export async function applyEdges(host: Loader, objectId: string, partIndex: numb
   if (!e || !part) throw goneError(objectId)
   const profile = params.op === 'edge.fillet' ? { kind: 'fillet' as const, radiusMm: params.radiusMm } : { kind: 'chamfer' as const, distanceMm: params.distanceMm, ...(params.distance2Mm !== undefined ? { distance2Mm: params.distance2Mm } : {}) }
   reserveStepId()
+  const n = params.edges.length
+  const said = `${params.op === 'edge.fillet' ? 'Rounded' : 'Beveled'} ${n} ${n === 1 ? 'edge' : 'edges'} of ${e.name}.`
+  // an exact part takes the step through its history, so the kernel rounds it
+  if (e.history?.exact) {
+    const next = withStep(e, partIndex, params, undefined, true)
+    await applyHistory(host, e.id, next, next.steps.at(-1)!.id)
+    return { message: said, warn: false }
+  }
   const r = await edgeOp({ mesh: { mesh: toGeom(part), transform: e.transform }, edges: params.edges, profile })
   const parts = e.parts.map((p, i) => (i === partIndex ? fromGeom(r.mesh, p.name, p.slot) : p))
   const handle = await host.loadParts(e.name, parts)
   const history = withStep(e, partIndex, params)
   if (!commitMade(e.id, (latest) => ({ handle, parts, history: placedNow(history, latest) }))) throw goneError(e.id)
   markStale()
-  const n = params.edges.length
-  return { message: `${params.op === 'edge.fillet' ? 'Rounded' : 'Beveled'} ${n} ${n === 1 ? 'edge' : 'edges'} of ${e.name}.`, warn: !r.watertight }
+  return { message: said, warn: !r.watertight }
 }

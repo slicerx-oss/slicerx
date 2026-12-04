@@ -1692,6 +1692,44 @@ double off_face(SmFace* f, const SmVector3d& q)
     return d;
 }
 
+// whether an edge bends: a closed one, or one whose points a quarter, half and three quarters along leave the line
+// between its ends
+bool curved(SmEdge* e)
+{
+    if (e->IsClosed()) return true;
+    SmVector3d s = at(e->GetStartVertex()), t = at(e->GetEndVertex());
+    SmVector3d d(t.x - s.x, t.y - s.y, t.z - s.z);
+    double len = std::sqrt(dot(d, d));
+    if (!(len > 1e-9)) return true;
+    SmCurve* c = e->GetCurve();
+    double t0 = 0, t1 = 0;
+    if (!c || SmApiEdgeParameterRange(e, t0, t1) != SM_SUCCESS) return false;
+    for (double f : {0.25, 0.5, 0.75}) {
+        SmPoint3d p;
+        if (c->EvaluatePoint(t0 + f * (t1 - t0), p) != SM_SUCCESS) return true;
+        SmVector3d q(p.x - s.x, p.y - s.y, p.z - s.z);
+        double along = dot(q, d) / len;
+        if (std::sqrt(std::max(0.0, dot(q, q) - along * along)) > 1e-6 * std::max(1.0, len)) return true;
+    }
+    return false;
+}
+
+// a size in words: "2.5 mm"
+std::string mm(double v)
+{
+    char s[32];
+    std::snprintf(s, sizeof s, "%g mm", v);
+    return s;
+}
+
+// whether a body is one closed solid with some volume
+bool closed_solid(SmBrep* b)
+{
+    SmBoolean man = FALSE;
+    double vol = 0;
+    return SmApiBrepIsManifoldSolid(b, man) == SM_SUCCESS && man && SmApiBrepComputeVolume(b, 1e-6, vol) == SM_SUCCESS && vol > 0;
+}
+
 // a chamfer of a straight edge between flat faces square to each other, where the solid is the corner between
 // them: the triangle the distance cuts off, run along the edge. Null when the edge is not like that
 SmBrep* wedge(SmEdge* e, double dist)
@@ -2532,10 +2570,27 @@ Value run(const std::string& op, const Value& r)
                 // a flat cross section tangent where a circle of the distance would be: that sets each face back
                 // by the distance only where the faces are square to each other
                 if (!round)
-                    for (ULONG i = 0; i < es.GetSize(); ++i)
+                    for (ULONG i = 0; i < es.GetSize(); ++i) {
+                        if (curved(es[i])) throw Error("edges", "edge " + std::to_string(i + 1) + " is curved; a chamfer takes straight edges only, so round it instead");
                         if (!square(es[i])) throw Error("edges", "edge " + std::to_string(i) + ": a chamfer between faces not square to each other runs on the mesh");
-                // circular or flat cross section, G1 at the corners
-                check(SmApiFilletEdges(b, es, size, round ? 1 : 0, 1, 1.0), op.c_str());
+                    }
+                // an edge that bends or lies on a face that is not flat
+                bool bent = false;
+                for (ULONG i = 0; i < es.GetSize(); ++i) {
+                    SmTArray<SmFace*> fs;
+                    es[i]->GetFaces(fs);
+                    bent = bent || curved(es[i]);
+                    for (ULONG k = 0; k < fs.GetSize(); ++k)
+                        bent = bent || !fs[k]->GetSurface() || fs[k]->GetSurface()->GetType() != SmPlane_TYPE;
+                }
+                // circular or flat cross section, G1 at the corners: a rolling ball along any edge, straight or
+                // curved, between faces of any kind
+                long st = SmApiFilletEdges(b, es, size, round ? 1 : 0, 1, 1.0);
+                // a round along a curved edge has no mesh path to fall back on, so its refusal is in words, and so
+                // is a result that is not one closed solid
+                if (bent && (st != SM_SUCCESS || !closed_solid(b)))
+                    throw Error("radiusMm", mm(size) + " does not fit along these edges; try a smaller radius");
+                check(st, op.c_str());
             }
         } catch (...) {
             delete b;
