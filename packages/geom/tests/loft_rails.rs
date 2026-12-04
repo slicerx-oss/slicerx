@@ -554,6 +554,7 @@ fn a_circle_is_split_where_a_hexagon_s_corners_land() {
     let fine = Density {
         arc_step_deg: 2.5,
         least: 1,
+        per_span: 0,
     };
     let Match::Rails(f) = match_of(&profiles, &json!({}), &fine) else {
         panic!("unmatched");
@@ -562,6 +563,7 @@ fn a_circle_is_split_where_a_hexagon_s_corners_land() {
     let coarse = Density {
         arc_step_deg: 90.0,
         least: 1,
+        per_span: 0,
     };
     let Match::Rails(c) = match_of(&profiles, &json!({}), &coarse) else {
         panic!("unmatched");
@@ -828,6 +830,7 @@ fn profiles_that_cannot_be_matched_say_why() {
     let none = Density {
         arc_step_deg: 0.0,
         least: 12,
+        per_span: 0,
     };
     let two: Vec<Profile> = serde_json::from_value(json!([disc(0.0), disc(10.0)])).unwrap();
     assert_eq!(
@@ -1333,10 +1336,12 @@ fn spline_rails_keep_their_order_and_their_corners_at_every_density() {
         Density {
             arc_step_deg: 5.0,
             least: 24,
+            per_span: 0,
         },
         Density {
             arc_step_deg: 2.5,
             least: 48,
+            per_span: 0,
         },
     ] {
         let Match::Rails(r) = match_of(&profiles, &opts, &density) else {

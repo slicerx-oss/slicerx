@@ -556,6 +556,7 @@ fn piece_marks(profiles: &[Profile], opts: &Options, spline_tol: f64) -> Option<
     let fewest = Density {
         arc_step_deg: 360.0,
         least: 1,
+        per_span: 0,
     };
     let m = pieces::matched(profiles, opts.closed, &fewest).ok()?;
     if !(2..=MAX_LANDMARKS).contains(&m.pieces.len()) {

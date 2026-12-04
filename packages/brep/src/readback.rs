@@ -367,8 +367,11 @@ pub(crate) fn off_their_curves(body: &Body, sheets: &[Sheet], order: &[usize]) -
 }
 
 /// The most rounds of splitting [`held_to_chord`] makes before it refuses. Each round halves the sides of every
-/// triangle that is too far from its surface, which cuts the distance about four times.
-const REFINE_ROUNDS: usize = 12;
+/// triangle that is too far from its surface, which cuts the distance about four times. Where a face bends tightly
+/// (a radius under a millimeter, across a blend) a split leaves thin triangles that sag on their other sides, and
+/// the last few take a round each: a blend lofted through 48 sections was 0.011 mm off after 12 rounds, on
+/// 5 of its 40,000 triangles, and within 0.01 mm after 13. The samples and solves below still bound the work.
+const REFINE_ROUNDS: usize = 24;
 /// The most triangles one face may come to while it is split.
 const REFINE_FACE_TRIANGLES: usize = 400_000;
 /// The most places triangles are measured at in one read-back, over all its rounds.
