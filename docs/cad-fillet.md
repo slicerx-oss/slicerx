@@ -145,6 +145,24 @@ Messages about one edge name it counting from 1:
 
 The same request as the op, no boolean. Reply `{cut: Mesh, join: Mesh}` (world): the pieces that would be removed and added, ready to draw while the person drags or types. Either may be empty. Run the op once on apply. The checks and errors are the same as the op's, so a preview that fails tells the person why before they apply.
 
+## Curved edges on exact solids
+
+On a part that is an exact solid, a fillet also rounds an edge that bends or runs along a curved face: the rim a plane cut leaves on a loft, the edge where a loft stands on a block, the saddle where an arm meets a post. The kernel rolls a ball of the radius along the edge, touching both faces, and the round is the surface the ball sweeps. Tests hold every sampled point of the round to within 0.01 mm of that ball (`packages/geom/tests/exact_curved_fillet.rs`).
+
+`edge.pick` with `exact: true` (the fillet tool and `geom.edge_pick` send it for a part its design keeps as an exact solid) finds such an edge from the mesh's face table (each triangle's face, and each face's surface and key) when the flat pick finds nothing it takes there. Without it the pick answers as on any mesh. It is the whole boundary between the picked face and the face across it nearest the pick, so a click on either face takes it. The reply is as above, with
+- `edge.curved: true`, and `edge.keys` naming the two faces. A closed edge (a rim) has `a` and `b` on the same point of it.
+- `path`: the edge's points in order, for drawing it.
+- `maxDistanceMm` and `maxRadiusMm` 0, the same on the chain and the loop: no size is known before the kernel tries one. `chain` and `loop` hold the edge alone.
+- `supported` false, with a reason, when the faces meet at less than 30 degrees somewhere along it, or when it is convex in places and concave in others: "The edge is convex in places and concave in others, so one round cannot follow it."
+
+A straight edge between two flat faces is never curved; the flat pick takes it as before.
+
+Only the exact solid rounds a curved edge. A history step with one has no mesh path to fall back on, so a refusal from the kernel is the step's own:
+- `radiusMm: 12 mm does not fit along these edges; try a smaller radius`, when the kernel cannot roll the ball along them or the result is not one closed solid
+- `edges: edge 1 is curved; a chamfer takes straight edges only, so round it instead`
+
+On a mesh, `edge.fillet` and `edge.chamfer` refuse a curved edge as `edges: edge 1 is curved; only an exact solid rounds it`, and the preview in the same words. The fillet tool shows no preview for a curved edge; the round appears when it is applied.
+
 ## Sketch corners
 
 Rounding or beveling a corner of a sketch before extruding is the cheap, robust way to a rounded profile. These ops work on the sketch loops of section 7 and return new loops.

@@ -862,6 +862,30 @@ for (const [host, said] of HOSTS) {
   })
 }
 
+it('refuses a round on a curved edge in the kernel words, and never runs it on the mesh, which cannot round it', async () => {
+  const curved = { a: [10, -5, 0] as Vec3, b: [10, -5, 0] as Vec3, face: [1, 0, 0] as Vec3, keys: [77, 77] as [number, number], curved: true }
+  const said = 'brep: radiusMm: 30 mm does not fit along these edges; try a smaller radius'
+  for (const op of ['edge.fillet', 'edge.chamfer'] as const) {
+    clearReplayCache()
+    const e = engine()
+    const refusing = async (name: string, req: unknown) => {
+      if (name === 'brep.fillet' || name === 'brep.chamfer') throw new Error(said)
+      return e.call(name, req)
+    }
+    const params: StepParams = op === 'edge.fillet' ? { op, edges: [curved], radiusMm: 30 } : { op, edges: [curved], distanceMm: 1 }
+    const r = await replayHistory(refusing, { history: history(box, step('fillet-1', params)), exact: true })
+    expect(r.status[1]).toEqual({ state: 'broken', message: 'radiusMm: 30 mm does not fit along these edges; try a smaller radius' })
+    expect(r.exactFellBack).toBeUndefined()
+    expect(e.ops()).not.toContain(op)
+  }
+  // a straight edge the kernel cannot round still goes to the mesh
+  clearReplayCache()
+  const e = engine(['brep.fillet'])
+  const straight = { a: [10, -5, 0] as Vec3, b: [10, -5, 5] as Vec3, face: [1, 0, 0] as Vec3, keys: [77, 77] as [number, number] }
+  await replayHistory(e.call, { history: history(box, step('fillet-1', { op: 'edge.fillet', edges: [straight], radiusMm: 1 })), exact: true })
+  expect(e.ops()).toContain('edge.fillet')
+})
+
 // --- an exact round that may leave edges out leaves out those a key no longer names one face by, as the mesh path does
 
 const MISSING = 'the face reference is missing; repair the reference before editing'

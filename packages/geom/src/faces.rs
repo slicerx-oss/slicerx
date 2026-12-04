@@ -936,6 +936,7 @@ mod tests {
             moved: false,
             center: None,
             keys: None,
+            curved: false,
         };
         let profile = crate::edge::Profile::Fillet {
             radius: 2.0,

@@ -7,7 +7,7 @@
 import type { MeshHandle, MeshPart } from '@slicerx/contracts'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { applyPush, pickPushFace } from '../src/cad/push'
-import { addEdge, applyEdges, edgeDistance, edgeParams, fitsOf, sameEdge, setLimit, withFits } from '../src/cad/edges'
+import { addEdge, applyEdges, edgeDistance, edgeParams, fitsOf, pathLines, sameEdge, setLimit, withFits } from '../src/cad/edges'
 import { edgePreview, filletSketch, pickEdge, type EdgePick, type EdgeRef } from '../src/cad/edge-api'
 import { clearReplayCache, followsOf, HISTORY_VERSION, stepName, type History } from '@slicerx/cad-history'
 import { applyHistory, runReplay, setParams } from '../src/cad/history/ops'
@@ -66,6 +66,21 @@ describe('edge picks', () => {
     // an edge taken off the set no longer limits it, and a set opened on a step has nothing to offer
     expect(setLimit('fillet', [e2], fits)).toBe(8)
     expect(setLimit('fillet', [e1], [])).toBeNull()
+  })
+
+  it('offers no size limit for a curved edge, which only the exact solid rounds, and draws it along its points', () => {
+    const rim = { a: [5, 0, 0] as V3, b: [5, 0, 0] as V3, face: [0, 0, 1] as V3, keys: [1, 2] as [number, number], curved: true }
+    const path: V3[] = [[5, 0, 0], [0, 5, 0], [-5, 0, 0], [0, -5, 0], [5, 0, 0]]
+    const p: EdgePick = {
+      edge: rim, lengthMm: 28, faces: [], dihedralDeg: 90, convex: true, supported: true,
+      maxDistanceMm: [0, 0], maxRadiusMm: 0, chainMaxDistanceMm: [0, 0], chainMaxRadiusMm: 0,
+      loopMaxDistanceMm: [0, 0], loopMaxRadiusMm: 0, chain: [rim], loop: [{ edge: rim, supported: true }], path,
+    }
+    expect(fitsOf(p, false)).toEqual([])
+    expect(fitsOf(p, true)).toEqual([])
+    expect(setLimit('fillet', [rim], withFits([], fitsOf(p, false)))).toBeNull()
+    expect(pathLines(path)).toHaveLength(4)
+    expect(pathLines(path)[1]).toEqual({ from: [0, 5, 0], to: [-5, 0, 0] })
   })
 })
 
