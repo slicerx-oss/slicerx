@@ -121,6 +121,7 @@ export function Composer({ attachments, onSend, running = false, onStop, sendOff
           ref={field}
           id={`${ids}-text`}
           className="composer-text"
+          data-testid="mimir-composer-input"
           rows={1}
           enterKeyHint="send"
           placeholder={answers && kind === 'sheet' ? `Or tell ${ASSISTANT_NAME} what to change` : placeholder}

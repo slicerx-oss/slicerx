@@ -43,6 +43,17 @@ describe('the message box', () => {
     expect(COMPOSER_MAX_LINES).toBe(6)
   })
 
+  it('has a test id on its text field, so a test or the agent bridge can type a message and send it', () => {
+    const onSend = vi.fn()
+    render(<Harness onSend={onSend} />)
+    const box = screen.getByTestId('mimir-composer-input') as HTMLTextAreaElement
+    expect(box).toBe(screen.getByRole('textbox'))
+    fireEvent.change(box, { target: { value: 'A hook for a 20 mm rail' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledTimes(1)
+    expect(onSend.mock.calls[0]![0]).toBe('A hook for a 20 mm rail')
+  })
+
   it('sends on Enter and empties, with a new line from Shift+Enter kept in the text', () => {
     const onSend = vi.fn()
     render(<Harness onSend={onSend} />)
