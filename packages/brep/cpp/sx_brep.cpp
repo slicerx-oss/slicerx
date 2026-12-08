@@ -19,6 +19,7 @@
 #include <SmAttribute.h>
 #include <SmAxis2Placement.h>
 #include <SmBSplineCurve.h>
+#include <SmBSplineSurface.h>
 #include <SmBrep.h>
 #include <SmCone.h>
 #include <SmCylinder.h>
@@ -979,8 +980,11 @@ bool g_points_wrong(const std::string& op, SmBrep* r, const std::vector<std::pai
 // tool only touches the body there, or runs out through the face, so it is made again with the tool moved
 // kContactMoveMm out of the body, the way the faces it lies on face: off the faces it touches from outside, and
 // through those it lies on from inside. That stays within the 0.01 mm a loft keeps to its drawing, and it is the
-// distance a flat cut started on a face is run back past it (kCutOverlap). A tool that lies on no face, or on faces
-// that face opposite ways, keeps the kernel's own answer.
+// distance a flat cut started on a face is run back past it (kCutOverlap). The move shifts every face of the tool,
+// those deep in the body too, so only a drawn tool is moved: one with a curved spline face, held to its drawing only
+// within that 0.01 mm. A tool of exact faces (an extrude, a box, a cylinder) a hair off a face would come out as wrong
+// as the move times its area, so it keeps the kernel's own answer, as does a tool that lies on no face, or on faces
+// that face opposite ways.
 
 // how far a tool lying on the body is moved out of it, mm
 const double kContactMoveMm = 0.01;
@@ -988,6 +992,22 @@ const double kContactMoveMm = 0.01;
 const double kContactOnMm = 1e-4;
 
 bool inside(SmEdge* e, const SmVector3d& p);
+
+// whether body t has a drawn face: a curved B-spline surface that is not rational, as a loft skins or rules between
+// drawn sections. The kernel's own planes, cylinders, cones and spheres are exact, and a tapered extrude's ruled sides
+// are flat
+bool drawn_tool(SmBrep* t)
+{
+    SmTArray<SmFace*> fs;
+    if (SmApiGetFaces(t, fs) != SM_SUCCESS) return false;
+    for (ULONG i = 0; i < fs.GetSize(); ++i) {
+        SmSurface* s = fs[i]->GetSurface();
+        if (s && s->GetType() == SmBSplineSurface_TYPE && !static_cast<SmBSplineSurface*>(s)->IsRational() &&
+            !s->IsPlanar(kSxFlatKindMm))
+            return true;
+    }
+    return false;
+}
 
 // the unit way out of body b at a point c on its face f, or false where the face has no normal there
 bool out_of(SmBrep* b, SmFace* f, const SmPoint3d& c, SmVector3d& n)
@@ -1140,7 +1160,8 @@ SmBrep* combine(SmBrep* a, SmBrep* b, const std::string& op)
         delete b;
         throw Error("kernel", kFlushWords);
     }
-    if (op != "difference") return kernel_op(a, b, op, false);
+    // only a drawn tool may be moved (see contact_way); any other takes the kernel's own answer
+    if (op != "difference" || !drawn_tool(b)) return kernel_op(a, b, op, false);
     // the inputs as they were, in case the kernel's answer has to be made again with the tool moved
     std::unique_ptr<SmBrep> a0, b0;
     try {
@@ -1765,9 +1786,12 @@ SmBrep* key_new_faces(SmBrep* b)
 }
 
 // whether a boolean changed the body's volume: a tool whose every face lands on one of the body's planes (a block cut
-// off flush with the face under it, a join that fills a notch) leaves no face of its own but still changes it
+// off flush with the face under it, a join that fills a notch) leaves no face of its own but still changes it. An
+// answer that is not closed has no volume to compare: the kernel's union of a tool a hair off a loft's end can drop
+// the tool and leave the result open, and its volume then differs from the body's by nothing the tool did
 bool volume_changed(SmBrep* before, SmBrep* after)
 {
+    if (!g_closed(after)) return false;
     double v0 = 0, v1 = 0;
     if (SmApiBrepComputeVolume(before, 1e-6, v0) != SM_SUCCESS || SmApiBrepComputeVolume(after, 1e-6, v1) != SM_SUCCESS) return false;
     return std::fabs(v1 - v0) > 1e-6 * std::max(1.0, std::fabs(v0));
