@@ -18,9 +18,10 @@ import { toGeom } from '../geom/client'
 import { useHost } from '../host'
 import { cameraBus } from '../plate/tools'
 import { get, set, toast, useApp, type PlateEntry, type SubPick } from '../state/store'
-import { addEdge, applyEdges, edgeDistance, edgeLines, edgeParams, fitsOf, sameEdge, setLimit, withFits, type EdgeFit, type Kind } from './edges'
+import { addEdge, applyEdges, edgeDistance, edgeLines, edgeParams, fitsOf, pathLines, sameEdge, setLimit, withFits, type EdgeFit, type Kind } from './edges'
 import { followed } from '@slicerx/cad-history'
 import { editing, nowOf, saveStep } from './history/ops'
+import { meshPartsOf } from './history/made-by'
 import { editingNumber } from './history/step-number'
 import { bindNext } from './history/record'
 import { Choice, close, errorText, Message, Note, num, Num, PointerHint, Row, Shell, useProbe, ToolFooter } from './panel-kit'
@@ -58,6 +59,9 @@ function editState(): { index: number; picked: Picked; kind: Kind; size: string;
   }
 }
 
+/** A bending edge by its ends, for the drawing points kept for it. */
+const pathKey = (e: EdgeRef): string => [...e.a, ...e.b].map((n) => n.toFixed(4)).join(',')
+
 export function FilletTool() {
   const host = useHost()
   const view = cameraBus()?.cad
@@ -77,22 +81,32 @@ export function FilletTool() {
   live.current.picked = picked
 
   const entryOf = (id: string): PlateEntry | undefined => get().plate.find((p) => p.id === id)
+  // The points of each bending edge the engine has named, to draw it along its curve rather than end to end.
+  const paths = useRef(new Map<string, Vec3[]>())
+  const linesOf = useCallback((e: EdgeRef) => {
+    const path = e.curved ? paths.current.get(pathKey(e)) : undefined
+    return path ? pathLines(path) : edgeLines(e)
+  }, [])
 
   // Guides: picked edges as lines (a round edge as its circle), the hovered one with its end points.
   const draw = useCallback(() => {
     const l = live.current
-    const lines = (l.picked?.edges ?? []).flatMap(edgeLines)
+    const lines = (l.picked?.edges ?? []).flatMap(linesOf)
     const h = l.hover
-    if (h && !l.picked?.edges.some((e) => sameEdge(e, h))) lines.push(...edgeLines(h))
+    if (h && !l.picked?.edges.some((e) => sameEdge(e, h))) lines.push(...linesOf(h))
     cameraBus()?.guides?.({ lines, points: h ? [h.a, h.b] : [] })
-  }, [])
+  }, [linesOf])
   useEffect(draw, [picked, draw])
 
   const ask = useCallback(async (objectId: string, partIndex: number, triangle: number, at: Vec3, signal?: AbortSignal): Promise<EdgePick> => {
     const e = entryOf(objectId)
     const part = e?.parts[partIndex]
     if (!e || !part) throw new Error('That object is gone.')
-    return pickEdge({ mesh: toGeom(part), transform: e.transform }, { triangle, at }, signal)
+    // a part its exact replay built as a solid: its curved edges are picked too
+    const exact = e.history?.exact === true && !((await meshPartsOf(e)) ?? []).includes(partIndex)
+    const p = await pickEdge({ mesh: toGeom(part), transform: e.transform }, { triangle, at }, signal, exact)
+    if (p.path) paths.current.set(pathKey(p.edge), p.path)
+    return p
   }, [])
 
   // Hover: once per face from the engine, then the nearest edge of that face's ring, here.
@@ -185,7 +199,7 @@ export function FilletTool() {
       const subs: SubPick[] = picked.edges.map((e) => {
         const h = hits.current.find((x) => sameEdge(x.edge, e))
         const mid: Vec3 = [(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, (e.a[2] + e.b[2]) / 2]
-        const lines = edgeLines(e)
+        const lines = linesOf(e)
         return { kind: 'edge', objectId: picked.objectId, partIndex: picked.partIndex, triangle: h?.triangle ?? -1, point: h?.point ?? mid, lines, ...(lines.length > 1 ? { round: true } : {}) }
       })
       mirrored.current = subs
@@ -195,7 +209,7 @@ export function FilletTool() {
       mirrored.current = null
       set((s) => ({ subPicks: s.subPicks.filter((x) => !was.includes(x)) }))
     }
-  }, [picked])
+  }, [picked, linesOf])
   const picksGone = useApp((s) => mirrored.current !== null && !mirrored.current.some((p) => s.subPicks.includes(p)))
   useEffect(() => {
     if (!picksGone || busy) return
@@ -223,6 +237,8 @@ export function FilletTool() {
   useEffect(() => {
     if (!picked || !picked.edges.length) return void step({ type: 'clear' })
     if (!sizeOk) return void step({ type: 'fail', message: kind === 'fillet' ? 'Type a radius above 0 mm.' : 'Type a distance above 0 mm.' })
+    // the mesh cannot preview a round on a bending edge; the exact solid makes it on apply
+    if (picked.edges.some((x) => x.curved)) return void step({ type: 'clear' })
     const e = entryOf(picked.objectId)
     const part = e?.parts[picked.partIndex]
     if (!e || !part) return

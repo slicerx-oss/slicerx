@@ -13,11 +13,13 @@
 #include <SmApiImportExport.h>
 #include <SmApiPrimitives.h>
 #include <SmApiQueries.h>
+#include <SmApiSurfaces.h>
 #include <SmEdge.h>
 #include <SmVertex.h>
 #include <SmAttribute.h>
 #include <SmAxis2Placement.h>
 #include <SmBSplineCurve.h>
+#include <SmBSplineSurface.h>
 #include <SmBrep.h>
 #include <SmCone.h>
 #include <SmCylinder.h>
@@ -41,6 +43,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <random>
 #include <set>
 #include <sstream>
@@ -969,31 +972,125 @@ bool g_points_wrong(const std::string& op, SmBrep* r, const std::vector<std::pai
     return false;
 }
 
-// a op b; a and b are consumed whatever happens
-SmBrep* combine(SmBrep* a, SmBrep* b, const std::string& op)
+// --- a tool lying on the body it cuts
+//
+// A cutting tool whose face lies on a face of the body, over an area or along a line where they touch, can make the
+// kernel fail the difference (status 1001) or answer a solid that is not closed: a lofted cutter drawn through points
+// along a floor, say, whose side then runs on the floor before it curves away. A cut drawn flush like that means the
+// tool only touches the body there, or runs out through the face, so it is made again with the tool moved
+// kContactMoveMm out of the body, the way the faces it lies on face: off the faces it touches from outside, and
+// through those it lies on from inside. That stays within the 0.01 mm a loft keeps to its drawing, and it is the
+// distance a flat cut started on a face is run back past it (kCutOverlap). The move shifts every face of the tool,
+// those deep in the body too, so only a drawn tool is moved: one with a curved spline face, held to its drawing only
+// within that 0.01 mm. A tool of exact faces (an extrude, a box, a cylinder) a hair off a face would come out as wrong
+// as the move times its area, so it keeps the kernel's own answer, as does a tool that lies on no face, or on faces
+// that face opposite ways.
+
+// how far a tool lying on the body is moved out of it, mm
+const double kContactMoveMm = 0.01;
+// a tool point within this of a body face lies on it, mm
+const double kContactOnMm = 1e-4;
+
+bool inside(SmEdge* e, const SmVector3d& p);
+
+// whether body t has a drawn face: a curved B-spline surface that is not rational, as a loft skins or rules between
+// drawn sections. The kernel's own planes, cylinders, cones and spheres are exact, and a tapered extrude's ruled sides
+// are flat
+bool drawn_tool(SmBrep* t)
 {
-    if (op != "union" && op != "difference" && op != "intersection") {
-        delete a;
-        delete b;
-        throw Error("op", "must be union, difference or intersection");
+    SmTArray<SmFace*> fs;
+    if (SmApiGetFaces(t, fs) != SM_SUCCESS) return false;
+    for (ULONG i = 0; i < fs.GetSize(); ++i) {
+        SmSurface* s = fs[i]->GetSurface();
+        if (s && s->GetType() == SmBSplineSurface_TYPE && !static_cast<SmBSplineSurface*>(s)->IsRational() &&
+            !s->IsPlanar(kSxFlatKindMm))
+            return true;
     }
+    return false;
+}
+
+// the unit way out of body b at a point c on its face f, or false where the face has no normal there
+bool out_of(SmBrep* b, SmFace* f, const SmPoint3d& c, SmVector3d& n)
+{
+    SmSurface* s = f->GetSurface();
+    SmTArray<SmEdge*> es;
+    SmPoint3d on;
+    SmTArray<SmPoint2d> uvs;
+    double d = 0;
+    if (!s || SmApiGetEdges(b, es) != SM_SUCCESS || !es.GetSize() || SmApiSurfaceClosestPoint(s, c, on, uvs, d) != SM_SUCCESS ||
+        !uvs.GetSize())
+        return false;
+    SmVector2d uv(uvs[0].x, uvs[0].y);
+    SmVector3d m;
+    if (SmApiEvaluateSurfaceNormal(s, uv, m) != SM_SUCCESS) return false;
+    const double len = std::sqrt(dot(m, m));
+    if (!(len > 1e-12)) return false;
+    n = SmVector3d(m.x / len, m.y / len, m.z / len);
+    // the side the solid is on, a step each way off the face
+    const double h = 10 * kContactOnMm;
+    const bool ahead = inside(es[0], SmVector3d(c.x + h * n.x, c.y + h * n.y, c.z + h * n.z));
+    const bool behind = inside(es[0], SmVector3d(c.x - h * n.x, c.y - h * n.y, c.z - h * n.z));
+    if (ahead == behind) return false;
+    if (ahead) n = SmVector3d(-n.x, -n.y, -n.z);
+    return true;
+}
+
+// the way out of body b the faces that tool t lies on face, by t's test points within kContactOnMm of them; false when
+// t lies on no face of b, or on faces that face opposite ways
+bool contact_way(SmBrep* b, SmBrep* t, SmVector3d& way)
+{
+    SmTArray<SmFace*> fs;
+    SmPoint3d tlo, thi;
+    if (SmApiGetFaces(b, fs) != SM_SUCCESS || SmApiBrepBoundingBox(t, FALSE, tlo, thi) != SM_SUCCESS) return false;
+    const double g = kContactOnMm;
+    std::vector<SmFace*> near;
+    for (ULONG i = 0; i < fs.GetSize(); ++i) {
+        SmPoint3d lo, hi;
+        if (SmApiFaceBoundingBox(fs[i], FALSE, lo, hi) == SM_SUCCESS && lo.x <= thi.x + g && tlo.x <= hi.x + g && lo.y <= thi.y + g &&
+            tlo.y <= hi.y + g && lo.z <= thi.z + g && tlo.z <= hi.z + g)
+            near.push_back(fs[i]);
+    }
+    std::vector<SmVector3d> ns;
+    SmVector3d sum(0, 0, 0);
+    for (const SmPoint3d& q : g_points(t)) {
+        for (SmFace* f : near) {
+            SmPoint3d c;
+            double d = 0;
+            SmVector3d n;
+            if (SmApiFaceClosestPoint(f, q, c, d) != SM_SUCCESS || d > g || !out_of(b, f, c, n)) continue;
+            ns.push_back(n);
+            sum = SmVector3d(sum.x + n.x, sum.y + n.y, sum.z + n.z);
+            break;
+        }
+    }
+    const double len = std::sqrt(dot(sum, sum));
+    if (ns.empty() || !(len > 1e-9)) return false;
+    way = SmVector3d(sum.x / len, sum.y / len, sum.z / len);
+    // every face it lies on must lead out the same side, or a move off one would push it into another
+    for (const SmVector3d& n : ns)
+        if (dot(n, way) <= 0) return false;
+    return true;
+}
+
+// a kernel answer worth making again with the tool moved: the kernel's status, and its open answer if it gave one
+struct Unmade {
+    long status;
+    SmBrep* open;
+    // what the loft-end guards would say of the open answer, or null when they would take it
+    const char* refusal;
+};
+
+// a op b, as the kernel answers with the loft-end guards; a and b are consumed whatever happens. With redo, a failed
+// or open answer away from a loft's rim throws Unmade instead of failing or being taken
+SmBrep* kernel_op(SmBrep* a, SmBrep* b, const std::string& op, bool redo)
+{
     SmBrep* r = nullptr;
     long st;
 #ifdef SX_BREP_FLUSH_PROBE
-    const int rule = flush_rule;
     const int guards = loft_guards;
 #else
-    const int rule = kFlushRule;
     const int guards = kGuards;
 #endif
-    if (flush_rim(a, b, rule)) {
-#ifdef SX_BREP_FLUSH_PROBE
-        ++flush_refusals;
-#endif
-        delete a;
-        delete b;
-        throw Error("kernel", kFlushWords);
-    }
     // near a loft's end: the inputs' volumes, the tool's points against the body, and whether a rim lies along the
     // other body, read now since the boolean consumes both
     const bool near = guards && (g_loft_end_near(a, b) || g_loft_end_near(b, a));
@@ -1024,6 +1121,7 @@ SmBrep* combine(SmBrep* a, SmBrep* b, const std::string& op)
         delete b;
         // any status the kernel fails with on a rim; the sweeps measured only 1001
         if (rim) refuse(kFlushWords);
+        if (redo) throw Unmade{st == SM_SUCCESS ? SM_ERR : st, nullptr, nullptr};
         check(st == SM_SUCCESS ? SM_ERR : st, ("boolean " + op).c_str());
     }
     // the result is a, and b went into it
@@ -1031,12 +1129,68 @@ SmBrep* combine(SmBrep* a, SmBrep* b, const std::string& op)
         bool wrong = rim && face_count(r) && !g_closed(r);
         wrong = wrong || ((guards & 1) && g_interval(op, va, vb, g_vol(r)));
         wrong = wrong || ((guards & 2) && g_points_wrong(op, r, ps));
+        if (wrong && redo && !rim && face_count(r) && !g_closed(r)) throw Unmade{SM_SUCCESS, r, kGuardWords};
         if (wrong) {
             delete r;
             refuse(rim ? kFlushWords : kGuardWords);
         }
     }
+    if (redo && !rim && face_count(r) && !g_closed(r)) throw Unmade{SM_SUCCESS, r, nullptr};
     return r;
+}
+
+// a op b; a and b are consumed whatever happens
+SmBrep* combine(SmBrep* a, SmBrep* b, const std::string& op)
+{
+    if (op != "union" && op != "difference" && op != "intersection") {
+        delete a;
+        delete b;
+        throw Error("op", "must be union, difference or intersection");
+    }
+#ifdef SX_BREP_FLUSH_PROBE
+    const int rule = flush_rule;
+#else
+    const int rule = kFlushRule;
+#endif
+    if (flush_rim(a, b, rule)) {
+#ifdef SX_BREP_FLUSH_PROBE
+        ++flush_refusals;
+#endif
+        delete a;
+        delete b;
+        throw Error("kernel", kFlushWords);
+    }
+    // only a drawn tool may be moved (see contact_way); any other takes the kernel's own answer
+    if (op != "difference" || !drawn_tool(b)) return kernel_op(a, b, op, false);
+    // the inputs as they were, in case the kernel's answer has to be made again with the tool moved
+    std::unique_ptr<SmBrep> a0, b0;
+    try {
+        a0.reset(copy_of(a));
+        b0.reset(copy_of(b));
+    } catch (...) {
+        delete a;
+        delete b;
+        throw;
+    }
+    try {
+        return kernel_op(a, b, op, true);
+    } catch (const Unmade& u) {
+        std::unique_ptr<SmBrep> open(u.open);
+        SmVector3d way;
+        if (!contact_way(a0.get(), b0.get(), way)) {
+            if (u.refusal) {
+#ifdef SX_BREP_FLUSH_PROBE
+                ++guard_refusals;
+#endif
+                throw Error("kernel", u.refusal);
+            }
+            if (open) return open.release();
+            check(u.status, "boolean difference");
+        }
+        const double m = kContactMoveMm;
+        check(SmApiTranslate(b0.get(), SmVector3d(m * way.x, m * way.y, m * way.z)), "move");
+        return kernel_op(a0.release(), b0.release(), op, false);
+    }
 }
 
 ULONG face_count(SmBrep* b)
@@ -1538,6 +1692,44 @@ double off_face(SmFace* f, const SmVector3d& q)
     return d;
 }
 
+// whether an edge bends: a closed one, or one whose points a quarter, half and three quarters along leave the line
+// between its ends
+bool curved(SmEdge* e)
+{
+    if (e->IsClosed()) return true;
+    SmVector3d s = at(e->GetStartVertex()), t = at(e->GetEndVertex());
+    SmVector3d d(t.x - s.x, t.y - s.y, t.z - s.z);
+    double len = std::sqrt(dot(d, d));
+    if (!(len > 1e-9)) return true;
+    SmCurve* c = e->GetCurve();
+    double t0 = 0, t1 = 0;
+    if (!c || SmApiEdgeParameterRange(e, t0, t1) != SM_SUCCESS) return false;
+    for (double f : {0.25, 0.5, 0.75}) {
+        SmPoint3d p;
+        if (c->EvaluatePoint(t0 + f * (t1 - t0), p) != SM_SUCCESS) return true;
+        SmVector3d q(p.x - s.x, p.y - s.y, p.z - s.z);
+        double along = dot(q, d) / len;
+        if (std::sqrt(std::max(0.0, dot(q, q) - along * along)) > 1e-6 * std::max(1.0, len)) return true;
+    }
+    return false;
+}
+
+// a size in words: "2.5 mm"
+std::string mm(double v)
+{
+    char s[32];
+    std::snprintf(s, sizeof s, "%g mm", v);
+    return s;
+}
+
+// whether a body is one closed solid with some volume
+bool closed_solid(SmBrep* b)
+{
+    SmBoolean man = FALSE;
+    double vol = 0;
+    return SmApiBrepIsManifoldSolid(b, man) == SM_SUCCESS && man && SmApiBrepComputeVolume(b, 1e-6, vol) == SM_SUCCESS && vol > 0;
+}
+
 // a chamfer of a straight edge between flat faces square to each other, where the solid is the corner between
 // them: the triangle the distance cuts off, run along the edge. Null when the edge is not like that
 SmBrep* wedge(SmEdge* e, double dist)
@@ -1631,8 +1823,21 @@ SmBrep* key_new_faces(SmBrep* b)
     return b;
 }
 
+// whether a boolean changed the body's volume: a tool whose every face lands on one of the body's planes (a block cut
+// off flush with the face under it, a join that fills a notch) leaves no face of its own but still changes it. An
+// answer that is not closed has no volume to compare: the kernel's union of a tool a hair off a loft's end can drop
+// the tool and leave the result open, and its volume then differs from the body's by nothing the tool did
+bool volume_changed(SmBrep* before, SmBrep* after)
+{
+    if (!g_closed(after)) return false;
+    double v0 = 0, v1 = 0;
+    if (SmApiBrepComputeVolume(before, 1e-6, v0) != SM_SUCCESS || SmApiBrepComputeVolume(after, 1e-6, v1) != SM_SUCCESS) return false;
+    return std::fabs(v1 - v0) > 1e-6 * std::max(1.0, std::fabs(v0));
+}
+
 // joins t to a copy of a or cuts it out (t is consumed). touches says the result has a face that came only from the
-// tool (else it missed, sat inside a join, or met the body flush) and a join left no piece standing apart
+// tool, or a changed volume (else it missed, sat inside a join, or met the body flush), and a join left no piece
+// standing apart
 SmBrep* join_or_cut(SmBrep* a, SmBrep* t, bool join, bool& touches, const char* what)
 {
     ULONG l0 = lumps(a);
@@ -1648,7 +1853,8 @@ SmBrep* join_or_cut(SmBrep* a, SmBrep* t, bool join, bool& touches, const char* 
         delete m;
         throw Error(what, "the cut removes the whole body");
     }
-    touches = unmark_faces(m) && (!join || lumps(m) <= l0);
+    bool fresh = unmark_faces(m);
+    touches = (fresh || volume_changed(a, m)) && (!join || lumps(m) <= l0);
     return m;
 }
 
@@ -2364,10 +2570,27 @@ Value run(const std::string& op, const Value& r)
                 // a flat cross section tangent where a circle of the distance would be: that sets each face back
                 // by the distance only where the faces are square to each other
                 if (!round)
-                    for (ULONG i = 0; i < es.GetSize(); ++i)
+                    for (ULONG i = 0; i < es.GetSize(); ++i) {
+                        if (curved(es[i])) throw Error("edges", "edge " + std::to_string(i + 1) + " is curved; a chamfer takes straight edges only, so round it instead");
                         if (!square(es[i])) throw Error("edges", "edge " + std::to_string(i) + ": a chamfer between faces not square to each other runs on the mesh");
-                // circular or flat cross section, G1 at the corners
-                check(SmApiFilletEdges(b, es, size, round ? 1 : 0, 1, 1.0), op.c_str());
+                    }
+                // an edge that bends or lies on a face that is not flat
+                bool bent = false;
+                for (ULONG i = 0; i < es.GetSize(); ++i) {
+                    SmTArray<SmFace*> fs;
+                    es[i]->GetFaces(fs);
+                    bent = bent || curved(es[i]);
+                    for (ULONG k = 0; k < fs.GetSize(); ++k)
+                        bent = bent || !fs[k]->GetSurface() || fs[k]->GetSurface()->GetType() != SmPlane_TYPE;
+                }
+                // circular or flat cross section, G1 at the corners: a rolling ball along any edge, straight or
+                // curved, between faces of any kind
+                long st = SmApiFilletEdges(b, es, size, round ? 1 : 0, 1, 1.0);
+                // a round along a curved edge has no mesh path to fall back on, so its refusal is in words, and so
+                // is a result that is not one closed solid
+                if (bent && (st != SM_SUCCESS || !closed_solid(b)))
+                    throw Error("radiusMm", mm(size) + " does not fit along these edges; try a smaller radius");
+                check(st, op.c_str());
             }
         } catch (...) {
             delete b;

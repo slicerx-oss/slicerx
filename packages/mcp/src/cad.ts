@@ -548,7 +548,7 @@ function slotOk(i: { slot?: number | undefined; design?: string | undefined; ope
   if (i.operation !== 'new') throw new ToolInputError(`slot: a ${i.operation} changes a part that keeps its own filament; leave slot out, or use operation new for a part of its own`)
 }
 const edgeRef = z
-  .object({ a: vec3, b: vec3, face: vec3, center: vec3.optional(), keys: z.tuple([z.number(), z.number()]).optional() })
+  .object({ a: vec3, b: vec3, face: vec3, center: vec3.optional(), keys: z.tuple([z.number(), z.number()]).optional(), curved: z.boolean().optional() })
   .describe('An edge as slicerx_geom_edge_pick returns it: end points a and b, the normal of its first face, and on a design the keys of its two faces; pass it as is')
 const edgeSet = z
   .object({ set: z.enum(['loop', 'chain']), at: vec3, normal: vec3 })
@@ -557,7 +557,7 @@ const edgeItem = z.union([edgeSet, edgeRef])
 // What a local model is shown, whose whole context is small: the same fields, enums and required ones, without the
 // texts (each costs its context on every turn). The tool's own input still takes and checks the call.
 const localEdges = z
-  .array(z.union([z.object({ set: z.enum(['loop', 'chain']), at: vec3, normal: vec3 }), z.object({ a: vec3, b: vec3, face: vec3, center: vec3.optional(), keys: z.tuple([z.number(), z.number()]).optional() })]))
+  .array(z.union([z.object({ set: z.enum(['loop', 'chain']), at: vec3, normal: vec3 }), z.object({ a: vec3, b: vec3, face: vec3, center: vec3.optional(), keys: z.tuple([z.number(), z.number()]).optional(), curved: z.boolean().optional() })]))
   .min(1)
   .max(256)
 const localModel = z.string().min(1).optional()
@@ -907,11 +907,11 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
 
   const edgePick = defineTool({
     name: 'geom.edge_pick',
-    version: '2.1.0',
+    version: '2.2.0',
     source: 'command',
     permission: 'read',
     description:
-      'Pick an edge for a fillet or chamfer on a model or a design: give a point on a flat face near the edge (or on the edge) and that face\'s normal. Returns loopRef and chainRef first: the loop of edges around that face and the tangent chain of the picked edge, each as one entry that slicerx_geom_fillet and slicerx_geom_chamfer take as is (loopEdges, chainEdges: how many edges each names). Then the edge itself (pass it as is too), its length, whether it is convex, whether it can be filleted and why not, and the largest radius and bevel that fit this edge (maxRadiusMm, maxDistanceMm), every edge of its chain (chainMaxRadiusMm, chainMaxDistanceMm) and every edge of its loop the ops take (loopMaxRadiusMm, loopMaxDistanceMm). With list_edges it also lists each edge of the chain and the loop.',
+      'Pick an edge for a fillet or chamfer on a model or a design: give a point on a flat face near the edge (or on the edge) and that face\'s normal. Returns loopRef and chainRef first: the loop of edges around that face and the tangent chain of the picked edge, each as one entry that slicerx_geom_fillet and slicerx_geom_chamfer take as is (loopEdges, chainEdges: how many edges each names). Then the edge itself (pass it as is too), its length, whether it is convex, whether it can be filleted and why not, and the largest radius and bevel that fit this edge (maxRadiusMm, maxDistanceMm), every edge of its chain (chainMaxRadiusMm, chainMaxDistanceMm) and every edge of its loop the ops take (loopMaxRadiusMm, loopMaxDistanceMm). With list_edges it also lists each edge of the chain and the loop. On a design with exact solids, an edge that bends or runs along a curved face (a loft\'s rim, where two round parts meet) comes back with curved: true and no size limits: only the exact solid rounds it.',
     localDescription:
       'Pick an edge for a fillet or chamfer on a model or design: a point on a flat face near (or on) the edge and that face\'s normal. Returns loopRef and chainRef (the loop of that face and the edge\'s tangent chain, one entry each for geom.fillet or geom.chamfer), the edge (pass it as is), its length, whether it is convex, whether it can be filleted (and why not), the largest radius and bevel for this edge, its chain and its loop (chainMaxRadiusMm, loopMaxRadiusMm).',
     input: z.object({
@@ -931,7 +931,9 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
         const d = designOf(i.design)
         const f = pickIn(d, i.face)
         face = { at: f.at, normal: f.normal }
-        out = { ...(await engine('edge.pick', { mesh: item(d, f.part), triangle: f.triangle, at: f.at })), part: f.part }
+        // a part the design keeps as an exact solid has its curved edges picked too, for the kernel to round
+        const exact = d.history.exact === true && !(d.meshParts ?? []).includes(f.part)
+        out = { ...(await engine('edge.pick', { mesh: item(d, f.part), triangle: f.triangle, at: f.at, ...(exact ? { exact } : {}) })), part: f.part }
       } else {
         const stlPath = await path(i.model!)
         const p = await pick(stlPath, i.face)
@@ -939,12 +941,15 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
         out = await call('edge.pick', { mesh: { stlPath }, ...p })
       }
       // the whole loop and chain as one entry each, which the fillet and chamfer take as they are
-      const { chain, loop, ...rest } = out as { chain: unknown[]; loop: { supported: boolean }[] } & Record<string, unknown>
+      // a bending edge's points are for drawing it, not for a client
+      const { chain, loop, path: _path, ...rest } = out as { chain: unknown[]; loop: { supported: boolean }[]; path?: unknown } & Record<string, unknown>
       // -0 from a triangle normal reads as 0
       const ref = { at: face.at, normal: face.normal.map((v) => v + 0) }
       const sets = { loopRef: { set: 'loop', ...ref }, chainRef: { set: 'chain', ...ref }, loopEdges: loop.filter((l) => l.supported).length, chainEdges: chain.length }
       const output = { ...sets, ...rest, ...(i.list_edges ? { chain, loop } : {}) }
-      return { summary: out['supported'] ? `Picked an edge of ${String(out['lengthMm'])} mm, fillet up to ${String(out['maxRadiusMm'])} mm` : `Picked an edge that cannot be filleted: ${String(out['reason'] ?? '')}`, output: lean(output) }
+      const curved = (out['edge'] as { curved?: boolean } | undefined)?.curved === true
+      const summary = !out['supported'] ? `Picked an edge that cannot be filleted: ${String(out['reason'] ?? '')}` : curved ? `Picked a curved edge of ${String(out['lengthMm'])} mm; only an exact solid rounds it` : `Picked an edge of ${String(out['lengthMm'])} mm, fillet up to ${String(out['maxRadiusMm'])} mm`
+      return { summary, output: lean(output) }
     },
   })
 
@@ -1058,7 +1063,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
   })
   const extrude = defineTool({
     name: 'geom.extrude',
-    version: '1.15.5',
+    version: '1.15.6',
     source: 'command',
     permission: 'slice',
     description:
@@ -1777,11 +1782,11 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
 
   const fillet = defineTool({
     name: 'geom.fillet',
-    version: '1.7.2',
+    version: '1.8.0',
     source: 'command',
     permission: 'slice',
     description:
-      'Round straight edges on a flat face with one radius: convex edges lose material, concave edges gain it, and three filleted edges at a corner get a sphere patch. Edges along a round (a rounded rectangle\'s outline, a cone\'s base rim) become one mitered round. Take the edges from slicerx_geom_edge_pick: its loopRef or chainRef for a whole loop or chain, or single edges. An edge that cannot be done (too small for the radius, a corner it cannot blend) is left as it was and listed in skipped with a code and the reason, and the rest are done; all_or_nothing refuses the whole step instead. With "design" it adds a step to the design; with a model it writes the new STL.',
+      'Round straight edges on a flat face with one radius: convex edges lose material, concave edges gain it, and three filleted edges at a corner get a sphere patch. Edges along a round (a rounded rectangle\'s outline, a cone\'s base rim) become one mitered round. On a design with exact solids it also rounds edges that bend or run along curved faces (curved: true from slicerx_geom_edge_pick) with a true rolling ball; a radius that does not fit there refuses the step in words. Take the edges from slicerx_geom_edge_pick: its loopRef or chainRef for a whole loop or chain, or single edges. An edge that cannot be done (too small for the radius, a corner it cannot blend) is left as it was and listed in skipped with a code and the reason, and the rest are done; all_or_nothing refuses the whole step instead. With "design" it adds a step to the design; with a model it writes the new STL.',
     localDescription:
       'Round straight edges on a flat face to radius_mm, along rounds too (rounded rectangle loops, cone rims); take the edges from geom.edge_pick as given (or its loopRef or chainRef); edges it cannot do are listed in skipped. With design (a design id) it adds a step; with model (an STL path), an STL. More: kb.search "modeling tools".',
     input: z.object({ model: modelOrDesign, design: designArg.optional(), feature: featureArg, part: partArg, edges, radius_mm: z.number().positive().max(1000), tolerance_mm: z.number().min(0.001).max(1).optional().describe('Chord tolerance of the round, default 0.01 mm'), all_or_nothing: allOrNothing }),

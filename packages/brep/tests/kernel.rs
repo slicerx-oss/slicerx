@@ -681,6 +681,104 @@ fn extrude_joins_and_cuts() {
 }
 
 #[test]
+fn extrudes_that_touch_the_part_join_and_cut() {
+    if !sx_brep::KERNEL {
+        return;
+    }
+    let try_extrude = |req: Value| call("extrude", &req);
+    let landed = |r: &Value| {
+        assert_eq!(r["touches"], true, "{r}");
+        volume(r["body"].as_u64().unwrap_or_else(|| panic!("a body: {r}")))
+    };
+    let missed = |r: &Value| {
+        assert_eq!(r["touches"], false, "{r}");
+        assert!(r["body"].is_null(), "{r}");
+    };
+    // a cup with 3 mm walls, its open top cut on a tilted plane, as a case's mating face is
+    let block = body("box", &json!({ "min": [0, 0, 0], "max": [40, 40, 30] }));
+    let cup = body(
+        "subtract",
+        &json!({ "body": block, "solids": [{ "type": "box", "min": [3, 3, 2], "max": [37, 37, 40] }] }),
+    );
+    let (ny, nz) = (-0.1154_f64, 0.9933_f64);
+    let l = ny.hypot(nz);
+    let n = [0.0, ny / l, nz / l];
+    let pt = [20.0, 20.0, 25.0];
+    let rim = call(
+        "cut",
+        &json!({ "body": cup, "plane": { "point": pt, "normal": n } }),
+    )["below"]
+        .as_u64()
+        .unwrap();
+    let v0 = volume(rim);
+    // sketched on the rim with the normal into the part; t moves the sketch out along the rim's own normal
+    let into = [0.0, -n[1], -n[2]];
+    let frame = |t: f64| json!({ "origin": [pt[0] + n[0] * t, pt[1] + n[1] * t, pt[2] + n[2] * t], "u": [1, 0, 0], "normal": into });
+    // a point over (x, y) in the sketch: u along x, v = normal x u
+    let at = |x: f64, y: f64| [x - pt[0], (y - pt[1]) * into[2]];
+    let circles = |d: f64, cs: &[[f64; 2]]| {
+        cs.iter()
+            .map(|c| json!({ "outer": { "center": c, "diameterMm": d } }))
+            .collect::<Vec<_>>()
+    };
+    let walls = [at(4.0, 4.0), at(36.0, 4.0), at(4.0, 36.0)];
+    let on_rim = |op: &str, t: f64, from: f64, to: f64, cs: &[[f64; 2]]| {
+        try_extrude(
+            json!({ "frame": frame(t), "polygons": circles(if op == "join" { 7.0 } else { 3.4 }, cs), "fromMm": from, "toMm": to, "target": rim, "operation": op }),
+        )
+    };
+    // bosses on the walls, run 10 mm down from the rim, join it as one part
+    let bosses = on_rim("join", 0.0, 0.0, 10.0, &walls);
+    assert!(landed(&bosses) > v0);
+    // one boss out in the hollow floats: nothing changes
+    missed(&on_rim("join", 0.0, 0.0, 10.0, &[walls[0], at(20.0, 20.0)]));
+    // screw holes sketched 0.5 mm over the rim cut into it; run the other way they stay over it and miss
+    assert!(landed(&on_rim("cut", 0.5, 0.0, 11.5, &walls)) < v0);
+    missed(&on_rim("cut", 0.5, -11.5, 0.0, &walls));
+    // on a side of the cube: a join out of it, a cut into it, and a cut out of it that only touches it
+    let c = cube();
+    let side = |from: f64, to: f64, op: &str| {
+        try_extrude(
+            json!({ "frame": { "origin": [20, 10, 10], "u": [0, 1, 0], "normal": [1, 0, 0] }, "polygons": [{ "outer": { "points": [[-4, -4], [4, -4], [4, 4], [-4, 4]] } }], "fromMm": from, "toMm": to, "target": c, "operation": op }),
+        )
+    };
+    close(landed(&side(0.0, 5.0, "join")), 8000.0 + 320.0);
+    close(landed(&side(-5.0, 0.0, "cut")), 8000.0 - 320.0);
+    missed(&side(0.0, 5.0, "cut"));
+    let top = json!({ "origin": [0, 0, 20], "u": [1, 0, 0], "normal": [0, 0, 1] });
+    let square = |x0: f64, y0: f64, x1: f64, y1: f64| json!([{ "outer": { "points": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] } }]);
+    // a block drawn beside the cube that shares part of its side
+    close(
+        landed(&try_extrude(
+            json!({ "frame": top, "polygons": square(20.0, 5.0, 30.0, 15.0), "fromMm": -10, "toMm": 0, "target": c, "operation": "join" }),
+        )),
+        9000.0,
+    );
+    // a block on the cube cut off flush with the cube's top: every face it leaves lies on one the cube had
+    let ell = body(
+        "boolean",
+        &json!({ "a": c, "b": body("box", &json!({ "min": [0, 0, 20], "max": [10, 20, 30] })), "op": "union" }),
+    );
+    close(
+        landed(&try_extrude(
+            json!({ "frame": top, "polygons": square(-1.0, -1.0, 10.0, 21.0), "fromMm": 0, "toMm": 15, "target": ell, "operation": "cut" }),
+        )),
+        8000.0,
+    );
+    // a notch in the cube's top edge filled flush by a join
+    let notch = body(
+        "subtract",
+        &json!({ "body": c, "solids": [{ "type": "box", "min": [-1, -1, 15], "max": [10, 21, 21] }] }),
+    );
+    close(
+        landed(&try_extrude(
+            json!({ "frame": top, "polygons": square(0.0, 0.0, 10.0, 20.0), "fromMm": -5, "toMm": 0, "target": notch, "operation": "join" }),
+        )),
+        8000.0,
+    );
+}
+
+#[test]
 fn no_kernel_says_so() {
     if sx_brep::KERNEL {
         return;

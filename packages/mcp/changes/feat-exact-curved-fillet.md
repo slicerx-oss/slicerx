@@ -1,0 +1,4 @@
+### Added
+
+- `slicerx_geom_fillet` 1.8.0 rounds curved edges on a design with exact solids: the rim a plane cut leaves on a loft, the edge where a loft stands on a block, the saddle where an arm meets a post. The round is a true rolling ball, within 0.01 mm. A radius that does not fit refuses the step with `radiusMm: 30 mm does not fit along these edges; try a smaller radius`.
+- `slicerx_geom_edge_pick` 2.2.0 picks those edges: on a design with exact solids, an edge that bends or runs along a curved face comes back supported, with `curved: true` and no size limits. Pass it to `slicerx_geom_fillet` as is. On a mesh it is refused with `edges: edge 1 is curved; only an exact solid rounds it`, and a chamfer refuses it with `edges: edge 1 is curved; a chamfer takes straight edges only, so round it instead`.

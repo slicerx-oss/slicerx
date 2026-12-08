@@ -33,7 +33,7 @@ const FIRST = 2 ** 31
  * An engine whose loft is a triangle per profile, on the profile's plane, so the mesh shows the frames it was sent.
  * `ops` is its answer to exact.ops (null: it does not know the question); `made` whether an exact ask gets a body.
  */
-function engine(o: { ops?: string[] | null; made?: boolean } = {}) {
+function engine(o: { ops?: string[] | null; made?: boolean; why?: string } = {}) {
   const sent: Sent[] = []
   const held = new Map<number, number[]>()
   const freed: number[] = []
@@ -55,7 +55,7 @@ function engine(o: { ops?: string[] | null; made?: boolean } = {}) {
       const mesh = given ? given.mesh : { positions, indices: positions.map((_, i) => i).slice(0, positions.length / 3) }
       const reply = { mesh, report: { touches: true, volumeChangeMm3: 1, watertight: true } }
       if (req['exact'] !== true) return reply
-      if (o.made === false) return { ...reply, exact: { made: false, why: WHY } }
+      if (o.made === false) return { ...reply, exact: { made: false, why: o.why ?? WHY } }
       // an engine that keeps no bodies is asked for the solid's text, as the other exact steps ask
       if (req['save'] === true) return { ...reply, bodySmb: `loft-solid-${n++}` }
       if (req['withKeys'] !== true) throw new Error('sketch.loft: an exact ask says how the body comes back')
@@ -313,6 +313,17 @@ describe('a design that must stay exact', () => {
     expect(r.status).toEqual([{ state: 'broken', message: `Exact operation failed: ${WHY}` }])
     expect(r.parts).toEqual([])
     expect(e.of('sketch.loft')).toHaveLength(1)
+  })
+
+  it('says the loft was not made, where the engine says its mesh loft stands in', async () => {
+    const why = 'The exact solid could not be shown within 0.01 mm of its surface, so this loft was made as a mesh.'
+    const e = engine({ made: false, why })
+    const r = await replayHistory(e.call, { history: strict(loft()) }, kept)
+    expect(r.status).toEqual([{ state: 'broken', message: 'Exact operation failed: The exact solid could not be shown within 0.01 mm of its surface.' }])
+    expect(r.parts).toEqual([])
+    // a design that may fall back keeps the engine's whole sentence as the step's note
+    const loose = await replayHistory(engine({ made: false, why }).call, { history: history(loft()), exact: true }, kept)
+    expect(loose.status).toEqual([{ state: 'done', note: why }])
   })
 
   it('refuses a loft as before when the engine lists none', async () => {

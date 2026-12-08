@@ -909,7 +909,13 @@ fn edge_pick_op(req: &Value, files: FileLoader<'_>) -> Result<Value> {
     let triangle: u32 = field(req, "triangle")?;
     let at = field(req, "at")?;
     let world = it.world();
-    let mut p = edge::pick_edge(&world, triangle, at)?;
+    // an exact solid's tessellation: its curved edges are picked too, for the kernel to round
+    let exact: bool = req.get("exact").and_then(Value::as_bool).unwrap_or(false);
+    let mut p = if exact {
+        edge::pick_exact_edge(&world, triangle, at)?
+    } else {
+        edge::pick_edge(&world, triangle, at)?
+    };
     // Every reference names its two faces by key too, so a history step finds it after an earlier step changes.
     p.edge = edge::keyed(&world, &p.edge);
     for e in &mut p.chain {

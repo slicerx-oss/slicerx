@@ -15,7 +15,7 @@ import { objectWarnings } from '../plate/object-list'
 import { jobFileName } from '../state/actions'
 import { openTiming, viewTiming } from '../lib/open-timing'
 import { geomCalls } from '../geom/client'
-import { quietLofts } from '../cad/history/exact-flag'
+import { lastReplay, quietLofts } from '../cad/history/exact-flag'
 import { geomWorkers } from '../geom/worker-memory'
 import { sliceTiming } from '../lib/slice-timing'
 import { get, setWorkspace, type AppState } from '../state/store'
@@ -117,6 +117,8 @@ export function appState(s: AppState): Record<string, unknown> {
         name: e.name,
         printable: e.printable !== false,
         ...(e.locked ? { locked: true } : {}),
+        // its CAD history: the step count, and exact when the design must replay on exact solids
+        ...(e.history ? { history: { steps: e.history.steps.length, ...(e.history.exact ? { exact: true } : {}) } } : {}),
         ...(e.instanceOf ? { instanceOf: e.instanceOf } : {}),
         triangles: e.handle.triangles,
         sizeMm: e.handle.bboxMm.map((v) => Math.round(v * 100) / 100),
@@ -158,8 +160,10 @@ export function appState(s: AppState): Record<string, unknown> {
     // How long the 3D view took to its first frame, or null before it.
     view: viewTiming(),
     // What the geometry engine answered, and its workers alive now with the engine memory each holds (geom/worker-memory.ts).
-    // exactLofts: new lofts the native engine made on the mesh this session, with each step's reason (exact-flag.ts).
-    geometry: { ...geomCalls(), workers: geomWorkers(), exactLofts: quietLofts() },
+    // meshLofts: new lofts the native engine was asked to make exact and made on the mesh this session, with each step's
+    // reason. lastReplay: the last history replay, whether it ran on exact solids and what went to the mesh; null after
+    // a project opens, since opening keeps the saved mesh and replays nothing (exact-flag.ts).
+    geometry: { ...geomCalls(), workers: geomWorkers(), meshLofts: quietLofts(), lastReplay: lastReplay() },
     // The big buffers the page keeps: every plate's meshes (each buffer once) and the slice preview.
     memory: pageMemory(s),
     lastSlice: sliceTiming(),
