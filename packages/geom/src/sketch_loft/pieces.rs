@@ -347,15 +347,21 @@ pub struct Density {
     pub arc_step_deg: f64,
     /// The fewest stretches between rails a piece is cut into.
     pub least: usize,
+    /// A spline piece gets at least this many stretches for each of its drawn spans (from one drawn point to the
+    /// next) on the profile that has the most. A face skinned across fewer rails than the drawing has spans cannot
+    /// follow it: its curvature jumps at every drawn point, and the skin's is smooth.
+    pub per_span: usize,
 }
 
 impl Default for Density {
     /// A rail every 10 degrees held circles to 0.0004 mm, and 12 stretches held line pieces between rounded
-    /// rectangles of different sizes to 0.0073 mm.
+    /// rectangles of different sizes to 0.0073 mm. A spline of 86 spans was 0.077 mm off across 48 rails and
+    /// 0.003 mm across 96.
     fn default() -> Self {
         Self {
             arc_step_deg: 10.0,
             least: 12,
+            per_span: 1,
         }
     }
 }
@@ -1468,7 +1474,16 @@ fn cut(frames: &[Frame], outlines: &[Outline], rails: &[Rail], density: &Density
         let by_angle = (widest / density.arc_step_deg - 1e-9)
             .ceil()
             .clamp(0.0, MAX_RING as f64 + 1.0) as usize;
-        let stretches = density.least.max(by_angle);
+        // a spline piece: at least `per_span` rails to each drawn span (curves are all splines here or none is)
+        let by_spans = curves
+            .iter()
+            .filter(|c| spline(c))
+            .filter_map(Curve::drawn_spans)
+            .map(|s| s.len())
+            .max()
+            .unwrap_or(0)
+            .saturating_mul(density.per_span);
+        let stretches = density.least.max(by_angle).max(by_spans);
         if first + stretches > MAX_RING {
             return Err(Error::invalid(
                 "profiles",

@@ -179,7 +179,38 @@ it('joins and cuts a sketch on a face into the solid, and a shape that misses br
   const away = async (op: string, req: unknown) => (op === 'brep.extrude' && (req as { target?: unknown }).target ? { touches: false, body: null } : e.call(op, req))
   clearReplayCache()
   const m = await replayHistory(away, { history: history(box, on('cut', 'pocket-1')), exact: true })
-  expect(m.status[1]).toEqual({ state: 'broken', message: "The cut's shape sits at x -2 to 2, y -2 to 2, z -3 to 0, 0.0 mm short of the part." })
+  expect(m.status[1]).toEqual({ state: 'broken', message: "The cut's shape sits at x -2 to 2, y -2 to 2, z -3 to 0, where it meets the part's bounds (x 0 to 10, y 0 to 10, z 0), and changes nothing." })
+})
+
+it('says why a join or cut at the part changed nothing, as the mesh path reads it, and whether flipped it would', async () => {
+  const on = (operation: 'join' | 'cut') => step('boss-1', { ...box.params, shape: { type: 'circle', diameterMm: 4 }, spec: { distanceMm: 3, operation } } as StepParams)
+  const said = async (operation: 'join' | 'cut', mesh: (flip: boolean) => unknown) => {
+    const e = engine()
+    const asked: boolean[] = []
+    const away = async (op: string, req: unknown) => {
+      const r = req as { target?: unknown; spec?: { flip?: boolean } }
+      if (op === 'brep.extrude' && r.target) return { touches: false, body: null }
+      if (op === 'shape.extrude' && r.target) {
+        asked.push(!!r.spec?.flip)
+        return { mesh: tri, report: mesh(!!r.spec?.flip) }
+      }
+      return e.call(op, req)
+    }
+    clearReplayCache()
+    return { message: (await replayHistory(away, { history: history(box, on(operation)), exact: true })).status[1]!.message, asked }
+  }
+  const at = (op: string) => `The ${op}'s shape sits at x -2 to 2, y -2 to 2, z ${op === 'cut' ? '-3 to 0' : '0 to 3'}`
+  // a cut that only meets the face it was drawn on, where the other way it cuts into the part
+  expect(await said('cut', (flip) => (flip ? { touches: true } : { touches: false, miss: { reason: 'unchanged' } }))).toEqual({ message: `${at('cut')} and only touches the part, so nothing changed. Flipped, it would cut into the part.`, asked: [false, true] })
+  // the same cut with no way in: no hint
+  expect((await said('cut', () => ({ touches: false, miss: { reason: 'unchanged' } }))).message).toBe(`${at('cut')} and only touches the part, so nothing changed.`)
+  // the gap to the part itself, not between the boxes, which meet here
+  expect(await said('cut', () => ({ touches: false, miss: { reason: 'apart', gapMm: 0.5 } }))).toEqual({ message: `${at('cut')}, 0.5 mm from the part (x 0 to 10, y 0 to 10, z 0).`, asked: [false] })
+  // a join part of which floats off the part, and one inside it, which never says what flipped would do
+  expect((await said('join', () => ({ touches: false, miss: { reason: 'apart', gapMm: 0 } }))).message).toBe(`${at('join')}, and part of it would float off the part, so nothing changed.`)
+  expect(await said('join', (flip) => (flip ? { touches: true } : { touches: false, miss: { reason: 'inside' } }))).toEqual({ message: `${at('join')}, already inside the part, so nothing changed.`, asked: [false] })
+  // a mesh path that cannot say leaves the boxes to
+  expect((await said('cut', () => { throw new Error('no mesh') })).message).toBe(`${at('cut')}, where it meets the part's bounds (x 0 to 10, y 0 to 10, z 0), and changes nothing.`)
 })
 
 it('says where a join or cut that misses sits against the part, in the frame the design tools read points in', async () => {

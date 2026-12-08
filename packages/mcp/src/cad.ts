@@ -1058,7 +1058,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
   })
   const extrude = defineTool({
     name: 'geom.extrude',
-    version: '1.15.5',
+    version: '1.15.6',
     source: 'command',
     permission: 'slice',
     description:

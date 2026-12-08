@@ -134,13 +134,21 @@ function boxText(b: Box3): string {
 
 /**
  * Where a join or cut that missed sits against the part it missed, in a sentence, both boxes in the frame the design
- * tools read points in: under the part, how far from its box, or, with the boxes meeting, how far short of the part.
+ * tools read points in: under the part, how far from it, or, with the shape at the part, why nothing changed. `miss`
+ * is the mesh path's reading of the same step (its gap is to the part itself, not its box); without it the gap is
+ * between the boxes. `flipped` says the step run the other way would change the part; only a shape that just touches
+ * says so.
  */
-export function missedWhere(shape: Box3, part: Box3, joins: boolean): string {
+export function missedWhere(shape: Box3, part: Box3, joins: boolean, miss?: Miss, flipped = false): string {
   const at = `The ${joins ? 'join' : 'cut'}'s shape sits at ${boxText(shape)}`
   if (shape.hi[2] < part.lo[2] - GAP_NAMED_MM) return `${at}, under the part (${boxText(part)}).`
-  const d = Math.hypot(...[0, 1, 2].map((k) => Math.max(0, part.lo[k]! - shape.hi[k]!, shape.lo[k]! - part.hi[k]!)))
-  return d >= GAP_NAMED_MM ? `${at}, ${d.toFixed(1)} mm from the part (${boxText(part)}).` : `${at}, ${d.toFixed(1)} mm short of the part.`
+  const d = miss?.reason === 'apart' ? miss.gapMm : Math.hypot(...[0, 1, 2].map((k) => Math.max(0, part.lo[k]! - shape.hi[k]!, shape.lo[k]! - part.hi[k]!)))
+  if (d >= GAP_NAMED_MM) return `${at}, ${d.toFixed(1)} mm from the part (${boxText(part)}).`
+  const flip = flipped ? ` Flipped, it would ${joins ? 'build out of' : 'cut into'} the part.` : ''
+  if (miss?.reason === 'inside') return `${at}, already inside the part, so nothing changed.`
+  if (miss?.reason === 'apart' && joins) return `${at}, and part of it would float off the part, so nothing changed.`
+  if (miss) return `${at} and only touches the part, so nothing changed.${flip}`
+  return `${at}, where it meets the part's bounds (${boxText(part)}), and changes nothing.`
 }
 
 /** Whether a refusal says where a join or cut that missed sat (missedWhere). */
@@ -420,6 +428,14 @@ function localProfile(q: LoftProfile, inv: Mat4): LoftProfile {
   return { ...q, frame: { origin: point(inv, f.origin), normal: direction(inv, f.normal), u: direction(inv, f.u), v: direction(inv, f.v) } }
 }
 
+/**
+ * Why an exact loft was not made, as a replay that must stay exact says it: there the step is refused and nothing is
+ * made, so a clause saying the loft was made as a mesh instead goes.
+ */
+export function loftNotMade(why: string): string {
+  return why.replace(/,\s*so (?:this loft|it) was made as a mesh(?:, not an exact solid)?(?=\.?\s*$)/, '')
+}
+
 /** What a new-body loft notes when its step is stretched or mirrored, so the engine was not asked for an exact solid. */
 export const EXACT_LOFT_NOT_PLACED = 'This loft is stretched or mirrored where it sits, so it was made as a mesh, not an exact solid.'
 
@@ -599,7 +615,7 @@ async function runStep(engine: EngineCall, s: Step, parts: Flat[], fonts: Record
     // a loft the engine made no body for runs on the mesh, with the engine's own sentence on the step; asked by
     // `exactLofts` alone, the step has no note and the sentence goes to the quiet list
     const fell = (why: string) => {
-      if (strict) throw new Broken(`Exact operation failed: ${why}`)
+      if (strict) throw new Broken(`Exact operation failed: ${loftNotMade(why)}`)
       if (!exact) {
         found.quiet.push({ step: s.id, why })
         return
@@ -1224,6 +1240,24 @@ function font(name: string, fonts: Record<string, string>): string {
   return f
 }
 
+/**
+ * Why an extrude join or cut misses `part`, read on its mesh by the mesh path, run the other way when `flip`: null when
+ * it changes the part there, undefined when the mesh path cannot say.
+ */
+async function meshMiss(call: EngineCall, s: Step, part: Flat, fonts: Record<string, string>, flip = false): Promise<Miss | null | undefined> {
+  const p = s.params
+  if (p.op !== 'shape.extrude') return undefined
+  try {
+    const spec = flip ? { ...p.spec, flip: !p.spec.flip } : p.spec
+    const r = (await call('shape.extrude', { frame: p.frame, shape: p.shape, placement: p.placement ?? {}, spec, target: { mesh: meshOf(part), transform: s.transform }, ...(p.font ? { fontBase64: font(p.font, fonts) } : {}) })) as { report?: { touches?: boolean; miss?: Miss } }
+    if (r.report?.touches === true) return null
+    return r.report?.miss
+  } catch (e) {
+    if ((e as { name?: string }).name === 'AbortError') throw e
+    return undefined
+  }
+}
+
 /** Runs the history and says, per step, what happened. */
 export async function replayHistory(call: EngineCall, req: ReplayRequest, o: ReplayOptions = {}): Promise<ReplayResult & { before?: HistoryMesh[] }> {
   if (req.history.exact) req = { ...req, exact: true }
@@ -1437,7 +1471,10 @@ async function replayWith(call: EngineCall, req: ReplayRequest, o: ReplayOptions
     // in the frame the design tools read points in: the plate less the history's landing moves (design-frame.ts)
     const by = history.placed ?? [0, 0]
     const back = (b: Box3): Box3 => ({ lo: b.lo.map((c, k) => c - (by[k] ?? 0)) as Vec3, hi: b.hi.map((c, k) => c - (by[k] ?? 0)) as Vec3 })
-    status[missedAt.i] = { state: 'broken', message: missedWhere(back(missedAt.shape), back(boxAt(target, missedAt.s.transform)), missedAt.s.params.spec.operation === 'join') }
+    // the boxes of a shape at the part meet or overlap, which says nothing of why it missed: the mesh path says
+    const miss = await meshMiss(call, missedAt.s, target, fonts)
+    const flipped = miss?.reason === 'unchanged' && (await meshMiss(call, missedAt.s, target, fonts, true)) === null
+    status[missedAt.i] = { state: 'broken', message: missedWhere(back(missedAt.shape), back(boxAt(target, missedAt.s.transform)), missedAt.s.params.spec.operation === 'join', miss ?? undefined, flipped) }
   }
   const made = madeAfter(steps, keys, status, parts)
   // the solids stay in the cache here: the caller gets meshes, and a project or an undo step never holds one

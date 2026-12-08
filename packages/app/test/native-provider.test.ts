@@ -8,8 +8,9 @@
 // process of its own, and SX_NATIVE_BENCH=1 prints its times.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
+import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clearReplayCache, HISTORY_VERSION, replayHistory, type EngineCall, type History, type StepParams } from '@slicerx/cad-history'
+import { clearReplayCache, HISTORY_VERSION, replayHistory, timelineOf, type EngineCall, type History, type StepParams } from '@slicerx/cad-history'
 import { unpackNormal, type MeshPart } from '@slicerx/contracts'
 import { CANCEL_GRACE_MS, IDLE_MS, setGeomProvider, usesWorker } from '../src/geom/client'
 import { decodeFrame, encodeFrame, EngineEnded, nativeProvider, type NativeEngine } from '../src/geom/native-provider'
@@ -19,7 +20,12 @@ import { liveEngine, wasmGeom } from './geom-engine'
 import { designToolset } from '@slicerx/mcp/toolset'
 import { appDesignHost } from '../src/cad/design-host'
 import { forgetWaiting } from '../src/cad/waiting'
-import { get, set } from '../src/state/store'
+import { get, set, type PlateEntry } from '../src/state/store'
+import { applyHistory, runReplay, toPart } from '../src/cad/history/ops'
+import { lastReplay } from '../src/cad/history/exact-flag'
+import { appState } from '../src/agent-bridge/page'
+import { readProject, readProjectsWithGeom } from '../src/export/import3mf'
+import { writeProject } from '../src/export/threemf'
 import { geomEngine } from '../../mcp/src/geom'
 import { f32Only, FLUSH_JOINS } from './flush-joins'
 
@@ -1054,4 +1060,96 @@ describe.skipIf(!serveBin || process.env['SX_NATIVE_KERNEL'] !== '1' || !existsS
       }
     }, 120_000)
   }
+})
+
+// --- a saved design that must stay exact, opened and edited (a lofted body cut by a plane,
+// a second lofted body subtracted from it)
+
+/** A lofted block cut by a tilted plane at `cutZ`, with a lofted pocket subtracted from it, as a design that must stay exact. */
+const caseHistory = (cutZ: number): History => ({
+  version: HISTORY_VERSION,
+  base: [],
+  exact: true,
+  steps: [
+    { id: 'outside', part: 0, transform: I, params: { op: 'sketch.loft', profiles: [slab(0), slab(15)], operation: 'new', name: 'Outside' } as StepParams },
+    { id: 'trim', part: 0, transform: I, params: { op: 'plane.cut', plane: { point: [0, 0, cutZ], normal: [0, -0.1, 0.995] }, keep: 'below' } },
+    { id: 'pocket', part: 1, transform: I, params: { op: 'sketch.loft', profiles: [{ ...slab(4), loops: [{ points: [[-4, -2], [4, -2], [4, 2], [-4, 2]] }] }, { ...slab(20), loops: [{ points: [[-4, -2], [4, -2], [4, 2], [-4, 2]] }] }], operation: 'new', name: 'Pocket' } as StepParams },
+    { id: 'hollow', part: 0, transform: I, params: { op: 'boolean', kind: 'difference', with: [1] } },
+  ],
+})
+
+describe.skipIf(!serveBin || process.env['SX_NATIVE_KERNEL'] !== '1')('a saved exact design opened and edited on the real engine', () => {
+  afterEach(() => {
+    set({ plate: [], settingsMode: 'simple', historyEdit: null })
+    readProjectsWithGeom(true)
+  })
+
+  it('opens with its required exact history and no replay, and an edit of an early step replays every step on exact solids', async () => {
+    vi.stubGlobal('localStorage', { getItem: (k: string) => (k === 'sx.exactSolids' ? '1' : null), setItem: () => {}, removeItem: () => {} })
+    // the project's model is read on the page here, so this test reads it with the page's XML reader
+    vi.stubGlobal('DOMParser', new JSDOM().window.DOMParser)
+    set({ settingsMode: 'developer' })
+    readProjectsWithGeom(false)
+    const engine = processEngine()
+    // each engine call as it reached the process, with exact on the ones that asked for an exact body
+    const sent: string[] = []
+    const watched: NativeEngine = {
+      call(frame, forProcess) {
+        const a = decodeFrame(frame).answer
+        const req = a['request'] as Record<string, unknown> | undefined
+        sent.push(`${a['op'] as string}${req?.['exact'] === true ? ' exact' : ''}`)
+        return engine.call(frame, forProcess)
+      },
+      end: () => engine.end(),
+    }
+    setGeomProvider(nativeProvider(watched))
+    const loader = { loadParts: async (name: string, parts: MeshPart[]) => ({ id: name, hash: name, name, triangles: parts.reduce((n, p) => n + p.indices.length / 3, 0), bboxMm: [20, 10, 15] as [number, number, number], openEdges: 0, parts: [] }) }
+    try {
+      // made in an earlier session and saved: its parts are the replay's, its history the design's
+      const made = await runReplay({ history: caseHistory(12) })
+      expect(made.status.map((s) => s.state)).toEqual(['done', 'done', 'done', 'done'])
+      const saved: PlateEntry = { id: 'case', name: 'Case', handle: await loader.loadParts('Case', made.parts.map(toPart)), parts: made.parts.map(toPart), colors: ['#bd93f9'], transform: I, history: caseHistory(12) }
+      const bytes = writeProject({ plates: [{ id: 'p1', name: 'Plate 1', objects: [saved], settings: {} }], bed: { widthMm: 256, depthMm: 256 }, settings: { layer_height: '0.2' }, timeline: timelineOf([{ id: 'case', history: saved.history! }]) })
+      // a new session: nothing kept from the one that made it
+      await engine.end()
+      clearReplayCache()
+      sent.length = 0
+      const replayed = lastReplay()
+      const project = await readProject(bytes, { widthMm: 256, depthMm: 256 })
+      const object = project.plates[0]!.objects[0]!
+      const opened = project.histories.get(object.fileId)!
+      expect(opened.exact).toBe(true)
+      expect(project.timeline?.bodies.map((b) => b.exact)).toEqual([true])
+      expect(opened.steps.map((s) => s.params.op)).toEqual(['sketch.loft', 'plane.cut', 'sketch.loft', 'boolean'])
+      // opening keeps the saved mesh: no replay, no engine call, and the last replay the state shows is still the one before
+      expect(sent).toEqual([])
+      set({ plate: [{ ...saved, parts: object.parts, transform: object.transform, history: opened }] })
+      expect(((appState(get())['plate'] as { objects: Record<string, unknown>[] }).objects[0])!['history']).toEqual({ steps: 4, exact: true })
+      expect(lastReplay()).toEqual(replayed)
+
+      // the plane cut moved down: every step runs again, each on the kernel, none on the mesh
+      await applyHistory(loader, 'case', { ...opened, steps: opened.steps.map((s, i) => (i === 1 ? caseHistory(9).steps[1]! : s)) })
+      expect(sent.filter((o) => o.startsWith('sketch.loft'))).toEqual(['sketch.loft exact', 'sketch.loft exact'])
+      expect(sent).toContain('brep.cut')
+      expect(sent).toContain('brep.boolean')
+      expect(sent.filter((o) => o === 'cut' || o === 'boolean')).toEqual([])
+      const edited = get().plate[0]!
+      expect(edited.history?.exact).toBe(true)
+      expect(edited.history?.steps.every((s) => !s.broken && !s.note)).toBe(true)
+      const top = Math.max(...edited.parts.flatMap((p) => Array.from(p.positions).filter((_, j) => j % 3 === 2)))
+      expect(top).toBeLessThan(9.6)
+      expect(top).toBeGreaterThan(8.4)
+      expect(lastReplay()).toEqual({ exact: true, steps: 4, done: 4, broken: 0, fellBack: 0, meshLofts: 0 })
+      expect((appState(get())['geometry'] as Record<string, unknown>)['lastReplay']).toEqual(lastReplay())
+
+      // looking back to before the cut: the first loft comes from the edit just made, exact, with nothing new asked
+      sent.length = 0
+      const back = await runReplay({ history: edited.history!, before: 1 })
+      expect(back.before?.length).toBe(1)
+      expect(sent.filter((o) => o.startsWith('sketch.loft') || o === 'cut' || o === 'boolean')).toEqual([])
+      expect(lastReplay()).toMatchObject({ exact: true, fellBack: 0, meshLofts: 0 })
+    } finally {
+      await engine.end()
+    }
+  }, 120_000)
 })
