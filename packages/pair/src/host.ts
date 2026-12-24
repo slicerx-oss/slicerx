@@ -1033,7 +1033,8 @@ export async function createPairHost(o: PairHostOptions): Promise<PairHost> {
     for (const x of approverSessions()) x.rpc.emit('approval.resolved', { requestId: job.request.id, decision, by })
     for (const cb of [...jobResolvedCbs]) cb(job.request.id, decision)
     if (decision !== 'approve' || !approvals) {
-      await approvals?.deny(job.request.id, decision === 'expired' ? 'expired' : 'denied')
+      // Nothing was granted, so the job is over even when the approval service cannot hear it.
+      await approvals?.deny(job.request.id, decision === 'expired' ? 'expired' : 'denied').catch(() => undefined)
       emitJob(job, decision === 'expired' ? 'expired' : 'denied')
       jobs.delete(job.jobId)
       return
@@ -1051,8 +1052,8 @@ export async function createPairHost(o: PairHostOptions): Promise<PairHost> {
     const w = job.work
     if (w.kind === 'print') {
       for (const printerId of w.printerIds) {
-        const file = await fileForPrinter(printerId, w.slice)
         try {
+          const file = await fileForPrinter(printerId, w.slice)
           emitJob(job, 'uploading', printerId)
           const remote = await host.upload(printerId, file, token)
           const ref = keepRemote(job.pairingId, remote)

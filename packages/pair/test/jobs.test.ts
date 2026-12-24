@@ -162,6 +162,50 @@ describe('print jobs from the phone', () => {
     expect(req?.permission).toBe('queue')
   })
 
+  it('a printer whose file cannot be prepared after the approval fails alone', async () => {
+    const w = await world()
+    const conn = await connected(w, w.phone('Pocket'))
+    const seen = collect(conn)
+    const slice = await conn.uploadSlice({ name: 'clip.gcode', kind: 'gcode', data: GCODE })
+    let down = true
+    const list = w.sim.list
+    w.sim.prepareUpload = async (_id, file) => file
+    await conn.send({ sliceId: slice.sliceId, target: { printerIds: ['bay-1', 'bay-2'] }, start: false })
+    await waitFor(() => seen.approvals.length === 1)
+    w.sim.list = async () => {
+      if (!down) return list()
+      down = false
+      throw Object.assign(new Error('gone'), { code: 'unreachable' })
+    }
+    const v = seen.approvals[0]
+    if (!v) throw new Error('no approval')
+    await conn.approve(v)
+    await flush()
+    expect(seen.jobs.map((j) => [j.state, j.printerId])).toEqual([
+      ['awaiting_approval', undefined],
+      ['failed', 'bay-1'],
+      ['uploading', 'bay-2'],
+      ['queued', 'bay-2'],
+    ])
+    expect(seen.jobs[1]?.message).toBe('The printer refused the job (unreachable)')
+  })
+
+  it('a denial the approval service never hears still ends the job on the phone', async () => {
+    const w = await world()
+    const conn = await connected(w, w.phone('Pocket'))
+    const seen = collect(conn)
+    const slice = await conn.uploadSlice({ name: 'clip.gcode', kind: 'gcode', data: GCODE })
+    await conn.send({ sliceId: slice.sliceId, target: { printerIds: ['bay-2'] }, start: true })
+    await waitFor(() => seen.approvals.length === 1)
+    w.broker.deny = () => Promise.reject(new Error('gone'))
+    const v = seen.approvals[0]
+    if (!v) throw new Error('no approval')
+    await conn.deny(v)
+    await flush()
+    expect(seen.jobs.map((j) => j.state)).toEqual(['awaiting_approval', 'denied'])
+    expect((await w.sim.status('bay-2')).state).toBe('idle')
+  })
+
   it('refuses an upload whose bytes do not match the hash', async () => {
     const w = await world()
     const phone = w.phone('Pocket')
