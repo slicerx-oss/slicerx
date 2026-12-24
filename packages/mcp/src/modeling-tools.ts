@@ -457,7 +457,7 @@ export function modelingTools(deps: { files: ModelingFiles; designs?: DesignHost
 
   const subtract = defineTool({
     name: 'geom.subtract',
-    version: '1.4.0',
+    version: '1.4.1',
     source: 'command',
     permission: 'slice',
     description: `Cut holes and pockets in an existing model with convex cutters, such as screw holes or a countersink: {"type":"countersink","origin":[x,y,z] on the surface,"axis":[...] into the material,"shaftDiameterMm":d,"headDiameterMm":D,"angleDeg":90,"depthMm":h}. Writes an STL and returns the removed volume. ${solidsHelp}`,
@@ -469,8 +469,8 @@ export function modelingTools(deps: { files: ModelingFiles; designs?: DesignHost
         const solids = i.solids.map(historySolid)
         const one = solids.length === 1 ? solids[0] : undefined
         const label = i.label ?? (one?.type === 'cylinder' ? `Hole ${Math.round(one.diameterMm * 100) / 100} mm` : `Subtract ${solids.length} solid${solids.length === 1 ? '' : 's'}`)
-        // a cut never runs under a part standing on the face it cuts
-        const inWay = undercut(d.parts, i.part ?? -1, solids)
+        // a cut never runs under a part standing on the face it cuts, both read on the plate, where the cutters are given
+        const inWay = undercut(d.parts.map((p) => bakeMesh(p, d.transform)), i.part ?? -1, solids)
         if (inWay.length) throw new ToolInputError(placeNote('cut', inWay, solids.length === 1 ? solidBox(solids[0]!) : null))
         await ds.add(d, i.part ?? -1, { op: 'subtract', solids, label }, undefined, withFeature(i.feature))
         return stepOut(d, 'Subtracted')
