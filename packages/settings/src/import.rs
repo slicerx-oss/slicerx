@@ -263,13 +263,19 @@ fn engine_number(v: &Json) -> bool {
 
 /// Read one flat object of Orca JSON values (a merged profile, or a project's settings file).
 pub(crate) fn import_flat(merged: &BTreeMap<String, Json>) -> Flat {
+    import_flat_for(merged, merged)
+}
+
+/// [`import_flat`] for values that come without their printer, such as an object's own settings in a project: `printer`
+/// holds the settings that name it.
+pub(crate) fn import_flat_for(merged: &BTreeMap<String, Json>, printer: &BTreeMap<String, Json>) -> Flat {
     let rules = rules();
     let mut config = PrintConfig::new();
     let (mut unknown, mut ignored, mut nil, mut invalid) =
         (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     let from_mode = infill_retraction_from_mode(merged);
     let one_wall_top = one_wall_top_from_type(merged);
-    let bambu = for_bambu(merged);
+    let bambu = for_bambu(printer);
     // On other printers the older name wins over our own in the same file, as the engine reads that file: its
     // `initial_layer_flow_ratio` is the bottom surface ratio in place of `bottom_solid_infill_flow_ratio`, when it holds a
     // number.

@@ -97,10 +97,10 @@ function enumOk(def: SettingDef, v: unknown): boolean {
 
 /**
  * Read one preset's own values: `importFlat`, then enum values SlicerX does not have are dropped, or replaced by
- * the nearest value it has. Returns the typed config and what did not carry over.
+ * the nearest value it has. Returns the typed config and what did not carry over. `printer` is as in `importFlat`.
  */
-export function importValues(raw: Record<string, unknown>): { config: PrintConfig; dropped: Dropped[] } {
-  const flat = importFlat(raw)
+export function importValues(raw: Record<string, unknown>, printer: Readonly<Record<string, unknown>> = raw): { config: PrintConfig; dropped: Dropped[] } {
+  const flat = importFlat(raw, printer)
   const config = { ...flat.config } as Record<string, SettingValue>
   const dropped: Dropped[] = []
   // The key the file used for a setting: its own name, or the first by name of the legacy keys that became it.
@@ -156,9 +156,10 @@ function fillNil(raw: Record<string, unknown>, below: Readonly<Record<string, Se
 /**
  * A preset and the presets it inherits from, child first, into one config. Each layer is read on its own and the
  * results merge root first, so a value the child could not use leaves the parent's in place. `origin` names the
- * layer each inherited value comes from; values of the preset itself have none. `dropped` is the child's own.
+ * layer each inherited value comes from; values of the preset itself have none. `dropped` is the child's own. `printer` is
+ * the config of the printer the presets are for, when they are not printer presets themselves.
  */
-export function importLayers(layers: readonly ImportLayer[]): { config: PrintConfig; origin: Record<string, string>; dropped: Dropped[] } {
+export function importLayers(layers: readonly ImportLayer[], printer?: PrintConfig): { config: PrintConfig; origin: Record<string, string>; dropped: Dropped[] } {
   const config: Record<string, SettingValue> = {}
   const origin: Record<string, string> = {}
   let dropped: Dropped[] = []
@@ -167,7 +168,7 @@ export function importLayers(layers: readonly ImportLayer[]): { config: PrintCon
     let values: Record<string, SettingValue>
     if (layer.config) values = layer.config as unknown as Record<string, SettingValue>
     else {
-      const r = importValues(fillNil(layer.raw ?? {}, config))
+      const r = importValues(fillNil(layer.raw ?? {}, config), printer)
       values = r.config as unknown as Record<string, SettingValue>
       if (i === 0) dropped = r.dropped
     }

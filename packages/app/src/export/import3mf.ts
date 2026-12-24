@@ -968,12 +968,14 @@ export async function projectOf(scanned: ScannedProject, bed: { widthMm: number;
       }
     }
   }
+  // An empty settings file is as if there were none; one that is not JSON settings is left out with a note.
+  const read = projectSettingsOf(files.get('Metadata/project_settings.config'))
   // Settings by height, by object (Orca and Bambu Studio's height range modifiers).
   const rangesText = files.get('Metadata/layer_config_ranges.xml')
   if (rangesText) {
     try {
       const { importProject } = await import('@slicerx/settings')
-      const ranges = importProject({ projectSettings: {}, layerRanges: dec.decode(rangesText) }).layerRanges
+      const ranges = importProject({ projectSettings: read.settings ?? {}, layerRanges: dec.decode(rangesText) }).layerRanges
       for (const pl of plates) {
         for (const o of pl.objects) {
           const index = String(order.indexOf(o.fileId) + 1)
@@ -989,8 +991,6 @@ export async function projectOf(scanned: ScannedProject, bed: { widthMm: number;
   let settings: Record<string, unknown> = {}
   let settingsFrom: ImportedProject['settingsFrom'] = 'orca'
   let prusaNote: string | undefined
-  // An empty settings file is as if there were none; one that is not JSON settings is left out with a note.
-  const read = projectSettingsOf(files.get('Metadata/project_settings.config'))
   const ps = read.settings || read.note ? read : undefined
   const pe = ps ? undefined : files.get('Metadata/Slic3r_PE.config')
   if (pe) {

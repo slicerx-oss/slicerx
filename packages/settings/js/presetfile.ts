@@ -218,11 +218,11 @@ export async function importPresetFiles(files: readonly PresetFile[], opts: Impo
     }
     const vendor = vendorName ? await vendorParent(f.kind, vendorName) : undefined
     if (vendor) layers.push({ name: vendorName as string, config: vendor.config })
-    const { config, origin, dropped } = importLayers(layers)
     const compat = strings(f.json['compatible_printers'])
     const printerPreset = f.kind === 'printer' ? undefined : (opts.printer ?? compat[0])
     const printerId = vendor?.printerId ?? (f.kind === 'printer' ? undefined : bundlePrinterId) ?? printerForPresetName(name) ?? (vendorName ? printerForPresetName(vendorName) : undefined) ?? opts.printerId
     const printerCfg = printerId ? profileConfig({ printer: printerId }) : undefined
+    const { config, origin, dropped } = importLayers(layers, f.kind === 'printer' ? undefined : printerCfg)
     // With the maker profile found, every setting the old app had is accounted for; otherwise the rest are defaults.
     const defaulted = vendor ? 0 : countDefaulted(f.kind, config)
     // The direct parent: one that came in with it, else the maker profile.

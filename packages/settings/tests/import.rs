@@ -381,6 +381,41 @@ fn easy_on_a_merged_real_setup_and_contract_fixture() {
     }
 }
 
+/// An object, a part and a height range say `initial_layer_flow_ratio` as the project does: the first layer's own on a
+/// Bambu Lab printer, the bottom surface's elsewhere.
+#[test]
+fn a_projects_printer_reads_its_objects_first_layer_flow() {
+    let flow = r#"<metadata key="initial_layer_flow_ratio" value="0.9"/>"#;
+    let model = format!(
+        r#"<config><object id="8">{flow}<part id="1" subtype="normal_part">{flow}</part></object></config>"#
+    );
+    let ranges = r#"<objects><object id="1"><range min_z="0" max_z="2"><option opt_key="initial_layer_flow_ratio">0.9</option></range></object></objects>"#;
+    for (printer, own, not) in [
+        (
+            "Bambu Lab A1",
+            "initial_layer_flow_ratio",
+            "bottom_solid_infill_flow_ratio",
+        ),
+        (
+            "Generic Klipper Printer",
+            "bottom_solid_infill_flow_ratio",
+            "initial_layer_flow_ratio",
+        ),
+    ] {
+        let p = sx_settings::import_project(&json!({"printer_model": printer}), Some(&model), Some(ranges))
+            .expect("imports");
+        let object = &p.objects[0];
+        for c in [
+            &object.overrides,
+            &object.parts[0].overrides,
+            &p.layer_ranges[0].overrides,
+        ] {
+            assert_eq!(get_json(c, own), json!(0.9), "{printer}");
+            assert!(c.get(not).is_none(), "{printer}");
+        }
+    }
+}
+
 /// Bambu Studio prints a project's own `wall_filament`, `sparse_infill_filament` and `solid_infill_filament` on
 /// nothing, so the import leaves them out; an object's own still count.
 #[test]

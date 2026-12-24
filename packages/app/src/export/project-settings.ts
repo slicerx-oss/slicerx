@@ -20,10 +20,13 @@ export { selectVariants } from '@slicerx/settings'
 // The project's settings as changes on the current settings, shared with the MCP server's project slices.
 export { projectSettingChanges, type ProjectSettings } from '@slicerx/settings'
 
-/** A modifier's settings from a file: the same plain values only (no text, scripts, credentials or printer keys). */
-export function modifierSettings(raw: Record<string, string>): Record<string, SettingValue> {
+/**
+ * A modifier's settings from a file: the same plain values only (no text, scripts, credentials or printer keys).
+ * `project` is the file's project settings, which say the printer they are for.
+ */
+export function modifierSettings(raw: Record<string, string>, project: Readonly<Record<string, unknown>> = raw): Record<string, SettingValue> {
   const out: Record<string, SettingValue> = {}
-  const config = importFlat(raw).config as Record<string, SettingValue>
+  const config = importFlat(raw, project).config as Record<string, SettingValue>
   for (const [key, value] of Object.entries(config)) {
     if (settingDef(key)?.section === 'process' && takesProjectValue(key, value)) out[key] = value
   }

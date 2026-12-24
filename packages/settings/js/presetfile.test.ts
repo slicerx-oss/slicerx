@@ -116,6 +116,20 @@ describe('preset bundles', () => {
     expect(p!.values).toMatchObject({ filament_type: ['TPU'], filament_max_volumetric_speed: [3.2], nozzle_temperature: [235] })
   })
 
+  it("keeps a Bambu Studio process preset's first layer flow ratio, and reads another printer's as the bottom surface ratio", async () => {
+    const preset = async (inherits: string, printerId?: string) => {
+      const [p] = await importPresetFiles([{ path: 'x.json', kind: 'process', json: { name: 'Mine', inherits, print_settings_id: 'Mine', initial_layer_flow_ratio: '0.9' } }], printerId ? { printerId } : {})
+      return p!.values
+    }
+    for (const values of [await preset('0.20mm Standard @BBL X1C'), await preset('0.20mm Standard @Nobody 9000', 'bambu-p1s')]) {
+      expect(values['initial_layer_flow_ratio']).toBe(0.9)
+      expect(values['bottom_solid_infill_flow_ratio']).not.toBe(0.9)
+    }
+    const other = await preset('0.20mm Standard @MK4', 'bambu-p1s')
+    expect(other['bottom_solid_infill_flow_ratio']).toBe(0.9)
+    expect(other['initial_layer_flow_ratio']).toBeUndefined()
+  })
+
   it('finds the maker process preset of every nozzle SlicerX ships one for', async () => {
     const [p] = await importPresetFiles([{ path: 'x.json', kind: 'process', json: { name: 'My 0.6', inherits: '0.30mm Standard @BBL X1C 0.6 nozzle', print_settings_id: 'My 0.6', wall_loops: '4' } }])
     expect(p!.report.parent).toEqual({ name: '0.30mm Standard @BBL X1C 0.6 nozzle', found: true })

@@ -97,10 +97,10 @@ function metadata(node: XmlNode): Record<string, string> {
   return out
 }
 
-function overridesFrom(meta: Record<string, string>, into: Set<string>): { overrides: PrintConfig; bad: string[] } {
+function overridesFrom(meta: Record<string, string>, into: Set<string>, project: Record<string, unknown>): { overrides: PrintConfig; bad: string[] } {
   const raw: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(meta)) if (!STRUCTURAL.has(k)) raw[k] = v
-  const r = importFlat(raw)
+  const r = importFlat(raw, project)
   for (const k of r.unknownKeys) into.add(k)
   return { overrides: r.config, bad: r.invalidKeys }
 }
@@ -144,13 +144,13 @@ export function importProject(files: { projectSettings: unknown; modelSettings?:
     for (const n of nodes) {
       if (n.name === 'object') {
         const meta = metadata(n)
-        const o = overridesFrom(meta, unknown)
+        const o = overridesFrom(meta, unknown, obj)
         o.bad.forEach((k) => invalid.add(k))
         const parts: ProjectPart[] = n.children
           .filter((c) => c.name === 'part')
           .map((p) => {
             const pm = metadata(p)
-            const po = overridesFrom(pm, unknown)
+            const po = overridesFrom(pm, unknown, obj)
             po.bad.forEach((k) => invalid.add(k))
             const ext = asInt(pm['extruder'])
             return { id: p.attrs['id'] ?? '', ...(pm['name'] !== undefined ? { name: pm['name'] } : {}), ...(p.attrs['subtype'] !== undefined ? { subtype: p.attrs['subtype'] } : {}), ...(ext !== undefined ? { extruder: ext } : {}), overrides: po.overrides }
@@ -170,7 +170,7 @@ export function importProject(files: { projectSettings: unknown; modelSettings?:
       for (const r of o.children.filter((c) => c.name === 'range')) {
         const raw: Record<string, unknown> = {}
         for (const opt of r.children) if (opt.name === 'option' && opt.attrs['opt_key']) raw[opt.attrs['opt_key']] = opt.text.trim()
-        const res = importFlat(raw)
+        const res = importFlat(raw, obj)
         res.unknownKeys.forEach((k) => unknown.add(k))
         layerRanges.push({ objectId: o.attrs['id'] ?? '', minZ: Number(r.attrs['min_z'] ?? 0), maxZ: Number(r.attrs['max_z'] ?? 0), overrides: res.config })
       }

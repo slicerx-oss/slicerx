@@ -128,7 +128,7 @@ export interface FlatImport {
 const OWN_ON_BAMBU = new Set(['initial_layer_flow_ratio'])
 
 /** True when the settings are for a Bambu Lab printer, as the engine tells: its flavor or its model name. */
-function forBambu(merged: Record<string, unknown>): boolean {
+function forBambu(merged: Readonly<Record<string, unknown>>): boolean {
   const text = (k: string): string => {
     const v = merged[k]
     const one = Array.isArray(v) ? v[0] : v
@@ -148,8 +148,11 @@ function engineNumber(v: unknown): boolean {
   return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(one.trim().replace(/%+$/, '').trim())
 }
 
-/** Read one flat object of Orca JSON values (a merged profile, or a project's settings file). */
-export function importFlat(merged: Record<string, unknown>): FlatImport {
+/**
+ * Read one flat object of Orca JSON values (a merged profile, or a project's settings file). `printer` holds the settings
+ * that name the printer, for values that come without it: a process preset, or an object's own settings in a project.
+ */
+export function importFlat(merged: Record<string, unknown>, printer: Readonly<Record<string, unknown>> = merged): FlatImport {
   const config: PrintConfig = {} as PrintConfig
   const unknownKeys: string[] = []
   const ignoredKeys: string[] = []
@@ -157,7 +160,7 @@ export function importFlat(merged: Record<string, unknown>): FlatImport {
   const invalidKeys: string[] = []
   const fromMode = infillRetractionFromMode(merged)
   const oneWallTop = oneWallTopFromType(merged)
-  const bambu = forBambu(merged)
+  const bambu = forBambu(printer)
   // On other printers the older name wins over our own in the same file, as the engine reads that file: its
   // `initial_layer_flow_ratio` is the bottom surface ratio in place of `bottom_solid_infill_flow_ratio`, when it holds a number.
   const shadowed = new Set(bambu ? [] : [...OWN_ON_BAMBU].filter((k) => engineNumber(merged[k])).map((k) => LEGACY.rename[k]))

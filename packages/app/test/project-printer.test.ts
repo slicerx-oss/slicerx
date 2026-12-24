@@ -582,6 +582,12 @@ describe('settings by height in a Bambu Studio file', () => {
     await openModelBytes(host, 'seven.3mf', bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
     expect(get().plate[0]!.layerRanges).toHaveLength(2)
   })
+
+  it("read the first layer flow ratio under its own name, as the project's settings do", async () => {
+    const ranges = RANGES.replace('<option opt_key="layer_height">0.14</option>', '<option opt_key="initial_layer_flow_ratio">0.9</option>')
+    const p = await readProject(new Uint8Array(project(P1S, ranges)), get().bed)
+    expect(p.plates[0]!.objects[0]!.layerRanges![1]!.settings).toEqual({ initial_layer_flow_ratio: 0.9 })
+  })
 })
 
 describe('settings by height in a saved project', () => {

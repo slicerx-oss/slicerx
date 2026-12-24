@@ -100,6 +100,16 @@ describe('importProject', () => {
     expect(r.layerRanges).toEqual([{ objectId: '8', minZ: 0, maxZ: 2.8, overrides: { layer_height: 0.12, wall_loops: 4 } }])
   })
 
+  it("reads the first layer flow ratio of an object, a part and a height range as the project's printer does", () => {
+    const flow = '<metadata key="initial_layer_flow_ratio" value="0.9"/>'
+    const modelSettings = `<config><object id="8">${flow}<part id="1" subtype="normal_part">${flow}</part></object></config>`
+    const layerRanges = '<objects><object id="1"><range min_z="0" max_z="2"><option opt_key="initial_layer_flow_ratio">0.9</option></range></object></objects>'
+    for (const [printer_model, own] of [['Bambu Lab A1', { initial_layer_flow_ratio: 0.9 }], ['Generic Klipper Printer', { bottom_solid_infill_flow_ratio: 0.9 }]] as const) {
+      const p = importProject({ projectSettings: { printer_model }, modelSettings, layerRanges })
+      expect([p.objects[0]!.overrides, p.objects[0]!.parts[0]!.overrides, p.layerRanges[0]!.overrides]).toEqual([own, own, own])
+    }
+  })
+
   it('works with the settings file alone', () => {
     const only = importProject({ projectSettings: projectSettings() })
     expect(only.objects).toEqual([])

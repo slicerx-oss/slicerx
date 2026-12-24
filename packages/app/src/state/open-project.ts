@@ -172,7 +172,7 @@ async function addProjectShown(
         const move = (d: [number, number, number]) => compose({ position: d, rotation: [0, 0, 0], scale: [1, 1, 1] })
         const centeredPart = bake(v.part, move([-c[0], -c[1], -c[2]]))
         const vh = await host.slicer.loadParts(v.name, [centeredPart])
-        const mod = !geometryOnly && v.role === 'modifier' && v.rawSettings ? (await import('../export/project-settings')).modifierSettings(v.rawSettings) : undefined
+        const mod = !geometryOnly && v.role === 'modifier' && v.rawSettings ? (await import('../export/project-settings')).modifierSettings(v.rawSettings, project.settings) : undefined
         for (const k of Object.keys(mod ?? {})) brought.add(k)
         volumes.push({ id: uid('vol'), name: v.name, role: v.role, handle: vh, part: centeredPart, local: move(c), ...(mod && Object.keys(mod).length ? { settings: mod } : {}) })
       }
@@ -180,12 +180,12 @@ async function addProjectShown(
       const colors = project.colors.length ? project.colors : palette
       const partSettings: Record<string, Record<string, SettingValue>> = {}
       for (const [part, raw] of Object.entries(geometryOnly ? {} : (o.rawPartSettings ?? {}))) {
-        const v = (await import('../export/project-settings')).modifierSettings(raw)
+        const v = (await import('../export/project-settings')).modifierSettings(raw, project.settings)
         if (Object.keys(v).length) partSettings[part] = v
         for (const k of Object.keys(v)) brought.add(k)
       }
       const objectRaw = geometryOnly ? undefined : o.rawObjectSettings
-      const objectOwn = objectRaw && Object.keys(objectRaw).length ? (await import('../export/project-settings')).modifierSettings(objectRaw) : {}
+      const objectOwn = objectRaw && Object.keys(objectRaw).length ? (await import('../export/project-settings')).modifierSettings(objectRaw, project.settings) : {}
       for (const k of Object.keys(objectOwn)) brought.add(k)
       // A file object placed twice keeps its dimensions on the first placement only.
       const first = !placed.has(o.fileId)

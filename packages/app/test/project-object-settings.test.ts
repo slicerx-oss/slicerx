@@ -84,6 +84,15 @@ describe("a project object's own settings", () => {
     expect(entries.find((e) => e.name === 'plain')!.settings).toEqual({})
   })
 
+  it("read the first layer flow ratio as the project's printer does", async () => {
+    const own = async (printer_model: string) => {
+      await openModelBytes(host, 'two.3mf', project({ initial_layer_flow_ratio: '0.9' }, { printer_model }), undefined, { fresh: true })
+      return objectOverrides(get(), get().plate.find((e) => e.name === 'tuned')!)
+    }
+    expect(await own('Bambu Lab A1')).toEqual({ initial_layer_flow_ratio: 0.9 })
+    expect(await own('Generic Klipper Printer')).toEqual({ bottom_solid_infill_flow_ratio: 0.9 })
+  })
+
   it('go to the engine with the object they belong to', async () => {
     await openModelBytes(host, 'two.3mf', project(TUNED), undefined, { fresh: true })
     const s = get()

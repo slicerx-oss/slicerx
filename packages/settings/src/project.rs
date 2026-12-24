@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::{Map, Value as Json};
 
 use crate::error::Error;
-use crate::import::import_flat;
+use crate::import::{import_flat, import_flat_for};
 use crate::schema::is_project_key;
 use crate::value::PrintConfig;
 
@@ -240,13 +240,14 @@ fn overrides_from(
     meta: &BTreeMap<String, String>,
     unknown: &mut BTreeSet<String>,
     invalid: &mut BTreeSet<String>,
+    project: &BTreeMap<String, Json>,
 ) -> PrintConfig {
     let raw: BTreeMap<String, Json> = meta
         .iter()
         .filter(|(k, _)| !STRUCTURAL.contains(&k.as_str()))
         .map(|(k, v)| (k.clone(), Json::String(v.clone())))
         .collect();
-    let flat = import_flat(&raw);
+    let flat = import_flat_for(&raw, project);
     unknown.extend(flat.unknown);
     invalid.extend(flat.invalid);
     flat.config
@@ -318,14 +319,14 @@ pub fn import_project(
         for n in root.children.iter().flat_map(|c| c.children.iter()) {
             if n.name == "object" {
                 let meta = metadata(n);
-                let overrides = overrides_from(&meta, &mut unknown, &mut invalid);
+                let overrides = overrides_from(&meta, &mut unknown, &mut invalid, &settings_only);
                 let parts = n
                     .children
                     .iter()
                     .filter(|c| c.name == "part")
                     .map(|p| {
                         let pm = metadata(p);
-                        let po = overrides_from(&pm, &mut unknown, &mut invalid);
+                        let po = overrides_from(&pm, &mut unknown, &mut invalid, &settings_only);
                         ProjectPart {
                             id: p.attrs.get("id").cloned().unwrap_or_default(),
                             name: pm.get("name").cloned(),
@@ -375,7 +376,7 @@ pub fn import_project(
                         ))
                     })
                     .collect();
-                let res = import_flat(&raw);
+                let res = import_flat_for(&raw, &settings_only);
                 unknown.extend(res.unknown);
                 ranges.push(LayerRange {
                     object_id: o.attrs.get("id").cloned().unwrap_or_default(),
