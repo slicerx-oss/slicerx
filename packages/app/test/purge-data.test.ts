@@ -137,6 +137,12 @@ describe('purge plans from the G-code', () => {
     expect(plansFromText(lines, p, tl, h2d, toolStarts)).toEqual(plansFromText(ix, p, tl, h2d))
   })
 
+  it('reads the same flushes when the end G-code pulls the filament back with T255', async () => {
+    const ix = await indexLines(new TextEncoder().encode(GCODE))
+    const end = await indexLines(new TextEncoder().encode(`${GCODE}M620 S255\nT255\nG1 X70 F1200\nM621 S255\n`))
+    expect(plansFromText(end, p, tl, h2d)).toEqual(plansFromText(ix, p, tl, h2d))
+  })
+
   it('has nothing to show for a printer without a chute', async () => {
     const u1 = toolChangerSpec('snapmaker-u1', { nozzle_diameter: ['0.4', '0.4', '0.4', '0.4'], machine_tool_change_time: '5' }, { widthMm: 270, depthMm: 270, heightMm: 270 }, 4)!
     const ix = await indexLines(new TextEncoder().encode(GCODE))

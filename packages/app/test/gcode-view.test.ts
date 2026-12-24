@@ -305,6 +305,12 @@ describe('G-code file to toolpaths', () => {
     expect(bambu.pauses).toEqual([{ line: 3, x: 0, y: 0, z: 0.4 }, { line: 4, x: 0, y: 0, z: 0.4 }])
   })
 
+  it("takes no Bambu Lab printer command for a filament change: the end's T255 picks no filament", async () => {
+    const text = 'T0\nT1000\nG1 X1 Y1 Z0.2\nT1\nG1 X2\nM620 S255\nT255\nM621 S255\n'
+    const marks = await scanMarks(await indexLines(enc.encode(text), { pause: noWait }), { pause: noWait })
+    expect(marks.toolChanges.map((m) => m.line)).toEqual([4])
+  })
+
   it('puts each marker on its layer: a wipe after its move, a pause before the next', async () => {
     const ix = await indexLines(enc.encode(SAMPLE), { pause: noWait })
     const { preview: p } = await parseGcodePreview(ix, { pause: noWait })

@@ -87,7 +87,8 @@ function toolRunStarts(): { starts: number[]; see(n: number, text: string): void
       const m = TOOL.exec(text)
       if (!m) return
       const t = Number(m[1])
-      if (t > 255) return
+      // 255 and up pick no filament: a Bambu Lab printer's end G-code pulls it back with T255.
+      if (t >= 255) return
       if (tool >= 0 && t !== tool) starts.push(n)
       tool = t
     },

@@ -488,7 +488,8 @@ export async function scanMarks(text: LineIndex | LineSource, opts: { signal?: A
         if (startsWith(b, i + 1, end, 'WIPE_START')) out.wipes.push({ line: n, x, y, z })
       } else if (c === 84) {
         const t = num(b, i + 1, end)
-        if (Number.isNaN(t) || t > 255) continue
+        // 255 and up pick no filament, as in the parse: a Bambu Lab printer's end G-code pulls it back with T255.
+        if (Number.isNaN(t) || t >= 255) continue
         if (tool >= 0 && t !== tool) out.toolChanges.push({ line: n, x, y, z })
         tool = t
       } else if (c === 77) {
