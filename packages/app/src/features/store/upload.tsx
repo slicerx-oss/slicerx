@@ -47,8 +47,9 @@ export const LICENSE_LABELS: Record<ListingLicense, string> = {
 }
 /** 34 min, 2 h 5 min. */
 export function duration(s: number): string {
-  const h = Math.floor(s / 3600)
-  const m = Math.round((s % 3600) / 60)
+  const total = Math.round(s / 60)
+  const h = Math.floor(total / 60)
+  const m = total % 60
   return h ? `${h} h ${m} min` : `${m} min`
 }
 

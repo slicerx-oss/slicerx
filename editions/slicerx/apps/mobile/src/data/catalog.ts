@@ -60,7 +60,10 @@ export function toEntry(listing: Listing, creator?: Creator): LibraryEntry {
   }
 }
 
-const mins = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.round(s / 60)} min`)
+const mins = (s: number) => {
+  const m = Math.round(s / 60)
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`
+}
 
 export function toModelDetail(listing: Listing, creator: Creator, versions: ListingVersion[]): ModelDetail {
   const v = listing.currentVersion ?? versions[0]

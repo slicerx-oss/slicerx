@@ -30,8 +30,9 @@ type Control = keyof typeof VERBS
 const pause = (ms: number): Promise<void> => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve())
 
 function hm(s: number): string {
-  const h = Math.floor(s / 3600)
-  const m = Math.round((s % 3600) / 60)
+  const total = Math.round(s / 60)
+  const h = Math.floor(total / 60)
+  const m = total % 60
   return h > 0 ? `${h}h ${m}m` : `${m}m`
 }
 

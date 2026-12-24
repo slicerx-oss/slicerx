@@ -27,8 +27,9 @@ export function count(n: number): string {
 export const plural = (n: number, word: string): string => `${count(n)} ${n === 1 ? word : `${word}s`}`
 
 function fmtTime(s: number): string {
-  const h = Math.floor(s / 3600)
-  const m = Math.round((s % 3600) / 60)
+  const total = Math.round(s / 60)
+  const h = Math.floor(total / 60)
+  const m = total % 60
   return h ? `${h} h ${m} min` : `${m} min`
 }
 

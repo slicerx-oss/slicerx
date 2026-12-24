@@ -206,6 +206,20 @@ describe('print jobs from the phone', () => {
     expect((await w.sim.status('bay-2')).state).toBe('idle')
   })
 
+  it.each([
+    [7190, '2 h 0 m'],
+    [3590, '1 h 0 m'],
+    [3720, '1 h 2 m'],
+  ])('the approval shows a print of %i seconds as %s', async (timeS, shown) => {
+    const w = await world()
+    const conn = await connected(w, w.phone('Pocket'))
+    const seen = collect(conn)
+    const slice = await conn.uploadSlice({ name: 'clip.gcode', kind: 'gcode', data: GCODE, stats: { timeS } })
+    await conn.send({ sliceId: slice.sliceId, target: { printerIds: ['bay-2'] }, start: true })
+    await waitFor(() => seen.approvals.length === 1)
+    expect(seen.approvals[0]?.request.lines).toContain(`Print time ${shown}`)
+  })
+
   it('refuses an upload whose bytes do not match the hash', async () => {
     const w = await world()
     const phone = w.phone('Pocket')

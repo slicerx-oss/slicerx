@@ -905,6 +905,7 @@ export async function createPairHost(o: PairHostOptions): Promise<PairHost> {
       if (p.start) actions.push({ action: 'printer.start' as const, target: t.id, paramsHash: await hashParams({ printerId: t.id, name: file.name, opts, sha256: file.sha256 }) })
     }
     const hashes = [...new Set(prepared.map((row) => row.file.sha256))]
+    const minutes = Math.round((slice.summary.timeS ?? 0) / 60)
     const names = targets.map((t) => t.name)
     const where = names.length <= 3 ? names.join(', ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
     return raiseApproval(s, rec, {
@@ -912,7 +913,7 @@ export async function createPairHost(o: PairHostOptions): Promise<PairHost> {
       title: p.start ? `Print ${name} on ${where}` : `Send ${name} to ${where}`,
       lines: [
         `${name}, ${(slice.summary.sizeBytes / 1_048_576).toFixed(1)} MB, sliced ${slice.summary.where === 'phone' ? 'on the phone' : slice.summary.where === 'cloud' ? 'in the cloud' : 'on this computer'}`,
-        ...(slice.summary.timeS !== undefined ? [`Print time ${Math.floor(slice.summary.timeS / 3600)} h ${Math.round((slice.summary.timeS % 3600) / 60)} m`] : []),
+        ...(slice.summary.timeS !== undefined ? [`Print time ${Math.floor(minutes / 60)} h ${minutes % 60} m`] : []),
         ...(slice.summary.grams !== undefined ? [`Filament ${slice.summary.grams.toFixed(0)} g`] : []),
         p.start ? 'Heats and starts each printer' : 'Uploads only, nothing starts',
         hashes.length === 1 && hashes[0] ? `SHA-256 ${hashes[0].slice(0, 16)}` : 'Each printer is sent the file labeled for its own model',

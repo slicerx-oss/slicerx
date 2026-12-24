@@ -90,8 +90,9 @@ export async function sliceModel(sx: string, modelPath: string, outDir: string, 
 export function describe(name: string, r: SliceResult): string {
   const t = r.stats.timeS
   const g = r.stats.filamentG.reduce((a, b) => a + b, 0)
-  const h = Math.floor(t / 3600)
-  const m = Math.round((t % 3600) / 60)
+  const total = Math.round(t / 60)
+  const h = Math.floor(total / 60)
+  const m = total % 60
   const kb = Math.round(r.gcodeBytes / 1024)
   return `${name}: ${r.layerCount} layers, ${h} h ${m} min, ${g.toFixed(1)} g, ${kb} KB of G-code, sliced in ${Math.round(r.wallMs)} ms`
 }
