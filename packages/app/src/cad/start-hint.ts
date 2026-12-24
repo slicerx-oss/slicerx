@@ -12,6 +12,14 @@ function drop(): void {
   off = null
 }
 
+const switches = new Set<(kind: 'fillet' | 'chamfer') => void>()
+
+/** Tells the open fillet tool the shape asked for, since it reads the hint only as it opens. Returns the stop. */
+export function onFilletKind(fn: (kind: 'fillet' | 'chamfer') => void): () => void {
+  switches.add(fn)
+  return () => void switches.delete(fn)
+}
+
 export function startFillet(kind: 'fillet' | 'chamfer'): void {
   off?.()
   filletKind = kind
@@ -22,6 +30,7 @@ export function startFillet(kind: 'fillet' | 'chamfer'): void {
     if (s.objectTool === 'fillet') seen = true
     else if (seen) drop()
   })
+  for (const fn of switches) fn(kind)
 }
 
 /** The shape the ring asked for, while the tool it opened is still open. */

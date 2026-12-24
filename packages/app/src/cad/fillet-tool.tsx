@@ -25,7 +25,7 @@ import { editingNumber } from './history/step-number'
 import { bindNext } from './history/record'
 import { Choice, close, errorText, Message, Note, num, Num, PointerHint, Row, Shell, useProbe, ToolFooter } from './panel-kit'
 import { follow, useDraft, useDraftObject, type Now } from './park'
-import { filletKindHint } from './start-hint'
+import { filletKindHint, onFilletKind } from './start-hint'
 import { useLengthWords } from './use-units'
 import { previewMessage, publishPreview, reportOf, toolError, useOpPreview } from './op-preview'
 
@@ -64,6 +64,7 @@ export function FilletTool() {
   const words = useLengthWords()
   const [edit] = useState(editState)
   const [kind, setKind] = useDraft<Kind>('kind', () => edit?.kind ?? filletKindHint() ?? 'fillet')
+  useEffect(() => onFilletKind(setKind), [setKind])
   const [picked, setPicked] = useDraft<Picked | null>('picked', edit?.picked ?? null, follow((p, now) => p && { ...p, edges: p.edges.map((e) => movedEdge(e, now)), last: null, fits: [] }))
   useDraftObject(picked?.objectId)
   const [size, setSize] = useDraft('size', edit?.size ?? '1')
