@@ -13,6 +13,7 @@ import { bake } from './mesh-ops'
 import { repairHeadline, showRepairReport, sumRepair, type RepairCounts, type RepairEntry } from './repair-report'
 import { bounds, compose, dropToBed, identity, multiply, type Box, type Mat4, type Vec3 } from './transform'
 import { modelPlace } from './edit'
+import { partChoices, sharedSettings, volumesOfPiece } from './carry'
 
 type Loader = { loadParts(name: string, parts: MeshPart[]): Promise<MeshHandle> }
 
@@ -30,14 +31,15 @@ function worldParts(e: PlateEntry): MeshPart[] {
   return e.parts.map((p) => bake(p, e.transform))
 }
 
-/** Parts from bed coordinates back to an object: centered in X and Y, standing on the bed. */
-function standUp(parts: MeshPart[]): { parts: MeshPart[]; transform: Mat4 } {
+/** Parts from bed coordinates back to an object: centered in X and Y, standing on the bed. `into` takes bed coordinates to the object's. */
+function standUp(parts: MeshPart[]): { parts: MeshPart[]; transform: Mat4; into: Mat4 } {
   const b = bounds(parts, identity())
-  if (!b) return { parts, transform: identity() }
+  if (!b) return { parts, transform: identity(), into: identity() }
   const c: Vec3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, 0]
-  const local = parts.map((p) => bake(p, compose({ position: [-c[0], -c[1], 0], rotation: [0, 0, 0], scale: [1, 1, 1] })))
+  const into = compose({ position: [-c[0], -c[1], 0], rotation: [0, 0, 0], scale: [1, 1, 1] })
+  const local = parts.map((p) => bake(p, into))
   const t = compose({ position: c, rotation: [0, 0, 0], scale: [1, 1, 1] })
-  return { parts: local, transform: dropToBed(local, t) }
+  return { parts: local, transform: dropToBed(local, t), into }
 }
 
 type StepParams = import('@slicerx/cad-history').StepParams
@@ -147,7 +149,10 @@ export interface CutSpec {
   connector?: { kind: 'pin' | 'dowel' | 'dovetail'; diameterMm: number; depthMm: number; toleranceMm: number; count?: number; positions?: Vec3[] }
 }
 
-/** Cuts the selected object with a plane. The pieces become objects standing on the bed, side by side. */
+/**
+ * Cuts the selected object with a plane. The pieces become objects standing on the bed, side by side, each with the
+ * object's settings, its parts' filaments and settings, and the volumes that reach it.
+ */
 export async function cutSelected(host: Loader, spec: CutSpec): Promise<number> {
   const e = need()
   if (e.history?.exact) {
@@ -164,17 +169,17 @@ export async function cutSelected(host: Loader, spec: CutSpec): Promise<number> 
   }
   const below: MeshPart[] = []
   const above: MeshPart[] = []
-  const extras: MeshPart[] = []
+  const extras: { part: MeshPart; of: string }[] = []
   for (const p of worldParts(e)) {
     const r = await geom().call<{ below?: GeomMesh; above?: GeomMesh; extras?: GeomMesh[] }>('cut', { mesh: toGeom(p), plane: spec.plane ?? { axis: spec.axis, at: spec.atMm }, options: spec.connector ? { connector: spec.connector } : {} })
     if (nonEmpty(r.below)) below.push(fromGeom(r.below, p.name, p.slot))
     if (nonEmpty(r.above)) above.push(fromGeom(r.above, p.name, p.slot))
-    for (const x of r.extras ?? []) if (nonEmpty(x)) extras.push(fromGeom(x, 'Connector', p.slot))
+    for (const x of r.extras ?? []) if (nonEmpty(x)) extras.push({ part: fromGeom(x, 'Connector', p.slot), of: p.name })
   }
-  const pieces: { name: string; parts: MeshPart[] }[] = []
+  const pieces: { name: string; parts: MeshPart[]; pinOf?: string }[] = []
   if (spec.keep !== 'above' && below.length) pieces.push({ name: `${e.name} lower`, parts: below })
   if (spec.keep !== 'below' && above.length) pieces.push({ name: `${e.name} upper`, parts: above })
-  extras.forEach((x, i) => pieces.push({ name: `${e.name} connector ${i + 1}`, parts: [x] }))
+  extras.forEach((x, i) => pieces.push({ name: `${e.name} connector ${i + 1}`, parts: [x.part], pinOf: x.of }))
   // A plane on the object's top or bottom face leaves one side whole and the other empty: keeping either is no cut.
   if (pieces.length === 0 || below.length === 0 || above.length === 0) {
     toast('The plane does not cross the object. Pick a height inside it.', 'warn')
@@ -184,7 +189,10 @@ export async function cutSelected(host: Loader, spec: CutSpec): Promise<number> 
     pieces.map(async (piece) => {
       const up = standUp(piece.parts)
       const handle = await host.loadParts(piece.name, up.parts)
-      return { id: newId(), name: piece.name, handle, parts: up.parts, colors: [...e.colors], transform: up.transform, ...(e.source ? { source: e.source } : {}) }
+      const kept = piece.pinOf === undefined
+        ? { ...partChoices(get().plate, e, piece.parts.map((p) => [p.name, p.name])), ...volumesOfPiece(e, up.parts, multiply(up.into, e.transform)) }
+        : partChoices(get().plate, e, [[piece.pinOf, 'Connector']])
+      return { id: newId(), name: piece.name, handle, parts: up.parts, colors: [...e.colors], transform: up.transform, ...kept, ...(e.source ? { source: e.source } : {}) }
     }),
   )
   const plate = get().plate
@@ -207,7 +215,7 @@ export async function cutSelected(host: Loader, spec: CutSpec): Promise<number> 
     toast(at < 0 ? 'The object was removed before the cut finished, so nothing changed.' : 'The object moved before the cut finished, so nothing changed. Cut it again.', 'warn')
     return 0
   }
-  set({ plate: [...plate.slice(0, at), ...entries, ...plate.slice(at + 1)], selection: entries[0]?.id ?? null, selectedIds: entries.map((x) => x.id) })
+  set({ plate: [...plate.slice(0, at), ...entries, ...plate.slice(at + 1)], ...sharedSettings(get(), e, entries.map((x) => x.id)), selection: entries[0]?.id ?? null, selectedIds: entries.map((x) => x.id) })
   markStale()
   return entries.length
 }
