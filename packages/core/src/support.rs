@@ -208,6 +208,46 @@ pub(crate) fn gap_layers(cfg: &SupportConfig, layer_mm: f64) -> (usize, usize) {
     )
 }
 
+/// How many of the layers right under layer `l` a gap of `gap_mm` leaves empty, each counted at its own thickness:
+/// the first layer is often thicker than the rest, and the heights can change from one layer to the next. A gap that
+/// comes to a layer at the thickness of the first layer or of `l` never comes to none.
+fn layers_under(gap_mm: f64, thickness: &[f64], l: usize) -> usize {
+    // Rounded to 0.1 microns: explicit layer tops leave float noise in the thickness, which would turn a half.
+    let mm = |i: usize| {
+        (thickness.get(i).copied().unwrap_or(0.2) * 1e4)
+            .round()
+            .max(100.0)
+            / 1e4
+    };
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "gaps are a few layers"
+    )]
+    let count = |gap: f64, layer_mm: f64| (gap / layer_mm).round() as usize;
+    let least = count(gap_mm, mm(0)).max(count(gap_mm, mm(l))).min(1);
+    let (mut left, mut n) = (gap_mm, 0);
+    while n < l {
+        // The layers of one thickness that come next, as many of them as what is left of the gap takes.
+        let layer_mm = mm(l - n - 1);
+        let want = count(left, layer_mm);
+        let run = (0..l - n)
+            .rev()
+            .take(want)
+            .take_while(|&i| mm(i).total_cmp(&layer_mm).is_eq())
+            .count();
+        n += run;
+        if run == want {
+            break;
+        }
+        #[allow(clippy::cast_precision_loss, reason = "gaps are a few layers")]
+        {
+            left -= run as f64 * layer_mm;
+        }
+    }
+    n.max(least)
+}
+
 /// What each layer needs held up: its outline beyond what the layer below, grown by the step the
 /// threshold angle allows, reaches; plus what enforcers ask for, less what blockers keep out.
 pub(crate) fn overhangs(
@@ -539,14 +579,17 @@ pub(crate) fn plan(
     center: [f64; 2],
 ) -> Vec<SupportLayer> {
     let n = models.len();
-    let (top_gap, bottom_gap) = gap_layers(cfg, thickness.first().copied().unwrap_or(0.2));
     let hang = overhangs(models, thickness, cfg, w, force, block);
     if hang.iter().all(Vec::is_empty) {
         return vec![SupportLayer::default(); n];
     }
+    let bottom_gaps: Vec<usize> = (0..n)
+        .map(|l| layers_under(cfg.bottom_z_distance, thickness, l))
+        .collect();
     let mut starts: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for l in (top_gap + 1)..n {
-        if let Some(s) = starts.get_mut(l - top_gap - 1) {
+    for l in 0..n {
+        let top_gap = layers_under(cfg.top_z_distance, thickness, l);
+        if let Some(s) = l.checked_sub(top_gap + 1).and_then(|i| starts.get_mut(i)) {
             s.push(l);
         }
     }
@@ -557,7 +600,7 @@ pub(crate) fn plan(
         &starts,
         cfg,
         w,
-        bottom_gap,
+        &bottom_gaps,
         block,
         center,
         false,
@@ -648,7 +691,8 @@ fn reachable(hang: &Shapes, below: &Shapes, w: i32) -> Shapes {
 }
 
 /// [`columns`] with the layer each column starts on given per overhang: `starts[i]` lists the
-/// overhang layers whose column begins on layer `i`. With `landing`, also returns, per layer, the
+/// overhang layers whose column begins on layer `i`, and `bottom_gaps[i]` is how many layers right under layer `i`
+/// its support keeps clear of the part. With `landing`, also returns, per layer, the
 /// part of its top surface that columns from above come down on.
 #[allow(clippy::too_many_arguments, reason = "one plan's inputs")]
 pub(crate) fn columns_from(
@@ -657,7 +701,7 @@ pub(crate) fn columns_from(
     starts: &[Vec<usize>],
     cfg: &SupportConfig,
     w: i32,
-    bottom_gap: usize,
+    bottom_gaps: &[usize],
     _block: &[Shapes],
     center: [f64; 2],
     landing: bool,
@@ -705,6 +749,7 @@ pub(crate) fn columns_from(
         if column.is_empty() {
             continue;
         }
+        let bottom_gap = bottom_gaps.get(i).copied().unwrap_or(0);
         // The part first blocks the column `bottom_gap` layers above its own top surface.
         if landing
             && let Some(b) = i.checked_sub(bottom_gap)
@@ -1132,7 +1177,7 @@ pub(crate) fn stack(
         &starts,
         cfg,
         w,
-        bottom_gap,
+        &vec![bottom_gap; n],
         block,
         center,
         true,
@@ -1619,6 +1664,72 @@ mod grid_tests {
                 .any(|&x| on(x, -1.0, l) || on(x, 21.0, l))
         };
         assert!(!layers.iter().any(beside));
+    }
+
+    /// The empty layers over the slab and under the cap of a 30 mm cap from layer 26 on a 5 mm post, which stands on a
+    /// 30 mm slab of 6 layers. The layers are `thickness` thick, and both gaps are `gap`.
+    fn gaps_beside_a_post(thickness: &[f64], gap: f64) -> (usize, usize) {
+        let models: Vec<Shapes> = (0..thickness.len())
+            .map(|i| match i {
+                6..26 => rect(12.5, 12.5, 17.5, 17.5),
+                _ => rect(0.0, 0.0, 30.0, 30.0),
+            })
+            .collect();
+        let none: Vec<Shapes> = vec![Vec::new(); models.len()];
+        let cfg = SupportConfig {
+            top_z_distance: gap,
+            bottom_z_distance: gap,
+            ..SupportConfig::default()
+        };
+        let on: Vec<bool> = plan(&models, thickness, &cfg, units(0.42), &none, &none, [15.0, 15.0])
+            .iter()
+            .map(|l| {
+                let all = perimeters::union_all(&[&l.base, &l.interface]);
+                point_in(&all, units(5.0), units(5.0))
+            })
+            .collect();
+        let (lo, hi) = (
+            on.iter().position(|s| *s).unwrap(),
+            on.iter().rposition(|s| *s).unwrap(),
+        );
+        (lo - 6, 25 - hi)
+    }
+
+    #[test]
+    fn the_gaps_count_the_layers_they_lie_in_not_the_first_layer() {
+        let gaps = |first: f64, layer: f64, gap: f64| {
+            let mut thickness = vec![layer; 30];
+            thickness[0] = first;
+            gaps_beside_a_post(&thickness, gap)
+        };
+        assert_eq!(gaps(0.08, 0.08, 0.08), (1, 1));
+        assert_eq!(gaps(0.2, 0.08, 0.08), (1, 1));
+        assert_eq!(gaps(0.2, 0.08, 0.2), (3, 3));
+        assert_eq!(gaps(0.1, 0.2, 0.2), (1, 1));
+        // A gap of less than half a layer keeps the empty layer the thinner first layer rounds it to.
+        assert_eq!(gaps(0.4, 0.48, 0.2), (1, 1));
+    }
+
+    #[test]
+    fn the_gaps_count_thicker_layers_beside_thinner_ones() {
+        // 0.2 mm layers with 0.1 mm ones from the cap up, then with 0.1 mm ones from the second layer over the slab.
+        let step = |at: usize| -> Vec<f64> { (0..30).map(|i| if i < at { 0.2 } else { 0.1 }).collect() };
+        assert_eq!(gaps_beside_a_post(&step(26), 0.2), (1, 1));
+        assert_eq!(gaps_beside_a_post(&step(7), 0.2).0, 1);
+    }
+
+    #[test]
+    fn layer_tops_given_one_by_one_get_the_gaps_of_a_plain_layer_height() {
+        // The thickness between two such tops is off by float noise, which must not turn a rounding.
+        for (layer, gap) in [(0.2, 0.3), (0.08, 0.2), (0.2, 0.1), (0.12, 0.3)] {
+            let tops: Vec<f64> = (0..=30).map(|i| f64::from(i) * layer).collect();
+            let given: Vec<f64> = tops.windows(2).map(|w| w[1] - w[0]).collect();
+            assert_eq!(
+                gaps_beside_a_post(&given, gap),
+                gaps_beside_a_post(&[layer; 30], gap),
+                "{gap} mm on {layer} mm layers"
+            );
+        }
     }
 
     #[test]
