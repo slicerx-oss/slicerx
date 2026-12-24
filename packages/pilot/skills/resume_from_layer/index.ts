@@ -10,8 +10,8 @@ import { z } from 'zod'
 import { fmtDuration } from '../../src/shared'
 import { defineSkill, type ToolContext } from '../../src/tool'
 import { pickObject } from '../common'
-import { plateOf } from '../orientation_search/geometry'
-import { NO_MESH_NOTE, arr, geomRun, needsGeometry, num, objectGeometry, partFromGeom, printNumbers, round } from '../geom_common/index'
+import { plateOf, standingParts } from '../orientation_search/geometry'
+import { NO_MESH_NOTE, arr, geomRun, needsGeometry, num, objectGeometry, partFromGeom, printNumbers, round, toGeomMesh } from '../geom_common/index'
 
 export const START_LAYER_GAP = 'The start-layer option is not in the slice request contract yet, so mimir cannot produce the resume G-code. This is the plan to check against the part on the bed; nothing was sent to a printer.'
 
@@ -44,7 +44,7 @@ export function dropToBed(p: MeshPart, byMm: number): MeshPart {
   return { ...p, positions: out }
 }
 
-async function sliceRemaining(ctx: ToolContext, part: MeshPart, plateIndex: number | undefined, layerHeight: number): Promise<SliceResult | null> {
+async function sliceRemaining(ctx: ToolContext, part: MeshPart, atMm: [number, number], plateIndex: number | undefined, layerHeight: number): Promise<SliceResult | null> {
   const slicer = ctx.host.slicer
   const project = ctx.project
   if (!slicer || !project) return null
@@ -52,8 +52,8 @@ async function sliceRemaining(ctx: ToolContext, part: MeshPart, plateIndex: numb
   try {
     const base = plateIndex !== undefined ? await project.plate(plateIndex) : null
     const config = { ...project.config(plateIndex ?? 1), layer_height: layerHeight, initial_layer_print_height: layerHeight }
-    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
-    return await slicer.slice({ plate: { bed: base?.bed ?? { widthMm: 256, depthMm: 256, heightMm: 256 }, objects: [{ id: 'resume', name: 'remaining part', mesh: handle.id, transform: identity }] }, config }, { signal: ctx.signal })
+    const transform = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, atMm[0], atMm[1], 0, 1]
+    return await slicer.slice({ plate: { bed: base?.bed ?? { widthMm: 256, depthMm: 256, heightMm: 256 }, objects: [{ id: 'resume', name: 'remaining part', mesh: handle.id, transform }] }, config }, { signal: ctx.signal })
   } finally {
     slicer.release(handle.id)
   }
@@ -82,6 +82,8 @@ export function createResumeFromLayer() {
       if (!obj) return { ok: false, summary: 'No object in the project' }
       const g = await objectGeometry(obj)
       if (!g) return { ok: false, summary: `No mesh for ${obj.name}`, output: { note: NO_MESH_NOTE } }
+      // The layers are those of the object as it stood on the bed, turned and scaled.
+      const stood = await standingParts(ctx.project, obj.id, g.parts)
       let failedLayer = i.failedLayer
       let layerSource = failedLayer !== undefined ? 'given' : ''
       if (i.measuredHeightMm === undefined && failedLayer === undefined && i.printerId) {
@@ -96,18 +98,18 @@ export function createResumeFromLayer() {
       const nums = printNumbers(ctx, obj.id)
       const layerHeight = i.layerHeightMm ?? nums.layerHeight
       const firstLayer = i.firstLayerHeightMm ?? nums.firstLayer
-      const req: Record<string, unknown> = { mesh: g.mesh, layerHeightMm: layerHeight, firstLayerHeightMm: firstLayer, includeRemainingMesh: true }
+      const req: Record<string, unknown> = { mesh: toGeomMesh(stood.parts), layerHeightMm: layerHeight, firstLayerHeightMm: firstLayer, includeRemainingMesh: true }
       if (i.measuredHeightMm !== undefined) req['measuredHeightMm'] = i.measuredHeightMm
       else if (failedLayer !== undefined) req['failedLayer'] = failedLayer
       const res = await geomRun(ctx, 'resume', req)
       const plan = parseResume(res)
       const remaining = partFromGeom(res['remaining'], `${obj.name} remaining`, g.parts[0]?.slot ?? 1)
-      const heightMm = round(Math.max(0, (g.parts.length ? top(g.parts) : 0) - plan.printedHeightMm), 2)
+      const heightMm = round(Math.max(0, top(stood.parts) - plan.printedHeightMm), 2)
       let sliced: SliceResult | null = null
       const notes = [...plan.warnings]
       if (remaining && plan.remainingLayers > 0) {
         try {
-          sliced = await sliceRemaining(ctx, dropToBed(remaining, plan.printedHeightMm), ctx.project ? plateOf(ctx.project, obj.id) : undefined, layerHeight)
+          sliced = await sliceRemaining(ctx, dropToBed(remaining, plan.printedHeightMm), stood.atMm, ctx.project ? plateOf(ctx.project, obj.id) : undefined, layerHeight)
         } catch (e) {
           notes.push(`Slicing the remaining part failed: ${e instanceof Error ? e.message : String(e)}`)
         }

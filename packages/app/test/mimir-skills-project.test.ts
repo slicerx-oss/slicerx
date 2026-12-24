@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
 // mimir's skills on the app's own project, where plates hold several objects, each with its placement and settings: a
-// print schedule reads one copy's time and changes nothing, a cut goes by the object as it stands, and the tolerance
-// test gets a plate of its own.
+// print schedule reads one copy's time and changes nothing, a cut goes by the object as it stands, the tolerance test
+// gets a plate of its own, and a resume plan counts the layers of the object as it was printed.
 import type { MeshHandle, MeshPart, SliceRequest } from '@slicerx/contracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { evalKb } from '../../pilot/evals/harness'
 import { createCalibrate } from '../../pilot/skills/calibrate/index'
 import { createCut } from '../../pilot/skills/cut/index'
+import { createResumeFromLayer } from '../../pilot/skills/resume_from_layer/index'
 import { createSchedule } from '../../pilot/skills/schedule/index'
 import { createShared } from '../../pilot/src/shared'
 import type { PilotTool, ToolContext, ToolHost } from '../../pilot/src/tool'
@@ -145,5 +146,14 @@ describe.skipIf(!engine)('a cut of an object as it stands', () => {
     expect(out.ok).not.toBe(false)
     expect(get().plate).toHaveLength(2)
     expect(pieces().reduce((h, s) => h + s[2]!, 0)).toBeCloseTo(200, 1)
+  })
+})
+
+describe.skipIf(!engine)('a resume plan', () => {
+  it('counts the layers of the object as it stood', async () => {
+    appStore.setState({ plate: [entry('post', [100, 20, 20], [128, 128], {}, { rotation: [0, 90, 0], scale: [2, 2, 2] })] })
+    const s = slicer()
+    const out = await run(createResumeFromLayer(), { measuredHeightMm: 120, layerHeightMm: 0.2, firstLayerHeightMm: 0.2 }, { geom, slicer: s })
+    expect(out.output).toMatchObject({ layerCount: 1000, resumeLayerNumber: 601, remainingHeightMm: 80 })
   })
 })

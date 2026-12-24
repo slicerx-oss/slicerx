@@ -255,6 +255,13 @@ describe.skipIf(!geom)('tools with geometry', () => {
     }
     expect(t.project.plates().map((p) => p.items[0]?.rotate)).toEqual([[0, 90, 0], [0, 90, 0]])
   })
+  it('resume_from_layer counts the layers of the object as it was turned', async () => {
+    const post = primMesh(primitives([{ type: 'box', sizeMm: [200, 40, 40] }]), 'post')
+    const t = toolsWith([post], true)
+    t.project.setRotation?.('part', [0, 90, 0])
+    const out = await t.run('resume_from_layer', { measuredHeightMm: 120, layerHeightMm: 0.2, firstLayerHeightMm: 0.2 })
+    expect(out.output).toMatchObject({ layerCount: 1000, resumeLayerNumber: 601, remainingHeightMm: 80 })
+  })
 })
 
 describe('batch c scenarios replay', () => {
