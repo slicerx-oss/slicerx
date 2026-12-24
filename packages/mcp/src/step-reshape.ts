@@ -95,7 +95,10 @@ export function sizedStep(s: Step, axisName: Axis, mm: number): { params: StepPa
     const shape = p.shape
     if (shape.type === 'rectangle') {
       const key = near(Math.abs(w[0]), 1) ? 'widthMm' : 'heightMm'
-      return { params: { ...p, shape: { ...shape, [key]: mm } }, was: shape[key] }
+      // drawn about its center, so the center goes along by half of what is added
+      const [cx, cy] = p.placement?.center ?? [0, 0]
+      const half = (mm - shape[key]) / 2
+      return { params: { ...p, shape: { ...shape, [key]: mm }, placement: { ...p.placement, center: [cx + half * w[0], cy + half * w[1]] } }, was: shape[key] }
     }
     if (shape.type === 'sketch') {
       const span = spanOf(shape.loops, w)
