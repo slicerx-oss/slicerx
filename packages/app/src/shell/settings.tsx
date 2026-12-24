@@ -35,6 +35,11 @@ export function SettingsDialog() {
   // elsewhere opens straight on its page.
   const phone = usePhoneLayout()
   const listed = phone && sections.length > 1 && !(want && sections.some((s) => s.id === want)) && !(picked && sections.some((s) => s.id === picked))
+  // The section asked for from elsewhere was shown; one picked in the list takes its place.
+  const pick = (section: string) => {
+    setPicked(section)
+    set({ settingsSection: null })
+  }
   const back = () => {
     setPicked(null)
     set({ settingsSection: null })
@@ -52,7 +57,7 @@ export function SettingsDialog() {
     if (n) setEdges({ start: n.scrollLeft > 1, end: n.scrollLeft + n.clientWidth < n.scrollWidth - 1 })
   }
   useLayoutEffect(() => {
-    if (open) nav.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    if (open && (want || !picked)) nav.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     measure()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, want])
@@ -119,7 +124,7 @@ export function SettingsDialog() {
         {sections.length > 1 && !phone ? (
           <nav ref={nav} className="settings-nav" aria-label="Settings sections" onScroll={measure} data-more-start={edges.start || undefined} data-more-end={edges.end || undefined}>
             {sections.map((s) => (
-              <button key={s.id} type="button" data-testid={`settings-nav-${s.id}`} aria-current={id === s.id ? 'true' : undefined} onClick={() => setPicked(s.id)}>
+              <button key={s.id} type="button" data-testid={`settings-nav-${s.id}`} aria-current={id === s.id ? 'true' : undefined} onClick={() => pick(s.id)}>
                 <Icon name={s.icon} />
                 {s.label}
               </button>
