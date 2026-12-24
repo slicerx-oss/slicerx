@@ -159,13 +159,17 @@ export function MimirChat({ hidden = false }: { hidden?: boolean }) {
   useEffect(() => reset(), [sessionId, reset])
   // mimir.run with no sessionId reads the chat on screen
   useEffect(() => setTabChat(sessionId), [sessionId])
-  // a runtime made again (Settings, signing in, the app's commands arriving) picks up the conversation on screen
+  // the permissions for this conversation's runs, as Skills and permissions sets them
+  const [policy, setPolicyState] = useState<PermissionPolicy | null>(null)
+  // a runtime made again (Settings, signing in, the app's commands arriving) picks up the conversation on screen and
+  // the permissions set for it
   const madeFor = useRef(pilot)
   const shown = useRef(transcript)
   shown.current = transcript
   useEffect(() => {
     if (madeFor.current === pilot) return
     madeFor.current = pilot
+    if (policy) pilot.setPolicy(policy)
     const turns = transcriptTurns(shown.current)
     if (turns.length) pilot.resume?.(sessionId, turns)
   }, [pilot, sessionId])
@@ -266,8 +270,6 @@ export function MimirChat({ hidden = false }: { hidden?: boolean }) {
     sendRef.current(prompt)
     set({ pilotPrompt: null })
   }, [prompt, live, notice, run.running])
-  // the permissions for this conversation's runs, as Skills and permissions sets them
-  const [policy, setPolicyState] = useState<PermissionPolicy | null>(null)
   const [more, setMore] = useState(false)
   const [thinking, setThinking] = useState(false)
   const [announcement, setAnnouncement] = useState('')

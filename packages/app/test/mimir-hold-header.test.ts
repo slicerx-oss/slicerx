@@ -3,10 +3,11 @@
 // Pause and Resume in the mimir tab's header, wired to the tab's runtime: the button holds the run going before its
 // next step, its label follows the hold, and Resume lets the same run go on. New conversation while the run is held
 // cancels that run, so it never waits on behind the new chat. The tests wait on the run's own state, never a fixed time.
-import { DEFAULT_POLICY, type ApprovalHost, type Host, type LlmTransport, type Pilot, type PilotEvent, type PrinterHost } from '@slicerx/contracts'
+// The permissions the chat's inspector sets hold on a runtime the tab makes again.
+import { DEFAULT_POLICY, PERMISSION_LABELS, type ApprovalHost, type Host, type LlmTransport, type Pilot, type PilotEvent, type PrinterHost } from '@slicerx/contracts'
 import { createPilot, createScriptedClient, DEFAULT_CONFIG, defineTool, type ScriptStep } from '@slicerx/pilot'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -214,5 +215,23 @@ describe('Pause and Resume in the tab header', () => {
     await waitFor(() => expect(types(runs[1]!.events, 'done')).toMatchObject([{ stopReason: 'end' }]))
     expect(types(runs[1]!.events, 'held')).toEqual([])
     expect(log).toEqual([])
+  })
+})
+
+describe('Skills and permissions in the tab', () => {
+  it('a permission set to Off stays off on the runtime the tab makes next', async () => {
+    const first = tabRuntime([], []).pilot
+    const second = tabRuntime([], []).pilot
+    await mount(first)
+    fireEvent.click(screen.getByTestId('mimir-chat-more'))
+    fireEvent.click(screen.getByText('Skills and permissions'))
+    const choice = () => within(screen.getByRole('radiogroup', { name: PERMISSION_LABELS.slice.title })).getByRole('radio', { name: 'Off' })
+    fireEvent.click(choice())
+    expect(first.policy().classes.slice).toBe('off')
+    // another model picked in Settings: the tab makes its runtime again
+    tab.pilot = second
+    act(() => set({ projectFile: { name: 'Bracket.sx3mf' } } as never))
+    expect(choice().getAttribute('aria-checked')).toBe('true')
+    expect(second.policy().classes.slice).toBe('off')
   })
 })

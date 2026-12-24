@@ -154,6 +154,15 @@ describe('the mimir tab runtime across a layout trip', () => {
     expect(again).toBe(first)
   })
 
+  it('the runtime made again keeps the permissions the person set, with no chat on screen to set them', async () => {
+    const before = await tabMimir(host, NEUTRAL)
+    before.setPolicy({ ...before.policy(), classes: { ...before.policy().classes, slice: 'off' } })
+    offs.push(registerCommands([{ id: 'printer-a1-pause', title: 'Pause A1', section: 'printers', tool: { permission: 'queue' }, run: () => undefined }]))
+    const { again } = await settle()
+    expect(again).not.toBe(before)
+    expect(again.policy().classes.slice).toBe('off')
+  })
+
   it('a command mimir has as a tool changing its spec makes the runtime again, once', async () => {
     offs.push(registerCommands([{ ...builtins('desktop')[1]!, tool: { permission: 'slice', inputSchema: { type: 'object', properties: { strength: { type: 'number' } } } } }]))
     await settle()

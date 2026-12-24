@@ -438,6 +438,8 @@ export async function tabMimir(host: Host, edition: EditionConfig, cloud: unknow
     }
     // a newer setup may have started meanwhile; it wins
     if (building?.key === key) {
+      // the permissions the person set go along, also while the chat is not on screen (another workspace is open)
+      if (current) made.pilot.setPolicy(current.pilot.policy())
       // a run going on the runtime this replaces keeps waiting there; the chat's answers reach it through the new one
       if (current) retire(current.pilot)
       answersReachTheirRun(made.pilot)
