@@ -199,7 +199,8 @@ function filamentFrom(model: PrinterModel): PrinterForm['filament'] {
     case 'cfs':
       return { kind: 'other', units: 1, slots: 4 }
     case 'toolchanger':
-      return { kind: 'single', units: 1, slots: model.nozzleCount }
+      // A slot per tool, as filamentInput saves a unit that is neither an AMS nor an MMU.
+      return { kind: 'other', units: 1, slots: model.nozzleCount }
     default:
       return { kind: 'single', units: 1, slots: 1 }
   }

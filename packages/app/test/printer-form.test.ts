@@ -29,7 +29,8 @@ import {
   filamentText,
   withHardware,
 } from '../src/first-run/printer-form'
-import { createHostSetup, type TestStep } from '../src/first-run/setup-host'
+import { createHostSetup, handRecord, type TestStep } from '../src/first-run/setup-host'
+import { handSlots } from '../src/lib/hand-printers'
 import { appName } from '../src/edition'
 import { setBridgeConnector } from '../src/link/bridge'
 
@@ -246,6 +247,16 @@ describe("the wizard's filament system as the printer is saved", () => {
     expect(filamentInput({ kind: 'none', units: 1, slots: 1 })).toEqual({ system: 'single', slots: 1 })
     expect(filamentInput({ kind: 'mmu', units: 1, slots: 5 })).toEqual({ system: 'mmu', slots: 5 })
     expect(filamentInput({ kind: 'other', units: 1, slots: 6 })).toEqual({ system: 'toolchanger', slots: 6 })
+  })
+
+  it('gives a tool changer from the catalog a slot per tool, as it gives an AMS model its slots', () => {
+    for (const [brand, id, tools] of [['prusa', 'prusa-xl-5-toolhead', 5], ['prusa', 'prusa-core-one-indx', 8], ['snapmaker', 'snapmaker-u1', 4]] as const) {
+      const f = pickModel(pickBrand(EMPTY_FORM, brand), id)
+      const filament = filamentInput(f.filament)
+      expect(filament, id).toEqual({ system: 'toolchanger', slots: tools })
+      expect(SLOT_CHOICES, id).toContain(tools)
+      expect(handSlots(handRecord({ profileId: profileIdOf(f), filament })), id).toHaveLength(tools)
+    }
   })
 
   it('adds an AMS HT slot per unit after the AMS slots, with four AMS units at most beside one', () => {
