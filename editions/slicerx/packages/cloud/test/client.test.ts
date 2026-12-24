@@ -224,6 +224,38 @@ describe('cloud client', () => {
   })
 })
 
+describe('waiting for a job', () => {
+  /** A client whose job polls get `answers` in turn, the last one for good. */
+  function polled(...answers: (() => Response | Promise<Response>)[]) {
+    let n = 0
+    const { fetch, calls } = fakeFetch(() => answers[Math.min(n++, answers.length - 1)]!())
+    return { client: createCloudClient({ baseUrl: 'http://cloud.test', credential: () => 't', fetch }), calls }
+  }
+  const running = () => json(200, job({ status: 'running', progress: 0.5 }))
+  const failed = () => json(200, job({ status: 'failed', error: 'no' }))
+  const offline = () => Promise.reject(new TypeError('fetch failed'))
+
+  it('keeps polling through a dropped connection and a service that is restarting', async () => {
+    const { client, calls } = polled(running, offline, () => new Response('bad gateway', { status: 502 }), running, failed)
+    const seen: string[] = []
+    const r = await client.waitForJob(ID, { intervalMs: 1, onUpdate: (j) => seen.push(j.status) })
+    expect(r.ok && r.value.status).toBe('failed')
+    expect(seen).toEqual(['running', 'running', 'failed'])
+    expect(calls).toHaveLength(5)
+  })
+
+  it('ends at once on an answer that polling again cannot change', async () => {
+    const { client, calls } = polled(running, () => json(404, { error: { code: 'not_found', message: 'job not found' } }))
+    expect(await client.waitForJob(ID, { intervalMs: 1 })).toEqual({ ok: false, code: 'not_found', message: 'job not found' })
+    expect(calls).toHaveLength(2)
+  })
+
+  it('gives up with the network error when the service stays away', async () => {
+    const { client } = polled(running, offline)
+    expect(await client.waitForJob(ID, { intervalMs: 0 })).toEqual({ ok: false, code: 'offline', message: 'fetch failed' })
+  })
+})
+
 describe('job outbox', () => {
   it('queues plates while offline and sends them in order later', async () => {
     let online = false

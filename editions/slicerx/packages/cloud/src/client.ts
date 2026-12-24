@@ -5,7 +5,7 @@ import type { PlateVolume, SettingValue, SliceOptions } from '@slicerx/contracts
 import { z } from 'zod'
 import { type Gzip, sizeText, streamGzip } from './compress'
 import { sha256Hex } from './hash'
-import { type CloudErrorCode, type CloudResult, fail, ok } from './result'
+import { type CloudErrorCode, type CloudResult, fail, isRetryable, ok } from './result'
 import {
   type AboutService,
   type CloudAccess,
@@ -151,7 +151,7 @@ export interface CloudClient {
   job(id: string): Promise<CloudResult<CloudJob>>
   jobs(limit?: number): Promise<CloudResult<CloudJob[]>>
   cancelJob(id: string): Promise<CloudResult<CloudJob>>
-  /** Polls until the job succeeds, fails or is canceled. */
+  /** Polls until the job succeeds, fails or is canceled, through polls the network or a restarting service drops. */
   waitForJob(id: string, opts?: WaitOptions): Promise<CloudResult<CloudJob>>
   /**
    * Downloads the G-code and checks it against the job's reported hash. With `plate`, that plate's of a job that named
@@ -213,6 +213,9 @@ const TOO_LARGE = 'the upload is over the cloud upload limit'
 
 /** What a call ended by its caller's signal says. */
 const CANCELED = 'waiting was canceled'
+
+/** Polls in a row without an answer before a wait gives up: a minute at the default interval. The job runs on meanwhile. */
+const MAX_MISSED_POLLS = 60
 
 export function createCloudClient(opts: CloudClientOptions): CloudClient {
   const base = opts.baseUrl.replace(/\/+$/, '')
@@ -380,12 +383,15 @@ export function createCloudClient(opts: CloudClientOptions): CloudClient {
 
     async waitForJob(id, w = {}) {
       const interval = w.intervalMs ?? 1000
+      let missed = 0
       for (;;) {
         if (w.signal?.aborted) return fail('offline', CANCELED)
         const res = await client.job(id)
-        if (!res.ok) return res
-        w.onUpdate?.(res.value)
-        if (!['queued', 'running'].includes(res.value.status)) return res
+        if (res.ok) {
+          missed = 0
+          w.onUpdate?.(res.value)
+          if (!['queued', 'running'].includes(res.value.status)) return res
+        } else if (!isRetryable(res.code) || ++missed >= MAX_MISSED_POLLS) return res
         await sleep(interval, w.signal)
       }
     },
