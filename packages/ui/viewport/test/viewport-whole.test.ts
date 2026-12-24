@@ -315,3 +315,18 @@ describe('picking a filament out', () => {
     vp.dispose()
   })
 })
+
+describe('the sketch section', () => {
+  it('cuts the CAD look edges with the faces, and gives them back', () => {
+    const { vp, inner } = view(cube('a', 140))
+    vp.setRenderMode('cad')
+    const part = inner.objects.get('a')!.parts[0]!
+    const planes = () => [part.mesh.material, part.wide!.material].map((m) => m.clippingPlanes?.length ?? 0)
+    expect(planes()).toEqual([0, 0])
+    vp.setSection!({ point: [150, 150, 10], normal: [0, 0, 1] })
+    expect(planes()).toEqual([1, 1])
+    vp.setSection!(null)
+    expect(planes()).toEqual([0, 0])
+    vp.dispose()
+  })
+})

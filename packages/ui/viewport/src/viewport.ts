@@ -1362,6 +1362,7 @@ class ViewportImpl implements Viewport {
       for (const p of o.parts) {
         set(p.mesh.material)
         set(p.edges.material)
+        if (p.wide) set(p.wide.material)
       }
     }
     this.syncSectionCaps()
