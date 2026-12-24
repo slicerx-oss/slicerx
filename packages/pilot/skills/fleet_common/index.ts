@@ -2,13 +2,14 @@
 // Copyright (C) 2026 The SlicerX contributors
 // Helpers the printer, scheduling and inventory skills share: printer scope,
 // knowledge lookups, Spoolman spools, capability checks and one-copy slicing.
-import type { PrinterInfo, PrinterStatus } from '@slicerx/contracts'
+import type { Plate, PrintConfig, PrinterInfo, PrinterStatus } from '@slicerx/contracts'
 import type { KbDoc, KnowledgeBase } from '../../src/kb/kb'
 import { leftOffWords } from '../../src/project'
 import type { ToolShared } from '../../src/shared'
 import { localDay, type ToolContext } from '../../src/tool'
 import { resolvePrinters } from '../../src/tools/printers'
 import { pickObject } from '../common'
+import { firstCopy } from '../orientation_search/geometry'
 
 export type Rec = Record<string, unknown>
 export const rec = (v: unknown): Rec => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : {})
@@ -210,9 +211,10 @@ const density = (kb: KnowledgeBase, name: string | undefined): number | undefine
 
 /**
  * Print time and grams for one copy. Reuses a slice of a single-object plate
- * when there is one, else slices the one copy the host gives, or one on a
- * temporary plate with the project's plates restored afterwards. Grams are scaled when the material differs from
- * the project's, by density.
+ * when there is one, else slices one copy by itself: the one the host gives
+ * (`oneCopy`), or the first copy as it sits on its plate. The project's plates stay
+ * as they are; only an object on no plate gets a temporary one, taken back
+ * afterwards. Grams are scaled when the material differs from the project's, by density.
  */
 export async function perCopy(ctx: ToolContext, shared: ToolShared, objectRef: string, material: string, cache?: Map<string, PerCopy | string>): Promise<PerCopy | string> {
   const obj = pickObject(ctx, objectRef)
@@ -233,12 +235,21 @@ export async function perCopy(ctx: ToolContext, shared: ToolShared, objectRef: s
   } else if (!ctx.host.slicer) {
     res = 'No slicer on this host. Give minutesPerCopy for each job.'
   } else {
-    const saved = project.plates()
-    const left = project.oneCopy ? '' : leftOffWords(project.setPlates([{ index: 1, items: [{ objectId: obj.id, copies: 1 }] }]))
+    const plates = project.plates()
+    const on = plates.find((p) => p.items.some((it) => it.objectId === obj.id))?.index
+    const temporary = !project.oneCopy && on === undefined
+    const left = temporary ? leftOffWords(project.setPlates([{ index: 1, items: [{ objectId: obj.id, copies: 1 }] }])) : ''
     try {
       // a part with no room on the bed cannot be sliced for its time
       if (left) throw new Error(left)
-      const one = project.oneCopy ? await project.oneCopy(obj.id) : { plate: await project.plate(1), config: project.config(1) }
+      let one: { plate: Plate; config: PrintConfig }
+      if (project.oneCopy) one = await project.oneCopy(obj.id)
+      else {
+        const index = on ?? 1
+        const plate = await project.plate(index)
+        const copy = firstCopy(plate, obj.id)
+        one = { plate: { ...plate, objects: copy ? [copy] : [] }, config: project.config(index) }
+      }
       const r = await ctx.host.slicer.slice({ ...one, options: { emitGcode: false, emitPreview: false } }, { signal: ctx.signal })
       ctx.host.slicer.release(r.id)
       res = { timeS: r.stats.timeS, grams: r.stats.filamentG.reduce((a, b) => a + b, 0), layerCount: r.layerCount, source: 'sliced one copy' }
@@ -246,7 +257,7 @@ export async function perCopy(ctx: ToolContext, shared: ToolShared, objectRef: s
     } catch (e) {
       res = `Slicing ${obj.name} failed: ${e instanceof Error ? e.message : String(e)}`
     } finally {
-      if (!project.oneCopy) project.setPlates(saved)
+      if (temporary) project.setPlates(plates)
     }
   }
   if (typeof res !== 'string') {

@@ -5,7 +5,7 @@
 // convention as rotationMatrix and PilotProject.setRotation. Meshes from
 // ProjectObject.mesh() are taken as modeled; the plate item's `rotate` is the
 // absolute rotation placed on the bed.
-import type { MeshPart, Plate } from '@slicerx/contracts'
+import type { MeshPart, Plate, PlateObject } from '@slicerx/contracts'
 import { rotationMatrix } from '../../src/memory-project'
 import type { PilotProject, ProjectObject } from '../../src/project'
 
@@ -123,6 +123,15 @@ export function transformParts(parts: MeshPart[], rotate: Rot): MeshPart[] {
 /** Does this plate object place the given project object? */
 export function placesObject(plateObj: { id: string; mesh: string }, objectId: string): boolean {
   return plateObj.mesh === objectId || plateObj.id === objectId || plateObj.id.startsWith(`${objectId}#`)
+}
+
+/** An object's first copy on a plate: under the object's own id in the app, `id#1` in a memory project, `id-1` on the MCP server. */
+export function firstCopy(plate: Plate, objectId: string): PlateObject | undefined {
+  for (const id of [objectId, `${objectId}#1`, `${objectId}-1`]) {
+    const hit = plate.objects.find((o) => o.id === id)
+    if (hit) return hit
+  }
+  return undefined
 }
 
 /**
