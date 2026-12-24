@@ -84,11 +84,12 @@ export function useLongPress(fire: (target: HTMLElement, point: MenuPoint) => vo
   useEffect(() => cancel, [cancel])
   const bind: LongPressBind = {
     onPointerDown: (e) => {
+      // a new press: a touch browser that sent no click after the last hold will not send one now
+      fired.current = false
       // A press inside a menu or tip this element opened (React hands a portal's events to the element that renders
       // it) is a press on that, not on this element.
       if (e.pointerType !== 'touch' || !inOwnTree(e)) return
       cancel()
-      fired.current = false
       const target = e.currentTarget
       const from = { x: e.clientX, y: e.clientY }
       window.addEventListener('scroll', cancel, true)

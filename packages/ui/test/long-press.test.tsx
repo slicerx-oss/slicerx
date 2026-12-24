@@ -231,6 +231,30 @@ describe('a menu the pressed element opened', () => {
   })
 })
 
+describe('the first tap in a menu a long press opened', () => {
+  // Some touch browsers send no click after a hold, so the press must not wait for one and swallow the menu's.
+  it('runs the item when no click followed the lift', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    function Row() {
+      const press = useLongPress((_, at) => fired.push(at))
+      return createElement('div', press.bind, createElement('span', { id: 'name' }, 'name'), createPortal(createElement('button', { id: 'rename', onClick: () => clicks.push(1) }, 'Rename'), document.body))
+    }
+    flushSync(() => createRoot(host).render(createElement(Row)))
+    const name = document.getElementById('name')!
+    down(name, 'touch')
+    vi.advanceTimersByTime(LONG_PRESS_MS)
+    frame()
+    up(name)
+    expect(fired).toHaveLength(1)
+    const rename = document.getElementById('rename')!
+    down(rename, 'touch')
+    up(rename)
+    flushSync(() => rename.click())
+    expect(clicks).toEqual([1])
+  })
+})
+
 describe('the edge tab', () => {
   it('takes the long press handlers, so touch reaches what a right click does', async () => {
     const { EdgeTab } = await import('../src/components/edge-tab')
