@@ -4112,10 +4112,16 @@ class ViewportImpl implements Viewport {
       probePending = { clientX: e.clientX, clientY: e.clientY }
       if (first) requestAnimationFrame(flushProbe)
     }
+    // The pointer whose press was taken last. What that press started is its own: another finger or a palm that comes
+    // down, moves or lifts meanwhile does nothing.
+    let holder: number | null = null
+    const stray = (e: PointerEvent): boolean => !!this.painting && e.pointerId !== holder
     const onDown = (e: PointerEvent): void => {
       if (handing) return
       const d0 = this.drag
       if (d0 && d0.pointerType === 'touch' && e.pointerType === 'touch' && e.pointerId !== d0.pointerId) return pinchFromMove(d0)
+      if (stray(e)) return
+      holder = e.pointerId
       const p0 = pick(e)
       const action = this.routeDrag(e, () => p0?.drawn ?? null)
       down = { x: e.clientX, y: e.clientY }
@@ -4317,6 +4323,7 @@ class ViewportImpl implements Viewport {
       if (resting && !this.drag && this.mode === 'prepare') this.hoverFace(pick(resting))
     }
     const onMove = (e: PointerEvent): void => {
+      if (stray(e)) return
       resting = e.buttons === 0 ? { clientX: e.clientX, clientY: e.clientY } : null
       if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > press.slop) stopPress()
       if (this.boxDrag) {
@@ -4469,6 +4476,7 @@ class ViewportImpl implements Viewport {
       this.invalidate()
     }
     const onUp = (e: PointerEvent): void => {
+      if (stray(e)) return
       press?.held?.()
       stopPress()
       if (this.boxDrag) {
@@ -4633,7 +4641,8 @@ class ViewportImpl implements Viewport {
         this.selectIds(was.includes(id) ? was.filter((x) => x !== id) : [...was, id])
       } else this.selectIds(p ? [p.entry.id] : [])
     }
-    const onCancel = (): void => {
+    const onCancel = (e: PointerEvent): void => {
+      if (stray(e)) return
       stopPress()
       this.brimDrag = null
       this.hideBrimRect()
