@@ -54,8 +54,14 @@ export function wantsPush(prefs: NotificationPrefs): boolean {
  */
 export async function syncPush(registrar: PushRegistrar | null, hostName: string | null, prefs: NotificationPrefs, last: { token: string; registrar: PushRegistrar } | null): Promise<{ state: PushState; last: { token: string; registrar: PushRegistrar } | null }> {
   if (!wantsPush(prefs)) {
-    if (last) await last.registrar.unregister(last.token).catch(() => undefined)
-    return { state: { kind: 'off' }, last: null }
+    // The hub also keeps a registration from an earlier run of the app, so the token is asked for when this run has
+    // none. A removal that reaches no computer goes out on the next connection.
+    const t = last ? null : registrar ? await pushToken() : null
+    const token = last?.token ?? (t?.ok ? t.token : null)
+    const hubs = [...new Set([registrar, last?.registrar])].filter((r) => !!r)
+    if (!token || !hubs[0]) return { state: { kind: 'off' }, last }
+    const told = await Promise.all(hubs.map((r) => r.unregister(token).then(() => true, () => false)))
+    return { state: { kind: 'off' }, last: told.includes(true) ? null : { token, registrar: hubs[0] } }
   }
   const t = await pushToken()
   if (!t.ok) return { state: { kind: 'unsupported', reason: t.reason }, last }
