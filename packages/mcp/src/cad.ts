@@ -13,7 +13,7 @@ import { defineTool, flatFaces, partTriangles, soupTriangles, type FaceSummary, 
 import { z } from 'zod'
 import type { DesignHost, DesignCommit, Placed } from '@slicerx/cad-history'
 import { notClosedWords, partClosure, type Closure } from './closure'
-import { partBoxes, roundTenth, sunkNote, sunkParts } from './sunk'
+import { platedParts, roundTenth, sunkNote, sunkParts } from './sunk'
 import { movedStep } from './step-reshape'
 import { seatNew } from './seat'
 import { withArcDipNote } from './arc-dip'
@@ -1088,7 +1088,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
         const piece = newPiece(d, i)
         const params: StepParams = plain({ op: 'shape.extrude', frame, shape: drawn, placement: placementIn, spec, name: piece ?? i.name, slot: i.slot })
         const on = i.operation === 'join' ? (part ?? 0) : -1
-        const before = on >= 0 ? partBoxes(d) : []
+        const before = on >= 0 ? platedParts(d) : []
         const n = d.parts.length
         await designs().add(d, i.operation === 'new' ? d.parts.length : (part ?? 0), params, undefined, withFeature(i.feature, k ? { sketch: k.id } : undefined)).catch((e: unknown) => {
           throw withAxes(e, k ? undefined : f)
