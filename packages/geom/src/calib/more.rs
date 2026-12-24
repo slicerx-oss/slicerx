@@ -429,7 +429,7 @@ pub(super) fn input_shaping_freq(p: &InputShapingFreqParams) -> Result<CalibMode
         "commands": [{ "type": "inputShaping", "axis": "A", "shaper": shaper, "dampingRatio": damping, "freqHz": p.start_hz }],
         "gcode": flavor_map(|f| {
             let base = shaper_gcode(f, 'A', p.start_hz, damping, &shaper)?;
-            Some(if f == "klipper" { format!("{base}\\nSET_VELOCITY_LIMIT MINIMUM_CRUISE_RATIO=0") } else { base })
+            Some(if f == "klipper" { format!("{base}\nSET_VELOCITY_LIMIT MINIMUM_CRUISE_RATIO=0") } else { base })
         }),
         "note": "Emit at the first layer; Orca also turns off the firmware's own input shaping and layer cooling slowdown for the test.",
     });
@@ -518,8 +518,8 @@ pub(super) fn input_shaping_damp(p: &InputShapingDampParams) -> Result<CalibMode
         "gcode": flavor_map(|f| {
             let x = shaper_gcode(f, 'X', p.freq_hz, 0.0, &shaper)?;
             let y = shaper_gcode(f, 'Y', fy, 0.0, &shaper)?;
-            let base = format!("{x}\\n{y}");
-            Some(if f == "klipper" { format!("{base}\\nSET_VELOCITY_LIMIT MINIMUM_CRUISE_RATIO=0") } else { base })
+            let base = format!("{x}\n{y}");
+            Some(if f == "klipper" { format!("{base}\nSET_VELOCITY_LIMIT MINIMUM_CRUISE_RATIO=0") } else { base })
         }),
         "note": "Emit at the first layer.",
     });
@@ -764,6 +764,35 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[test]
+    fn shaper_setup_writes_one_command_per_line() {
+        let setup = |test: &str| {
+            let m = make(json!({ "test": test }));
+            let g = m.expected["setupGcode"]["gcode"].as_object().unwrap().clone();
+            assert!(g.values().all(|v| !v.as_str().unwrap().contains('\\')), "{g:?}");
+            g
+        };
+        let lines = |g: &serde_json::Map<String, Value>, f: &str| -> Vec<String> {
+            g[f].as_str().unwrap().lines().map(str::to_owned).collect()
+        };
+        let freq = setup("input-shaping-freq");
+        let k = lines(&freq, "klipper");
+        assert_eq!(k.len(), 2, "{k:?}");
+        assert!(k[0].ends_with("DAMPING_RATIO_Y=0.150"), "{k:?}");
+        assert_eq!(k[1], "SET_VELOCITY_LIMIT MINIMUM_CRUISE_RATIO=0");
+        let damp = setup("input-shaping-damp");
+        assert_eq!(
+            lines(&damp, "klipper"),
+            [
+                "SET_INPUT_SHAPER SHAPER_TYPE=mzv SHAPER_FREQ_X=30.00",
+                "SET_INPUT_SHAPER SHAPER_TYPE=mzv SHAPER_FREQ_Y=30.00",
+                "SET_VELOCITY_LIMIT MINIMUM_CRUISE_RATIO=0",
+            ]
+        );
+        assert_eq!(lines(&damp, "marlin"), ["M593 X F30.00", "M593 Y F30.00"]);
+        assert_eq!(lines(&damp, "reprapFirmware").len(), 2);
     }
 
     #[test]
