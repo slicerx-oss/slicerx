@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SettingValue } from '@slicerx/contracts'
 import type { ProjectObject } from '@slicerx/pilot'
+import { plateMargins } from '@slicerx/settings/arrange-room'
 import { DataStore, resolveDataPaths } from '../src/data'
 import { readStlPositions } from '../src/mesh'
 import { ProfileCatalog } from '../src/profiles'
@@ -130,5 +131,26 @@ describe('duplicating an object a client placed', () => {
     expect([overlaps(a!, b!), overlaps(a!, c!), overlaps(b!, c!)], JSON.stringify([a, b, c])).toEqual([false, false, false])
     // The original stays where it was put.
     expect(p.placements(1)[0]?.centerMm).toEqual([128, 128])
+  })
+})
+
+describe('arranging objects that print in different filaments', () => {
+  it("keeps the prime tower's place free", async () => {
+    const { p, box } = project()
+    await box(60, 60)
+    const id = await box(60, 60)
+    p.addFilament({ type: 'PLA', color: '#ff0000' })
+    p.setOverrides({ enable_prime_tower: true, prime_tower_auto_position: false, wipe_tower_x: 100, wipe_tower_y: 100 })
+    const tower = (): Box => {
+      const r = plateMargins(p.config(1), 2, { origin: [0, 0], size: { widthMm: 256, depthMm: 256 } }).keepOut[0]!
+      return { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h }
+    }
+    // In one filament the plate has no tower, so its place is free to print on.
+    expect((await p.fillBed(id)).added).toBeGreaterThan(0)
+    expect(boxes(p, 1).some((b) => overlaps(b, tower()))).toBe(true)
+    p.setPlates([{ index: 1, items: [{ objectId: 'obj-1', copies: 1 }, { objectId: id, copies: 6 }] }])
+    p.setObjectFilament(id, 2)
+    await p.arrangePlates([1], 6)
+    expect(boxes(p, 1).filter((b) => overlaps(b, tower()))).toEqual([])
   })
 })

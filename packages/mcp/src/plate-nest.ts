@@ -125,11 +125,11 @@ async function itemOf(engine: EngineCall, o: NestObject, origin: readonly [numbe
 }
 
 /**
- * How many filaments a plate prints in, for its prime tower: the objects print in filament 1 (a project's parts load
- * in it), and support or a raft in `support_filament` and `support_interface_filament` when set (0 is the object's).
+ * How many filaments a plate prints in, for its prime tower: the ones its objects print in (`filaments`), and support
+ * or a raft in `support_filament` and `support_interface_filament` when set (0 is the object's).
  */
-export function plateTools(configs: readonly Record<string, SettingValue>[]): number {
-  const used = new Set([1])
+export function plateTools(configs: readonly Record<string, SettingValue>[], filaments: readonly number[]): number {
+  const used = new Set(filaments)
   for (const c of configs) {
     if (!flag(c['enable_support']) && !(marginNumber(c['raft_layers'], 0) > 0)) continue
     for (const k of ['support_filament', 'support_interface_filament']) {

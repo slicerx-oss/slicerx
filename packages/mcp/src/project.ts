@@ -1035,13 +1035,14 @@ export class McpProject implements PilotProject {
     return { id: e.obj.id, meshId, parts: () => this.host.parts(meshId), linear: this.orientation(e), size: placed.size, min: placed.min, config: { ...cfg, ...e.settings }, enforcers, copies }
   }
 
-  /** How many filaments the printed objects use, with their modifiers (see plateTools). */
+  /** How many filaments the printed objects use, a mix as its two, with their modifiers (see plateTools). */
   private toolsOf(cfg: Record<string, SettingValue>, entries: readonly Entry[]): number {
-    const configs = entries.filter((e) => e.printable !== false).flatMap((e) => {
+    const printed = entries.filter((e) => e.printable !== false)
+    const configs = printed.flatMap((e) => {
       const own = { ...cfg, ...e.settings }
       return [own, ...(e.volumes ?? []).filter((v) => v.role === 'modifier' && v.settings).map((v) => ({ ...own, ...v.settings }))]
     })
-    return plateTools(configs.length ? configs : [cfg])
+    return printed.length ? plateTools(configs, printed.flatMap((e) => this.printedFilaments(e.obj.id))) : plateTools([cfg], [1])
   }
 
   /** What an arranged layout holds for: the plate's copies, their rotation, scale and place, and the bed. */
