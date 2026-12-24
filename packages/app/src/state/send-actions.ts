@@ -331,7 +331,7 @@ async function sendNow(host: Host, printer: PrinterInfo): Promise<void> {
           }
           await hub.printLocal(printer.id, file, opts, bed !== 'clear', objects.length ? objects : undefined, plateOk)
           toast(`${plateName} started on ${printer.name}`, 'ok')
-          void rememberStartedUse(printer, file.name)
+          void rememberStartedUse(printer, file.name, result.stats.filamentG)
         }
         try {
           await go(false)
@@ -365,7 +365,7 @@ async function sendNow(host: Host, printer: PrinterInfo): Promise<void> {
       if (start) {
         await conn!.printers.start({ ...remote, sha256: remote.sha256 ?? file.sha256 }, opts, token)
         toast(`${plateName} started on ${printer.name}`, 'ok')
-        void rememberStartedUse(printer, file.name)
+        void rememberStartedUse(printer, file.name, result.stats.filamentG)
       } else if (picked.queue) {
         const { addToQueue, queueId } = await import('../queue/queue')
         addToQueue({ ...(stamp ? { plate: stamp.plate, plan: stamp.plan } : {}), id: queueId(), printerId: printer.id, printerName: printer.name, plateName, remote, sha256: file.sha256, layers: result.layerCount, timeS: result.stats.timeS, grams, options: opts, ...(picked.queue.startAfter ? { startAfter: picked.queue.startAfter } : {}), addedAt: new Date().toISOString() })
@@ -482,12 +482,15 @@ async function startQueuedNow(host: Host, item: QueueItem): Promise<void> {
   }
 }
 
-/** Remembers what a started plate will use, so the print's finish can offer the Spoolman subtraction. */
-async function rememberStartedUse(printer: PrinterInfo & { status?: PrinterStatus }, jobName: string): Promise<void> {
+/**
+ * Remembers what a started plate will use, so the print's finish can offer the Spoolman subtraction. `filamentG` is the
+ * sent slice's own: by the time a held start goes, another slice may be on screen.
+ */
+async function rememberStartedUse(printer: PrinterInfo & { status?: PrinterStatus }, jobName: string, filamentG: readonly number[]): Promise<void> {
   const s = get()
-  if (s.slice.status !== 'done' || !s.spools?.length) return
+  if (!s.spools?.length) return
   const { rememberUse, usesFor } = await import('../inventory/usage')
-  const uses = usesFor(s.slice.result.stats.filamentG, s.spools, s.spoolLinks, printer.status?.slots.map((x) => x.spoolmanId))
+  const uses = usesFor(filamentG, s.spools, s.spoolLinks, printer.status?.slots.map((x) => x.spoolmanId))
   rememberUse({ printerId: printer.id, jobName, uses })
 }
 

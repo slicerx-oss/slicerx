@@ -572,6 +572,30 @@ describe('round 15: the send paths after their waits', () => {
     expect(e.local).toEqual([true])
     resetGuard()
   })
+
+  it('a start the plate guard held remembers the filament of the plate that was sent, not of the slice on screen', async () => {
+    const { heldStart, resetGuard } = await import('../src/features/fleet/guard')
+    const { forgetPending, pendingUses } = await import('../src/inventory/usage')
+    resetGuard()
+    forgetPending('demo-1')
+    set({ spools: [{ id: 7, material: 'PLA', vendor: 'Acme', name: 'Red', color: '#f00', remainingG: 500, initialG: 1000 }], spoolLinks: { 1: 7 } } as never)
+    try {
+      const e = engine({ hub: true })
+      await slicePlate(e.host)
+      await sheet(e.host, DEMO, { start: true })
+      // Another slice shows by the time the person starts it from the Printers tab.
+      const shown = get().slice as unknown as { result: { stats: object } }
+      set({ slice: { ...shown, result: { ...shown.result, id: 'later', stats: { ...shown.result.stats, filamentG: [150] } } } } as never)
+      await heldStart('demo-1')!()
+      expect(e.local).toEqual([true])
+      await vi.waitFor(() => expect(pendingUses()).toHaveLength(1))
+      expect(pendingUses()[0]!.uses).toMatchObject([{ spoolId: 7, grams: 1 }])
+    } finally {
+      forgetPending('demo-1')
+      set({ spools: null, spoolLinks: {} } as never)
+      resetGuard()
+    }
+  })
 })
 
 describe('round 15: a stale slice and Export plate 3MF', () => {
