@@ -36,15 +36,17 @@ function madeAs(s: Step): { word: string; plain: boolean } {
 /**
  * For each part now, the step that made it, followed through the history with replay's own part numbers (cad-history
  * numbering.ts): a new body is placed as replay places it, and a turned-off step sets parts aside as replay does. A part
- * of the history's base, or one no step can be told for, is null.
+ * of the history's base, or one no step can be told for, is null. `works` is told of each step on a part, by its index, with
+ * what made that part and, for a boolean, the parts it takes in; it hears of the steps after a broken one too.
  */
-export function makers(d: Design): (Step | null)[] {
+export function makers(d: Design, works?: (step: number, made: (Step | null)[]) => void): (Step | null)[] {
   const none = () => d.parts.map(() => null)
   let at: Numbering<Step | null> = numbering(d.history.base.map(() => null))
   for (const [i, s] of d.history.steps.entries()) {
     // replay stops at a broken step, and every step after it is skipped
     const state = d.status[i]?.state
-    if (state === 'broken' || state === 'skipped') break
+    if (!works && (state === 'broken' || state === 'skipped')) break
+    if (s.part >= 0 && !makesBody(s.params)) works?.(i, [s.part, ...(s.params.op === 'boolean' && !s.suppressed ? s.params.with : [])].map((k) => at.parts[k] ?? null))
     if (s.suppressed) {
       at = turnedOff(s, at)
       continue
@@ -62,6 +64,27 @@ export function makers(d: Design): (Step | null)[] {
     at = on.after(out)
   }
   return at.parts.length === d.parts.length ? at.parts : none()
+}
+
+/**
+ * The steps that shape the parts step `step` (from 0) made, itself among them: every later step on those parts, and the
+ * steps behind each part a boolean took into them. Moved together, they build the same part in another place.
+ */
+export function shapedWith(d: Design, step: number): Set<number> {
+  const steps = d.history.steps
+  const works: [number, (Step | null)[]][] = []
+  makers(d, (i, made) => works.push([i, made]))
+  const out = new Set([step])
+  for (let more = true; more; ) {
+    more = false
+    for (const [i, [on, ...taken]] of works) {
+      if (out.has(i) || !on || !out.has(steps.indexOf(on))) continue
+      out.add(i)
+      for (const t of taken) if (t) out.add(steps.indexOf(t))
+      more = true
+    }
+  }
+  return out
 }
 
 type Box = { lo: number[]; hi: number[] }

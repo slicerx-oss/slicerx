@@ -14,7 +14,6 @@ import { z } from 'zod'
 import type { DesignHost, DesignCommit, Placed } from '@slicerx/cad-history'
 import { notClosedWords, partClosure, type Closure } from './closure'
 import { platedParts, roundTenth, sunkNote, sunkParts } from './sunk'
-import { movedStep } from './step-reshape'
 import { seatNew } from './seat'
 import { withArcDipNote } from './arc-dip'
 import { type LoftSection, withThinNote } from './section-width'
@@ -22,7 +21,7 @@ import { gapMm, gapSentence, nozzleOr } from './design-check'
 import { designStamp, fitFacts, fitLimits, fitVerdict, type FitProfile } from './fit-facts'
 import type { PlanRegistry } from './design-check'
 import { modelArg, vec3, type GeomCall } from './args'
-import { designArg, designSummary, featureArg, withFeature, faceAt, item, movedPaint, partAt, partsAt, pieceNameFor, pieceNameNote, replayChange, stepOut, type Design } from './design-tools'
+import { designArg, designSummary, featureArg, withFeature, faceAt, item, partAt, partsAt, pieceNameFor, pieceNameNote, raisedSteps, replayChange, stepOut, type Design } from './design-tools'
 import { ToolInputError } from './errors'
 import { mirroredAxis, mirroredConstraints, mirroredLoops, mirroredPlacement, mirroredPoints } from './sketch-mirror'
 import type { AppLinkCaller } from './app-route'
@@ -1094,19 +1093,11 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
           throw withAxes(e, k ? undefined : f)
         })
         // parts that stood on the body this raised are lifted onto its new top, at the steps that made them, with
-        // their paint; the answer says so
+        // every step on them; the answer says so
         const sunk = on >= 0 ? sunkParts(d, on, before) : []
         const liftable = sunk.filter((s) => s.step >= 0)
         if (liftable.length) {
-          const steps = d.history.steps.map((x, j) => {
-            const lift = liftable.find((s) => s.step === j)
-            if (lift) {
-              const moved = movedStep(x, [0, 0, lift.depthMm], d.transform)
-              return typeof moved === 'string' ? x : { ...x, params: moved }
-            }
-            const later = liftable.find((s) => j > s.step && x.part === s.part && x.params.op === 'paint')
-            return later && x.params.op === 'paint' ? { ...x, params: movedPaint(x.params, [0, 0, later.depthMm], d.transform) } : x
-          })
+          const steps = raisedSteps(d, liftable.map((s) => ({ step: s.step, mm: s.depthMm })))
           await replayChange(designs(), d, { ...d.history, steps })
         }
         const out = await seated(d, i.operation, n, pieceNamed(stepOut(d, verb), piece, i.name))

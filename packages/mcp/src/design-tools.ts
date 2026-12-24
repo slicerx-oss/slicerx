@@ -19,7 +19,7 @@ import { realMemoryNote, realSizeProblem, type RealEntry } from './plan-detail'
 import { meshStats } from './mesh'
 import { movedStep, sizedStep } from './step-reshape'
 import { carriedSteps, leanRow, tiltedStep, tiltInput, tiltProblem, type Leaning } from './step-tilt'
-import { FORMS_MAX, partForms } from './part-form'
+import { FORMS_MAX, partForms, shapedWith } from './part-form'
 import { bodyOf, sectionEdited, SHAPE_WORDS, stationRows } from './section-edit'
 import { withThinNote } from './section-width'
 import { onPlate, seatShift, seatWords, standingOn, supportArea, surfaceAt } from './section-follow'
@@ -238,6 +238,20 @@ export function movedPaint(p: PaintParams, world: [number, number, number], tran
   if (t.kind === 'seed') return { ...p, target: { ...t, point: [t.point[0] + world[0], t.point[1] + world[1], t.point[2] + world[2]] } }
   if (t.kind === 'direction' && t.pick && typeof t.pick === 'object') return { ...p, target: { ...t, pick: { nearest: [t.pick.nearest[0] + world[0], t.pick.nearest[1] + world[1], t.pick.nearest[2] + world[2]] } } }
   return p
+}
+
+/**
+ * The design's steps with whole parts raised, each named by the step that made it (from 0) and how far up, mm: the cuts,
+ * joins, rounds and paint laid on a part go with it.
+ */
+export function raisedSteps(d: HostDesign, raised: readonly { step: number; mm: number }[]): Step[] {
+  const parts = raised.map((r) => ({ mm: r.mm, steps: shapedWith(d, r.step) }))
+  return d.history.steps.map((x, j) => {
+    const r = parts.find((p) => p.steps.has(j))
+    if (!r) return x
+    const params = x.params.op === 'paint' ? movedPaint(x.params, [0, 0, r.mm], d.transform) : movedStep(x, [0, 0, r.mm], d.transform)
+    return typeof params === 'string' ? x : { ...x, params }
+  })
 }
 
 /** A paint step's target stretched along axis `a` as the part's span there went from `was` to `now`, from its low end. */
@@ -484,7 +498,7 @@ async function sectionFollow(host: DesignHost, d: HostDesign, k: number, edited:
     }
   }
   await replayChange(host, d, { ...d.history, steps })
-  // parts that stood on it, re-seated at the steps that made them, with their paint
+  // parts that stood on it, re-seated at the steps that made them, with every step on them
   let wholeAfter = onPlate(d.parts[body]!, d.transform)
   const shifts: { st: (typeof standing)[number]; dz: number; step: number }[] = []
   for (const st of standing) {
@@ -507,16 +521,7 @@ async function sectionFollow(host: DesignHost, d: HostDesign, k: number, edited:
   }
   const moving = shifts.filter((x) => x.dz !== 0)
   if (moving.length) {
-    const next = d.history.steps.map((x, j) => {
-      const own = moving.find((m) => m.step === j)
-      if (own) {
-        const m = movedStep(x, [0, 0, own.dz], d.transform)
-        return typeof m === 'string' ? x : { ...x, params: m }
-      }
-      const later = moving.find((m) => j > m.step && x.part === m.st.part && x.params.op === 'paint')
-      return later && x.params.op === 'paint' ? { ...x, params: movedPaint(x.params, [0, 0, later.dz], d.transform) } : x
-    })
-    await replayChange(host, d, { ...d.history, steps: next })
+    await replayChange(host, d, { ...d.history, steps: raisedSteps(d, moving.map((m) => ({ step: m.step, mm: m.dz }))) })
     wholeAfter = onPlate(d.parts[body]!, d.transform)
     for (const m of moving) moved.push(`${d.parts[m.st.part]?.name ?? 'a part'} ${m.dz > 0 ? 'up' : 'down'} ${r3(Math.abs(m.dz))} mm`)
   }
@@ -664,7 +669,7 @@ export function designTools(designs: DesignHost, files: DesignFiles, opts: Desig
 
   const edit = defineTool({
     name: 'design.edit_step',
-    version: '1.11.2',
+    version: '1.11.3',
     source: 'command',
     permission: 'slice',
     description:
