@@ -7,6 +7,7 @@ import { grantApproval, hashParams } from '@slicerx/contracts'
 import type { QueueItem } from '../queue/queue'
 import { clearProject } from '../project/new'
 import { isRecognizedScript } from '../project/script-recognition'
+import { showApproval } from './approval-slot'
 import { get, markStale, set, toast, type AppState, selectedIds, type PendingApproval, type ModelSource } from './store'
 
 
@@ -202,6 +203,9 @@ function gcodeName(plate: string): string {
 /** What Export and Print say when the slice on screen is from before the plate changed. */
 export const STALE_SLICE = 'The plate changed after this slice. Slice it again first.'
 
+/** When a card shown now can no longer be approved: 5 minutes from now. */
+const approvalExpiry = (): string => new Date(Date.now() + 5 * 60_000).toISOString()
+
 /**
  * One approval covering one or more host calls. Each action's hash is the
  * hash of the exact parameters the host will see (packages/contracts/src/pilot.ts).
@@ -225,15 +229,19 @@ export async function buildApproval(opts: {
     ...(opts.printerId ? { printerId: opts.printerId } : {}),
     paramsHash: await hashParams(opts.actions.map((a) => a.params)),
     actions,
-    expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+    expiresAt: approvalExpiry(),
   }
 }
 
-/** Shows the approval dialog and resolves with a token only after the user presses Approve. */
-export function askApproval(approvals: ApprovalHost, request: ApprovalRequest, extra: Pick<PendingApproval, 'checks' | 'confirm' | 'go'> = {}): Promise<ApprovalToken | null> {
+/**
+ * Shows the approval dialog, after the card already in it if there is one, and resolves with a token only after the user
+ * presses Approve. The time to answer runs from when the card shows.
+ */
+export function askApproval(approvals: ApprovalHost, asked: ApprovalRequest, extra: Pick<PendingApproval, 'checks' | 'confirm' | 'go'> = {}): Promise<ApprovalToken | null> {
   return new Promise((resolve, reject) => {
-    set({
-      approval: {
+    showApproval(() => {
+      const request = { ...asked, expiresAt: approvalExpiry() }
+      return {
         requests: [request],
         ...extra,
         approve: async () => {
@@ -254,7 +262,7 @@ export function askApproval(approvals: ApprovalHost, request: ApprovalRequest, e
             resolve(null)
           }
         },
-      },
+      }
     })
   })
 }

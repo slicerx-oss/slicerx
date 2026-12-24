@@ -50,6 +50,19 @@ describe('mimir printer calls go through the card', () => {
     expect(calls).toEqual(['upload a.gcode', 'start a.gcode'])
   })
 
+  it('waits for the card on screen to be answered, and never takes its place', async () => {
+    const { calls, guarded } = fake()
+    const open = { requests: [], approve: async () => set({ approval: null }), deny: async () => set({ approval: null }) }
+    set({ approval: open })
+    const res = guarded.resume('bay-2', 'tok' as never)
+    await new Promise((r) => setTimeout(r, 100))
+    expect(get().approval).toBe(open)
+    await open.approve()
+    await answer(true)
+    await res
+    expect(calls).toEqual(['resume bay-2'])
+  })
+
   it('a no on the card sends nothing', async () => {
     set({ approval: null })
     const { calls, guarded } = fake()

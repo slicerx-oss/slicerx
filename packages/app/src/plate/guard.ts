@@ -6,6 +6,7 @@
 // the person already ticked the bed and pressed Print on mimir's send card, its ledger entry for
 // that request, printer and file skips this card once, after the preflight runs again.
 import { developerModeRemedies, type ApprovalRequest, type FilamentSlot, type Host, type JobFile, type PrinterHost, type PrinterInfo, type RemoteFile, type SettingValue } from '@slicerx/contracts'
+import { showApproval } from '../state/approval-slot'
 import { get, set } from '../state/store'
 import { ASSISTANT_NAME } from '@slicerx/pilot/name'
 import { formatDuration } from '../lib/preview-stats'
@@ -14,20 +15,18 @@ import type { SendLedger } from './send-ledger'
 /** Shows the approval card as a confirmation. Resolves true only on Approve. */
 function confirmCard(request: ApprovalRequest, extra: { checks?: { errors: string[]; warnings: string[] }; confirm?: string; go?: string }): Promise<boolean> {
   return new Promise((resolve) => {
-    set({
-      approval: {
-        requests: [request],
-        ...extra,
-        approve: async () => {
-          set({ approval: null })
-          resolve(true)
-        },
-        deny: async () => {
-          set({ approval: null })
-          resolve(false)
-        },
+    showApproval(() => ({
+      requests: [request],
+      ...extra,
+      approve: async () => {
+        set({ approval: null })
+        resolve(true)
       },
-    })
+      deny: async () => {
+        set({ approval: null })
+        resolve(false)
+      },
+    }))
   })
 }
 
