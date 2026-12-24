@@ -7,6 +7,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hashParams, type ApprovalRequest, type Host, type JobFile, type RemoteFile } from '@slicerx/contracts'
 import { sha256Hex } from '../src/calibration/gcode'
 import { sendToPrinter, startQueued } from '../src/state/actions'
+import { boxMesh } from '../src/plate/mesh-ops'
 import { get, set } from '../src/state/store'
 
 const printer = { id: 'p1', name: 'Bay 1', vendor: 'Test', model: 'T1', plugin: 'demo', nozzleCount: 1 } as never
@@ -108,6 +109,21 @@ describe('send from the print sheet', () => {
     await done
     return await sha256Hex(await blob.arrayBuffer())
   }
+
+  it('checks only what prints: an object switched off past the bed does not refuse the send', async () => {
+    const h = hub()
+    const blob = new Blob([gcode])
+    const host = { ...h.host, slicer: { exportGcode: async () => ({ blob, bytes: blob.size }) } } as unknown as Host
+    const at = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 128, 0, 1]
+    const on = { id: 'on', name: 'on', handle: { id: 'on', parts: [] }, parts: [boxMesh(20, 20, 20)], colors: [], transform: at(128) }
+    set({ slice, plate: [on, { ...on, id: 'off', name: 'off', transform: at(400), printable: false }] as never })
+    const done = sendToPrinter(host, { id: 'p1', name: 'Bay 1', vendor: 'Bambu Lab', model: 'P1S', plugin: 'demo', nozzleCount: 1 } as never)
+    await vi.waitFor(() => expect(get().printSheet?.check).toBeTruthy(), { timeout: 45_000 })
+    const errors = get().printSheet!.check!.errors
+    get().printSheet!.resolve(null)
+    await done
+    expect(errors.filter((e) => e.includes('laid out past'))).toEqual([])
+  })
 
   it('binds the start to the hash of the bytes it uploaded', async () => {
     const h = hub()

@@ -50,6 +50,7 @@ async function preflightFor(printers: PrinterHost, printer: PrinterInfo, file: {
   const s = get()
   let pb: { min: [number, number, number]; max: [number, number, number] } | null = null
   for (const p of s.plate) {
+    if (p.printable === false) continue
     const b = bounds(p.parts, p.transform)
     if (!b) continue
     pb = pb ? { min: [0, 1, 2].map((i) => Math.min(pb!.min[i]!, b.min[i]!)) as [number, number, number], max: [0, 1, 2].map((i) => Math.max(pb!.max[i]!, b.max[i]!)) as [number, number, number] } : { min: [...b.min], max: [...b.max] }

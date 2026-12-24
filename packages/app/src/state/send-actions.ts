@@ -58,10 +58,11 @@ function connected(host: Host): { printers: PrinterHost; approvals: ApprovalHost
   return host.printers && host.approvals ? { printers: host.printers, approvals: host.approvals } : null
 }
 
-/** The plate's bounds in bed coordinates, for the preflight. */
+/** The bounds of what the plate prints, in bed coordinates, for the preflight. */
 function plateBoundsOf(st: AppState, bounds: (parts: PlateEntry['parts'], t: number[]) => { min: number[]; max: number[] } | null): { min: [number, number, number]; max: [number, number, number] } | null {
   let out: { min: [number, number, number]; max: [number, number, number] } | null = null
   for (const p of st.plate) {
+    if (p.printable === false) continue
     const b = bounds(p.parts, p.transform)
     if (!b) continue
     out = out ? { min: [0, 1, 2].map((i) => Math.min(out!.min[i]!, b.min[i]!)) as [number, number, number], max: [0, 1, 2].map((i) => Math.max(out!.max[i]!, b.max[i]!)) as [number, number, number] } : { min: [...b.min] as [number, number, number], max: [...b.max] as [number, number, number] }

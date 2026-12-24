@@ -2,7 +2,8 @@
 // Copyright (C) 2026 The SlicerX contributors
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { PrinterHost, PrinterInfo, PrinterStatus } from '@slicerx/contracts'
-import { guardedPrinters } from '../src/plate/guard'
+import { guardedPrinters, sendPreflight } from '../src/plate/guard'
+import { boxMesh } from '../src/plate/mesh-ops'
 import { get, set } from '../src/state/store'
 
 const info: PrinterInfo = { id: 'bay-2', name: 'Bay 2', vendor: 'Bambu Lab', model: 'P1S', plugin: 'bambu-lan', nozzleCount: 1 }
@@ -60,4 +61,16 @@ describe('mimir printer calls go through the card', () => {
     await expect(res).rejects.toThrow()
     expect(calls).toEqual([])
   })
+})
+
+it('the send check leaves out an object switched off for printing', async () => {
+  const at = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 128, 0, 1]
+  const on = { id: 'on', name: 'on', handle: { id: 'on', parts: [] }, parts: [boxMesh(20, 20, 20)], colors: [], transform: at(128) }
+  const off = { ...on, id: 'off', name: 'off', parts: [boxMesh(20, 20, 400)], transform: at(400) }
+  const printers = { list: async () => [info], status: async () => idle } as unknown as PrinterHost
+  const errors = async () => (await sendPreflight(printers, 'bay-2', { name: 'a.gcode', sha256: 'ab'.repeat(32) })).errors
+  set({ plate: [on, off] as never })
+  expect(await errors()).toHaveLength(2)
+  set({ plate: [on, { ...off, printable: false }] as never })
+  expect(await errors()).toEqual([])
 })
