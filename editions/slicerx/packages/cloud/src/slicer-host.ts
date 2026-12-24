@@ -263,6 +263,11 @@ export function createCloudSlicer(opts: CloudSlicerOptions): SlicerHost {
     async slice(req: SliceRequest, o: { onProgress?: (p: SliceProgress) => void; signal?: AbortSignal; local?: boolean } = {}): Promise<SliceResult> {
       // This slicer is the cloud: a slice asked for on this device is turned down before anything is asked or sent.
       if (o.local) throw noLocalEngine()
+      // Called off before the job is queued: nothing more is sent, so no cloud slice is used up.
+      const stopIfCanceled = () => {
+        if (o.signal?.aborted) throw new DOMException('Slice canceled', 'AbortError')
+      }
+      stopIfCanceled()
       // Every mesh the plate names: each object's own and its volumes'.
       const meshes: Record<string, Uint8Array> = {}
       const need = (id: string, what: string) => {
@@ -278,6 +283,7 @@ export function createCloudSlicer(opts: CloudSlicerOptions): SlicerHost {
       // Ask first, as the service expects: an account that is not invited, out of jobs or over its upload size
       // hears why before anything is uploaded.
       const access = unwrap(await opts.client.access())
+      stopIfCanceled()
       if (!access.invited) throw new Error('This account is not invited to cloud slicing yet. Slice on this device instead.')
       if (access.jobsToday >= access.jobsPerDay)
         throw new Error(`This account has used all ${access.jobsPerDay} cloud slices for the last 24 hours. Slice on this device instead.`)
@@ -297,6 +303,7 @@ export function createCloudSlicer(opts: CloudSlicerOptions): SlicerHost {
           hit = next
         }
         uploads[id] = await hit
+        stopIfCanceled()
       }
       const biggest = Object.values(uploads).reduce<PackedMesh | null>((a, b) => (!a || b.body.length > a.body.length ? b : a), null)
       if (biggest && biggest.body.length > access.maxUploadBytes)
@@ -308,7 +315,10 @@ export function createCloudSlicer(opts: CloudSlicerOptions): SlicerHost {
         options: cloudOptions(req.options),
       }
       const name = jobName(req.options)
-      const sent = await opts.client.slicePlate({ name, meshes: uploads, request })
+      const sent = await opts.client.slicePlate({ name, meshes: uploads, request }, o.signal)
+      // Called off while the job was being queued: it is there now, so cancel it.
+      if (o.signal?.aborted && sent.ok) void opts.client.cancelJob(sent.value.id)
+      stopIfCanceled()
       // A size or daily limit the service enforced: say what to do, as the checks above do.
       if (!sent.ok && sent.code === 'limit') throw new Error(`${sent.message.replace(/[^.!?]$/, '$&.')} Slice on this device instead.`)
       const submitted = unwrap(sent)

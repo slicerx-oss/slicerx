@@ -141,10 +141,13 @@ export interface CloudClient {
    */
   packMesh(bytes: Uint8Array | ArrayBuffer): Promise<PackedMesh>
   /** Uploads a mesh, gzip compressed where that is smaller, unless the service already has it; returns its SHA-256. */
-  uploadMesh(mesh: MeshData): Promise<CloudResult<string>>
+  uploadMesh(mesh: MeshData, signal?: AbortSignal): Promise<CloudResult<string>>
   submitJob(input: SubmitJobInput): Promise<CloudResult<CloudJob>>
-  /** Uploads the plate's meshes, then submits it. Object and volume `mesh` values are keys of `meshes`. */
-  slicePlate(input: PlateInput): Promise<CloudResult<CloudJob>>
+  /**
+   * Uploads the plate's meshes, then submits it. Object and volume `mesh` values are keys of `meshes`. Aborting `signal`
+   * ends the uploads and submits nothing; a submission already on its way still gives its job.
+   */
+  slicePlate(input: PlateInput, signal?: AbortSignal): Promise<CloudResult<CloudJob>>
   job(id: string): Promise<CloudResult<CloudJob>>
   jobs(limit?: number): Promise<CloudResult<CloudJob[]>>
   cancelJob(id: string): Promise<CloudResult<CloudJob>>
@@ -207,6 +210,9 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 
 /** What a 413 with no readable body says until the upload adds the model's size. */
 const TOO_LARGE = 'the upload is over the cloud upload limit'
+
+/** What a call ended by its caller's signal says. */
+const CANCELED = 'waiting was canceled'
 
 export function createCloudClient(opts: CloudClientOptions): CloudClient {
   const base = opts.baseUrl.replace(/\/+$/, '')
@@ -325,13 +331,14 @@ export function createCloudClient(opts: CloudClientOptions): CloudClient {
       return { sha256, size: mesh.length, body: mesh }
     },
 
-    async uploadMesh(data) {
+    async uploadMesh(data, signal) {
       const p = data instanceof Uint8Array || data instanceof ArrayBuffer ? await client.packMesh(data) : data
       const has = await client.hasMesh(p.sha256)
       if (!has.ok) return has
       if (has.value) return ok(p.sha256)
-      const up = await json(meshUpload, 'PUT', `/v1/meshes/${p.sha256}`, { body: p.body, encoding: p.encoding })
+      const up = await json(meshUpload, 'PUT', `/v1/meshes/${p.sha256}`, { body: p.body, encoding: p.encoding, signal })
       if (up.ok) return ok(up.value.sha256)
+      if (signal?.aborted) return up
       if (up.code === 'limit' && up.message === TOO_LARGE) return fail('limit', `This model is ${packedSize(p)}, over the cloud upload limit.`)
       // A body far over the limit can be cut off before the service answers.
       if (up.code === 'offline')
@@ -341,10 +348,11 @@ export function createCloudClient(opts: CloudClientOptions): CloudClient {
 
     submitJob: (input) => json(cloudJob, 'POST', '/v1/jobs', { json: input }),
 
-    async slicePlate({ meshes, request, ...rest }) {
+    async slicePlate({ meshes, request, ...rest }, signal) {
       const hashes: Record<string, string> = {}
       for (const [key, data] of Object.entries(meshes)) {
-        const up = await client.uploadMesh(data)
+        if (signal?.aborted) return fail('offline', CANCELED)
+        const up = await client.uploadMesh(data, signal)
         if (!up.ok) return up
         hashes[key] = up.value
       }
@@ -360,6 +368,7 @@ export function createCloudClient(opts: CloudClientOptions): CloudClient {
         }
         objects.push({ ...o, mesh: sha, ...(o.volumes ? { volumes } : {}) })
       }
+      if (signal?.aborted) return fail('offline', CANCELED)
       return client.submitJob({ ...rest, request: { ...request, plate: { ...request.plate, objects } } })
     },
 
@@ -372,7 +381,7 @@ export function createCloudClient(opts: CloudClientOptions): CloudClient {
     async waitForJob(id, w = {}) {
       const interval = w.intervalMs ?? 1000
       for (;;) {
-        if (w.signal?.aborted) return fail('offline', 'waiting was canceled')
+        if (w.signal?.aborted) return fail('offline', CANCELED)
         const res = await client.job(id)
         if (!res.ok) return res
         w.onUpdate?.(res.value)

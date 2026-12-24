@@ -217,6 +217,59 @@ describe('a cloud slice afterwards', () => {
   })
 })
 
+describe('a cloud slice called off', () => {
+  /** A slice whose first `method` call to a path starting with `path` waits: `held` settles when it is made, `release` lets it through. */
+  async function holding(method: string, path: string) {
+    const svc = mockCloudService()
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    let reached = () => {}
+    const held = new Promise<void>((r) => (reached = r))
+    const fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+      if (init.method === method && new URL(String(input)).pathname.startsWith(path)) {
+        reached()
+        await gate
+      }
+      return svc.fetch(input, init)
+    }) as typeof globalThis.fetch
+    const cloud = createCloudSlicer({ client: createCloudClient({ baseUrl: 'http://cloud.test', credential: () => 't', fetch }), local: fakeLocal().local, pollMs: 1 })
+    const h = await cloud.loadParts('Body', [part('Body')])
+    const abort = new AbortController()
+    const done = cloud.slice({ plate: plate([{ id: 'a', name: 'Body', mesh: h.id, transform: T }]), config: {} as never }, { signal: abort.signal })
+    return { svc, held, release, abort, done }
+  }
+  const posts = (svc: ReturnType<typeof mockCloudService>) => svc.calls.filter((c) => c.method === 'POST').map((c) => c.path)
+
+  it('queues no job when it is canceled while a model uploads', async () => {
+    const { svc, held, release, abort, done } = await holding('PUT', '/v1/meshes/')
+    await held
+    abort.abort()
+    release()
+    const err = await done.catch((e: unknown) => e)
+    expect(posts(svc)).toEqual([])
+    expect(err).toMatchObject({ name: 'AbortError' })
+  })
+
+  it('cancels the job when it is canceled while the job is being queued', async () => {
+    const { svc, held, release, abort, done } = await holding('POST', '/v1/jobs')
+    await held
+    abort.abort()
+    release()
+    const err = await done.catch((e: unknown) => e)
+    expect(posts(svc)).toEqual(['/v1/jobs', '/v1/jobs/00000000-0000-4000-8000-000000000001/cancel'])
+    expect(err).toMatchObject({ name: 'AbortError' })
+  })
+
+  it('asks the service nothing when it was canceled before it started', async () => {
+    const { svc, cloud } = setup()
+    const h = await cloud.loadParts('Body', [part('Body')])
+    const req: SliceRequest = { plate: plate([{ id: 'a', name: 'Body', mesh: h.id, transform: T }]), config: {} as never }
+    const err = await cloud.slice(req, { signal: AbortSignal.abort() }).catch((e: unknown) => e)
+    expect(svc.calls).toEqual([])
+    expect(err).toMatchObject({ name: 'AbortError' })
+  })
+})
+
 describe('what a cloud slice sends', () => {
   async function sent(options: SliceOptions, object: Partial<SliceRequest['plate']['objects'][number]> = {}, loadVolume = false) {
     const { svc, cloud } = setup()
