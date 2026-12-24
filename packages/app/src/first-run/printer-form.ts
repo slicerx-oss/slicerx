@@ -214,8 +214,10 @@ export function pickModel(form: PrinterForm, modelId: string): PrinterForm {
   const size = (NOZZLE_SIZES as readonly number[]).includes(model.defaultNozzle) ? model.defaultNozzle : null
   const nozzle: NozzleSpec = { size, other: size === null ? String(model.defaultNozzle) : '', type: 'brass' }
   const connection = model.connections[0] ?? 'export'
+  // The name and the docks came from the printer the form held before, so they go with it.
+  const { name: _name, toolDocks: _docks, ...rest } = form
   return {
-    ...form,
+    ...rest,
     modelId,
     nozzles: Array.from({ length: Math.max(1, model.nozzleCount) }, () => ({ ...nozzle })),
     nozzleUnsure: false,
@@ -227,10 +229,10 @@ export function pickModel(form: PrinterForm, modelId: string): PrinterForm {
   }
 }
 
-/** The form with the model the printer itself reported: still the same printer, so its connection and what was typed for it stay. */
+/** The form with the model the printer itself reported: still the same printer, so its name, docks and connection stay. */
 export function withReportedModel(form: PrinterForm, modelId: string): PrinterForm {
-  const { connection, fields, secretLengths } = form
-  return { ...pickModel(form, modelId), connection, fields, secretLengths }
+  const { connection, fields, secretLengths, name, toolDocks } = form
+  return { ...pickModel(form, modelId), connection, fields, secretLengths, ...(name !== undefined ? { name } : {}), ...(toolDocks ? { toolDocks } : {}) }
 }
 
 /** Connections offered for a printer set up by hand, by firmware, most likely first. */

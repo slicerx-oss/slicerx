@@ -28,7 +28,9 @@ import {
   filamentInput,
   filamentText,
   withHardware,
+  withReportedModel,
 } from '../src/first-run/printer-form'
+import { adoptFound } from '../src/first-run/printer-step'
 import { createHostSetup, handRecord, type TestStep } from '../src/first-run/setup-host'
 import { handSlots } from '../src/lib/hand-printers'
 import { appName } from '../src/edition'
@@ -48,6 +50,17 @@ describe('printer form', () => {
     expect(f.connection).toBe('bambu-lan')
     expect(bedOf(f)).toEqual({ widthMm: 256, depthMm: 256, heightMm: 256 })
     expect(unlocked(f)).toEqual({ model: true, nozzle: true, connection: true, test: true })
+  })
+
+  it('names a newly picked model itself, not after the printer the form held before', () => {
+    const found = adoptFound(EMPTY_FORM, { id: 's1', name: 'Workshop', family: 'bambu-lan', address: '192.168.1.52', model: 'P1S', serial: '01P00A000000000' })
+    expect(found).toMatchObject({ modelId: 'bambu-p1s', name: 'Workshop' })
+    const docks = withHardware(found, { toolDocks: [{ tool: 0 }, { tool: 1 }] })
+    const a1 = pickModel(docks, 'bambu-a1')
+    expect(a1.name).toBeUndefined()
+    expect(a1.toolDocks).toBeUndefined()
+    // Another model the printer itself reports is still that printer.
+    expect(withReportedModel(docks, 'bambu-x1-carbon')).toMatchObject({ modelId: 'bambu-x1-carbon', name: 'Workshop', toolDocks: docks.toolDocks })
   })
 
   it('sends brands without catalog models to hand setup with a firmware-based connection', () => {
