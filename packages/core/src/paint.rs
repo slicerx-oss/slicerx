@@ -368,7 +368,7 @@ impl Facets {
         self.len() == 0
     }
 
-    /// Each piece's corners in mm on the bed, with its filament.
+    /// Each piece's corners in mm on the bed, counterclockwise seen from outside, with its filament.
     pub(crate) fn iter(&self) -> impl Iterator<Item = ([[f64; 3]; 3], u8)> + '_ {
         let (mm, placed) = match self {
             Self::Mm(v) => (&v[..], None),
@@ -376,7 +376,7 @@ impl Facets {
         };
         mm.iter().copied().chain(placed.into_iter().flat_map(|(v, t)| {
             v.iter()
-                .map(move |f| (f.v.map(|p| crate::plate::PlateObject::apply_with(t, p)), f.state))
+                .map(move |f| (crate::plate::PlateObject::place_face(t, f.v), f.state))
         }))
     }
 

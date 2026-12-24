@@ -1927,11 +1927,12 @@ impl SliceSession {
                 } else {
                     crate::paint::Facets::of_part(&obj.mesh, part_index, |p| &p.paint, &obj.transform)
                 };
-                painted_supports.extend(
-                    part.support_paint
-                        .iter()
-                        .map(|f| (f.v.map(|p| obj.apply(p)), f.state)),
-                );
+                painted_supports.extend(part.support_paint.iter().map(|f| {
+                    (
+                        crate::plate::PlateObject::place_face(&obj.transform, f.v),
+                        f.state,
+                    )
+                }));
                 seam_faces.extend(part.seam_paint.iter().map(|f| crate::seam::SeamFace {
                     tri: f.v.map(|p| obj.apply(p)),
                     enforcer: f.state == 1,

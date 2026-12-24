@@ -84,6 +84,17 @@ impl PlateObject {
         Self::apply_with(&self.transform, p)
     }
 
+    /// A face's corners placed by `transform`, still counterclockwise seen from outside: a transform that mirrors
+    /// turns the order round, so two corners change places.
+    pub(crate) fn place_face(transform: &[f64; 16], face: [[f32; 3]; 3]) -> [[f64; 3]; 3] {
+        let mut v = face.map(|p| Self::apply_with(transform, p));
+        let [a, b, c, _, d, e, f, _, g, h, i, ..] = *transform;
+        if a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e) < 0.0 {
+            v.swap(1, 2);
+        }
+        v
+    }
+
     /// Applies a 4x4 column-major transform to a point, exactly on the engine's grid
     /// ([`crate::geom::SCALE`] steps): the turn and scale put the point on the grid, then the move adds whole grid
     /// steps. A point moved by a transform that differs only in its move lands the same number of steps away

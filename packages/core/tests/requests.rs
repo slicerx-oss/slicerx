@@ -4548,6 +4548,70 @@ fn painted_supports_ask_for_support_and_keep_it_out() {
     );
 }
 
+/// The Mirror command places an object with a mirrored transform and leaves its mesh as it is. The painted faces
+/// keep their outer side then: a painted top colors the top layers, a painted underside asks for support.
+#[test]
+fn a_mirrored_object_prints_its_painted_tops_and_supports_as_the_unmirrored_one() {
+    let run = |mesh: Mesh, scale: [f64; 3], move_z: f64, config: Value| -> String {
+        let mesh = Arc::new(mesh);
+        let [x, y, z] = scale;
+        let req: SliceRequest = serde_json::from_value(json!({
+            "plate": {"objects": [{"mesh": "p",
+                "transform": [x,0,0,0, 0,y,0,0, 0,0,z,0, 100,100,move_z,1]}]},
+            "config": config,
+        }))
+        .unwrap();
+        let r = common::run_request(&req, &move |_: &str| Ok(mesh.clone())).unwrap();
+        assert_valid(&r);
+        text(&r)
+    };
+    let (plain, along_x) = ([1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]);
+    let cfg = json!({"brim_width": 0});
+    let top = |scale: [f64; 3]| {
+        let g = run(painted_box(true), scale, 0.0, cfg.clone());
+        (
+            tool_xs(&g, 50, 1).len(),
+            tool_xs(&g, 47, 1).len(),
+            tool_xs(&g, 44, 1).len(),
+        )
+    };
+    let want = top(plain);
+    assert!(want.0 > 0 && want.1 > 0 && want.2 == 0, "{want:?}");
+    assert_eq!(top(along_x), want, "mirrored along x");
+    assert_eq!(
+        top([-1.0, -1.0, 1.0]),
+        want,
+        "mirrored twice, which is a half turn"
+    );
+    // Mirrored along z, the painted top is the underside and colors the bottom layers.
+    let g = run(painted_box(true), [1.0, 1.0, -1.0], 10.0, cfg);
+    assert!(!tool_xs(&g, 1, 1).is_empty() && tool_xs(&g, 50, 1).is_empty());
+
+    let mut painted = table();
+    let tri = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| sx_core::paint::PaintFacet {
+        v: [a, b, c],
+        state: 1,
+    };
+    painted.parts[2].support_paint = vec![
+        tri([10.0, 2.0, 10.0], [10.0, 18.0, 10.0], [30.0, 18.0, 10.0]),
+        tri([10.0, 2.0, 10.0], [30.0, 18.0, 10.0], [30.0, 2.0, 10.0]),
+    ];
+    let manual = json!({"enable_support": true, "support_type": "normal(manual)", "support_style": "snug", "brim_width": 0});
+    let support = |scale: [f64; 3]| {
+        features_by_layer(&run(painted.clone(), scale, 0.0, manual.clone()))
+            .iter()
+            .filter(|m| m.1.starts_with("Support"))
+            .count()
+    };
+    let want = support(plain);
+    assert!(want > 0);
+    let got = support(along_x);
+    assert!(
+        got * 10 > want * 9 && got * 9 < want * 10,
+        "{got} support moves mirrored, {want} not"
+    );
+}
+
 #[test]
 fn bottom_interface_layers_turn_the_support_that_rests_on_the_part_into_interface() {
     let mesh = Arc::new(Mesh {
