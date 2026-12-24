@@ -83,14 +83,17 @@ fn part_fan(line: &str, flavor: GcodeFlavor) -> Option<u8> {
 /// [`moves_from`] of a layer that starts with the fan off.
 #[cfg(test)]
 fn moves(layer: &str, z: f64) -> Vec<Move> {
-    moves_from(layer, z, GcodeFlavor::Marlin2, 0)
+    moves_from(layer, z, GcodeFlavor::Marlin2, 0, false)
 }
 
 /// The extruding moves of a layer in order, each with what happened since the one before. `fan` is the part fan's
-/// speed where the layer starts.
-fn moves_from(layer: &str, z: f64, flavor: GcodeFlavor, mut fan: u8) -> Vec<Move> {
+/// speed where the layer starts, and `absolute_e` says that it is written with absolute extruder distances (the mode
+/// line is in the file's start, not in the layer).
+fn moves_from(layer: &str, z: f64, flavor: GcodeFlavor, mut fan: u8, absolute_e: bool) -> Vec<Move> {
     let mut out: Vec<Move> = Vec::new();
-    let (mut e_last, mut relative) = (0.0f64, true);
+    let (mut e_last, mut relative) = (0.0f64, !absolute_e);
+    // G91 makes E relative too, whatever the extruder mode.
+    let mut all_relative = false;
     let (mut retract, mut lift) = (false, false);
     for (line_no, raw) in layer.lines().enumerate() {
         let text = raw.split(';').next().unwrap_or("").trim();
@@ -106,6 +109,8 @@ fn moves_from(layer: &str, z: f64, flavor: GcodeFlavor, mut fan: u8) -> Vec<Move
         let args = words.get(1..).unwrap_or(&[]);
         let line = u32::try_from(line_no).unwrap_or(u32::MAX);
         match cmd {
+            "G90" => all_relative = false,
+            "G91" => all_relative = true,
             "M82" => relative = false,
             "M83" => relative = true,
             "G92" => {
@@ -117,10 +122,8 @@ fn moves_from(layer: &str, z: f64, flavor: GcodeFlavor, mut fan: u8) -> Vec<Move
                 let e = word(args, 'E').and_then(|v| v.parse::<f64>().ok());
                 let x = word(args, 'X').and_then(|v| v.parse::<f64>().ok());
                 let y = word(args, 'Y').and_then(|v| v.parse::<f64>().ok());
-                let de = e.map(|v| if relative { v } else { v - e_last });
-                if let Some(v) = e {
-                    e_last = if relative { 0.0 } else { v };
-                }
+                let de = e.map(|v| if relative || all_relative { v } else { v - e_last });
+                e_last += de.unwrap_or(0.0);
                 if de.is_some_and(|d| d > 1e-9)
                     && let (Some(x), Some(y)) = (x, y)
                 {
@@ -210,7 +213,13 @@ fn blank(l: &LayerPaths) -> LayerExtras {
 
 fn layer_extras(l: &LayerPaths, out: &SliceOutput, base: &PrintConfig, text: &str, fan: u8) -> LayerExtras {
     let c = out.config_at(base, l.cfg);
-    let found = moves_from(text, f64::from(l.z), base.gcode_flavor, fan);
+    let found = moves_from(
+        text,
+        f64::from(l.z),
+        base.gcode_flavor,
+        fan,
+        crate::gcode::absolute_e_mode(c),
+    );
     let mut res = LayerExtras::default();
     let mut at = 0usize; // next move to place
     let mut matched_paths = 0usize;

@@ -1665,6 +1665,22 @@ fn segment_extras(b: &[u8]) -> Vec<(u8, u8, usize)> {
         .collect()
 }
 
+#[test]
+fn the_preview_marks_the_same_retractions_with_absolute_distances() {
+    let retractions = |relative: bool| {
+        let mut c = base_config();
+        c["use_relative_e_distances"] = json!(relative);
+        c["use_firmware_retraction"] = json!(false);
+        segment_extras(&four_posts(c).preview)
+            .iter()
+            .filter(|s| s.1 & sx_core::extras::FLAG_RETRACT != 0)
+            .count()
+    };
+    let relative = retractions(true);
+    assert!(relative > 20, "{relative}");
+    assert_eq!(retractions(false), relative);
+}
+
 /// The layer's fan line comes before its layer change marker; the preview gives it to the layer it was written for.
 #[test]
 fn the_preview_carries_the_layers_own_fan_speed() {
