@@ -73,7 +73,8 @@ impl PrinterConnector for OctoPrintConnector {
         // /api/version needs a valid key, so it doubles as the auth check.
         http::send(&cfg.id, inner.get("/api/version")).await?;
         // The printer's camera URLs point at the local network; through a tunnel there is none yet.
-        let cam = inner.tunnel.is_none() && inner.snapshot_url().await.is_some();
+        let cam = inner.tunnel.is_none()
+            && (inner.snapshot_url().await.is_some() || inner.webcam_stream_url().await.is_some());
         inner.camera.store(cam, Ordering::Relaxed);
         Ok(Box::new(OctoPrintSession { inner }))
     }
@@ -178,41 +179,31 @@ impl Inner {
     }
 
     async fn snapshot_url(&self) -> Option<String> {
-        let resp = http::send(self.id(), self.get("/api/settings")).await.ok()?;
-        let v = http::json(self.id(), resp).await.ok()?;
-        let cam = v.get("webcam")?;
-        if !cam.get("webcamEnabled").and_then(Value::as_bool).unwrap_or(true) {
-            return None;
-        }
-        let url = cam
-            .get("snapshotUrl")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())?;
-        if url.starts_with("http") {
-            http::same_host(url, &self.cfg.host).then(|| url.to_owned())
-        } else {
-            Some(format!(
-                "http://{}{}{}",
-                self.cfg.host,
-                if url.starts_with('/') { "" } else { "/" },
-                url
-            ))
-        }
+        self.webcam_url("snapshotUrl").await
     }
 
+    /// The MJPEG stream URL. OctoPrint also takes an HLS or WebRTC address here; those are not read.
     async fn webcam_stream_url(&self) -> Option<String> {
+        self.webcam_url("streamUrl")
+            .await
+            .filter(|u| !u.contains(".m3u8"))
+    }
+
+    /// A URL from the webcam settings, when it is on the server's own host. OctoPi's snapshot URL is
+    /// `127.0.0.1`, for OctoPrint's own use, so it gives none here.
+    async fn webcam_url(&self, key: &str) -> Option<String> {
         let resp = http::send(self.id(), self.get("/api/settings")).await.ok()?;
         let v = http::json(self.id(), resp).await.ok()?;
         let cam = v.get("webcam")?;
         if !cam.get("webcamEnabled").and_then(Value::as_bool).unwrap_or(true) {
             return None;
         }
-        let url = cam
-            .get("streamUrl")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())?;
+        let url = cam.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())?;
         if url.starts_with("http") {
             http::same_host(url, &self.cfg.host).then(|| url.to_owned())
+        } else if url.split(['/', '?']).next().is_some_and(|s| s.ends_with(':')) {
+            // Another scheme, such as `webrtc://`.
+            None
         } else {
             Some(format!(
                 "http://{}{}{}",

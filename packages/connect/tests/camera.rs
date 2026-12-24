@@ -7,14 +7,14 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Mocks, config, secrets};
+use common::{Mocks, config, paced_printer, secrets};
 use futures::StreamExt;
 use sx_connect::camera::{self, CameraFrame, FrameKind, FrameStream};
 use sx_connect::drivers::{
     BambuConnector, CrealityConnector, ElegooConnector, MoonrakerConnector, OctoPrintConnector,
     PrusaLinkConnector,
 };
-use sx_connect::{MemoryGate, PrinterConnector, PrinterSession};
+use sx_connect::{Capability, MemoryGate, PrinterConnector, PrinterSession};
 
 async fn take(s: &mut FrameStream, n: usize) -> Vec<CameraFrame> {
     let mut out = Vec::new();
@@ -51,6 +51,57 @@ async fn moonraker_streams_mjpeg() {
 async fn octoprint_streams_mjpeg() {
     let gate = Arc::new(MemoryGate::new());
     jpeg_case(&OctoPrintConnector::new(gate), "octoprint", "octoprint").await;
+}
+
+// OctoPi's snapshot URL names the server itself as 127.0.0.1, which says nothing to another computer. Its
+// stream URL still plays, and the hub takes the stills from it.
+#[tokio::test]
+async fn octoprint_shows_a_camera_whose_snapshot_url_is_its_own_loopback() {
+    let gate = Arc::new(MemoryGate::new());
+    let mocks = Mocks::start("octoprint", &["--camera"]).await;
+    let camera = mocks.port("octoprint");
+    let settings = |stream: String| {
+        serde_json::json!({ "webcam": {
+            "webcamEnabled": true,
+            "streamUrl": stream,
+            "snapshotUrl": "http://127.0.0.1:8080/?action=snapshot",
+        } })
+        .to_string()
+    };
+    let connect = async |stream: String| {
+        let body = settings(stream);
+        let (port, _) = paced_printer(move |_| vec![(Duration::ZERO, body.clone())]).await;
+        let mut cfg = config("bay-x", "octoprint", port);
+        cfg.host = "localhost".to_owned();
+        OctoPrintConnector::new(gate.clone())
+            .connect(&cfg, &secrets(&[]))
+            .await
+            .unwrap()
+    };
+    let session = connect(format!("http://localhost:{camera}/webcam/stream")).await;
+    assert!(session.capabilities().contains(&Capability::Camera));
+    let mut s = session.stream().await.unwrap().expect("a stream");
+    assert!(take(&mut s, 2).await.iter().all(is_jpeg));
+    assert!(session.snapshot().await.unwrap().is_none());
+
+    // A relative stream URL is on the server, whatever its query holds.
+    for relative in [
+        "/webcam/?action=stream",
+        "/api/stream.mjpeg?src=rtsp://localhost/cam",
+    ] {
+        let session = connect(relative.to_owned()).await;
+        assert!(session.capabilities().contains(&Capability::Camera), "{relative}");
+    }
+
+    // An HLS or WebRTC address is no MJPEG stream, and a stream on another machine is never opened.
+    for other in [
+        format!("http://localhost:{camera}/hls/stream.m3u8"),
+        "webrtc://localhost/stream".to_owned(),
+        "http://192.168.1.77/webcam/?action=stream".to_owned(),
+    ] {
+        let session = connect(other).await;
+        assert!(!session.capabilities().contains(&Capability::Camera));
+    }
 }
 
 #[tokio::test]
