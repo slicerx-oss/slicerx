@@ -14932,6 +14932,8 @@ fn split_by_feature(work: ToolWork, t: FeatureTools) -> Vec<ToolWork> {
         bridge_flat_flow: work.bridge_flat_flow,
         internal_bridge_width: work.internal_bridge_width,
         internal_bridge_ratio: work.internal_bridge_ratio,
+        fuzzy_paint: work.fuzzy_paint.clone(),
+        quality: work.quality.clone(),
         ..ToolWork::default()
     };
     let mut out: Vec<ToolWork> = Vec::new();
@@ -15032,8 +15034,24 @@ fn split_by_feature(work: ToolWork, t: FeatureTools) -> Vec<ToolWork> {
         region_narrow,
         region_sparse,
         region_top,
+        wave_paths,
+        wave_flow,
+        wave_speed,
+        extra_perimeters,
+        extra_width,
+        extra_flow,
+        joins,
         ..
     } = work;
+    // The extra loops over an overhang lie inside the walls, so they print with the inner walls' filament.
+    if !extra_perimeters.is_empty() {
+        let k = at(&mut out, t.inner);
+        if let Some(w) = out.get_mut(k) {
+            w.extra_perimeters = extra_perimeters;
+            w.extra_width = extra_width;
+            w.extra_flow = extra_flow;
+        }
+    }
     if !(sparse.is_empty() && sparse_paths.is_empty() && sparse_alt.is_empty() && sparse_thick.is_empty()) {
         let k = at(&mut out, t.sparse);
         if let Some(w) = out.get_mut(k) {
@@ -15063,6 +15081,7 @@ fn split_by_feature(work: ToolWork, t: FeatureTools) -> Vec<ToolWork> {
         && internal_bridge_paths.is_empty()
         && bridge.is_empty()
         && bridge_paths.is_empty()
+        && wave_paths.is_empty()
         && gap_shell.is_empty())
     {
         let k = at(&mut out, t.solid);
@@ -15113,6 +15132,9 @@ fn split_by_feature(work: ToolWork, t: FeatureTools) -> Vec<ToolWork> {
             w.internal_bridge_paths.extend(internal_bridge_paths);
             w.bridge.extend(bridge);
             w.bridge_paths.extend(bridge_paths);
+            w.wave_paths = wave_paths;
+            w.wave_flow = wave_flow;
+            w.wave_speed = wave_speed;
         }
     }
     if !(top.is_empty() && gap_top.is_empty()) {
@@ -15123,6 +15145,10 @@ fn split_by_feature(work: ToolWork, t: FeatureTools) -> Vec<ToolWork> {
             w.region_top.extend(region_top);
             w.gap_top.extend(gap_top);
         }
+    }
+    // The plate reads the joins of a layer together, whichever work brings them.
+    if let Some(w) = out.first_mut() {
+        w.joins = joins;
     }
     out
 }
@@ -17798,5 +17824,55 @@ mod color_band_tests {
         );
         let (kept, _) = kept.expect("the plan reaches the top as the given tops did");
         assert_eq!(kept.count(), 5);
+    }
+}
+
+#[cfg(test)]
+mod feature_split_tests {
+    use super::{FeatureTools, IntPoint, ToolWork, split_by_feature};
+    use crate::geom::Point;
+
+    /// Everything a region's work holds beside its islands and lines goes to one of the filaments it is split into:
+    /// the extra loops to the inner walls', the wave rings to the bridges', the joins to the layer once.
+    #[test]
+    fn a_split_work_keeps_its_extra_loops_waves_and_joins() {
+        let at = |x: f64| Point::from_mm(x, 0.0);
+        let work = ToolWork {
+            tool: 1,
+            extra_perimeters: vec![vec![IntPoint::new(0, 0), IntPoint::new(10, 0)]],
+            extra_width: 0.5,
+            extra_flow: 0.9,
+            wave_paths: vec![vec![at(0.0), at(1.0)]],
+            wave_flow: 0.1,
+            wave_speed: 3.0,
+            top: vec![[at(0.0), at(2.0)]],
+            joins: vec![[at(2.0), at(3.0)]],
+            ..ToolWork::default()
+        };
+        let tools = FeatureTools {
+            outer: 1,
+            inner: 2,
+            sparse: 1,
+            solid: 3,
+            top: 4,
+            bottom: 1,
+        };
+        let out = split_by_feature(work, tools);
+        let of = |tool: u8| {
+            out.iter()
+                .find(|w| w.tool == tool)
+                .expect("a work of the filament")
+        };
+        assert_eq!(out.len(), 3);
+        assert_eq!(
+            (of(2).extra_perimeters.len(), of(2).extra_width, of(2).extra_flow),
+            (1, 0.5, 0.9)
+        );
+        assert_eq!(
+            (of(3).wave_paths.len(), of(3).wave_flow, of(3).wave_speed),
+            (1, 0.1, 3.0)
+        );
+        assert_eq!(of(4).top.len(), 1);
+        assert_eq!(out.iter().map(|w| w.joins.len()).sum::<usize>(), 1);
     }
 }

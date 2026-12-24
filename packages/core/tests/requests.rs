@@ -6752,6 +6752,113 @@ fn wave_overhangs_print_rings_growing_from_the_supported_edge() {
     assert_ne!(g.len(), plain.len());
 }
 
+/// A feature on a filament of its own splits a region's work by filament; what the region prints beside its lines
+/// and walls goes with them: the rings and extra loops that replace a bridge or infill, the fuzzy paint and the
+/// overhang speeds.
+#[test]
+fn a_feature_filament_keeps_overhang_loops_waves_fuzzy_paint_and_overhang_speeds() {
+    let run = |mesh: &Arc<Mesh>, lean: f64, own: bool, extra: Value| -> String {
+        let mut cfg = json!({
+            "brim_width": 0, "skirt_loops": 0, "enable_prime_tower": false, "slow_down_for_layer_cooling": false,
+            "nozzle_temperature": [220, 220], "filament_diameter": [1.75, 1.75],
+            "filament_colour": ["#ff0000", "#00ff00"],
+        });
+        let c = cfg.as_object_mut().unwrap();
+        c.extend(extra.as_object().unwrap().clone());
+        if own {
+            c.insert("sparse_infill_filament_id".into(), json!(2));
+        }
+        let req: SliceRequest = serde_json::from_value(json!({
+            "plate": {"objects": [{"mesh": "m", "transform": [1,0,0,0, 0,1,0,0, lean,0,1,0, 100,100,0,1]}]},
+            "config": cfg,
+        }))
+        .unwrap();
+        let m = mesh.clone();
+        let r = common::run_request(&req, &move |_: &str| Ok(m.clone())).unwrap();
+        assert_valid(&r);
+        text(&r)
+    };
+    let count = |g: &str, feature: &str, z: f64| {
+        features_by_layer(g)
+            .iter()
+            .filter(|m| m.1 == feature && (m.0 - z).abs() < 1e-6)
+            .count()
+    };
+    let mut lost = Vec::new();
+    let mut same = |mesh: &Arc<Mesh>, extra: Value, feature: &str, z: f64| {
+        let one = count(&run(mesh, 0.0, false, extra.clone()), feature, z);
+        let own = count(&run(mesh, 0.0, true, extra.clone()), feature, z);
+        assert!(one > 0, "{extra}: no {feature} at z {z}");
+        if own != one {
+            lost.push(format!("{extra}: {own} {feature} moves, not {one}"));
+        }
+    };
+    let slab = Arc::new(Mesh {
+        name: "slab".into(),
+        parts: vec![
+            cuboid([0.0, 8.0], [0.0, 10.0], [0.0, 5.0], "pillar"),
+            cuboid([0.0, 24.0], [0.0, 10.0], [5.0, 7.0], "slab"),
+        ],
+        ..Mesh::default()
+    });
+    let mut block = cuboid([0.0, 20.0], [0.0, 20.0], [0.0, 10.0], "block");
+    block.fuzzy_paint = block.triangles[6..8]
+        .iter()
+        .map(|t| sx_core::paint::PaintFacet {
+            v: t.map(|i| block.positions[i as usize]),
+            state: 1,
+        })
+        .collect();
+    let block = Arc::new(Mesh {
+        name: "block".into(),
+        parts: vec![block],
+        ..Mesh::default()
+    });
+    same(
+        &Arc::new(table()),
+        json!({"wave_overhangs": true}),
+        "Bridge",
+        10.2,
+    );
+    same(
+        &slab,
+        json!({"extra_perimeters_on_overhangs": true}),
+        "Overhang wall",
+        5.2,
+    );
+    same(&block, json!({"fuzzy_skin": "none"}), "Outer wall", 4.0);
+    // The block leaning 0.12 mm a layer: its walls slow down over the edge below.
+    let feeds = |own: bool| -> std::collections::BTreeSet<String> {
+        let g = run(
+            &block,
+            0.6,
+            own,
+            json!({
+                "outer_wall_speed": 100, "enable_overhang_speed": true, "overhang_1_4_speed": "60",
+                "overhang_2_4_speed": "40", "overhang_3_4_speed": "20", "overhang_4_4_speed": "10",
+            }),
+        );
+        let layer = g.split(sx_core::extras::layer_mark(&g)).nth(20).unwrap();
+        let mut on = false;
+        let mut out = std::collections::BTreeSet::new();
+        for l in layer.lines() {
+            if let Some(t) = l.strip_prefix(";TYPE:") {
+                on = t == "Outer wall";
+            } else if on && let Some(f) = l.strip_prefix("G1 F") {
+                out.insert(f.to_owned());
+            }
+        }
+        out
+    };
+    let one = feeds(false);
+    assert!(one.len() > 1, "the leaning walls slow down: {one:?}");
+    let own = feeds(true);
+    if own != one {
+        lost.push(format!("outer wall feeds {own:?}, not {one:?}"));
+    }
+    assert!(lost.is_empty(), "with the infill on its own filament: {lost:#?}");
+}
+
 #[test]
 fn athena_walls_keep_one_width_and_take_the_overlap_setting() {
     let walls = |config: Value| -> (Vec<String>, f64) {
