@@ -33,10 +33,10 @@ const pocket = () =>
     account: { session: async () => null, onSessionChange: () => () => undefined },
   }) as unknown as PocketHost
 
-function fakeConn(approvals: ApprovalView[] = []) {
+function fakeConn(approvals: ApprovalView[] = [], via: 'lan' | 'relay' = 'lan') {
   const closes = new Set<() => void>()
   const conn = {
-    via: 'lan',
+    via,
     info: { identity: { name: 'Studio Mac' }, slicing: [], rights: { request: true, approve: true, introduce: false } },
     onClose: (cb: () => void) => closes.add(cb),
     on: () => () => undefined,
@@ -47,7 +47,7 @@ function fakeConn(approvals: ApprovalView[] = []) {
   return { conn: conn as unknown as HostConnection & typeof conn, drop: () => closes.forEach((cb) => cb()) }
 }
 
-const view = (id: string) => ({ request: { id }, source: 'pilot' }) as unknown as ApprovalView
+const view = (id: string, action = 'printer.start') => ({ request: { id, actions: [{ action }] }, source: 'pilot' }) as unknown as ApprovalView
 const settle = () => jest.advanceTimersByTimeAsync(0)
 
 let appState: ((s: string) => void) | undefined
@@ -138,4 +138,40 @@ it('opens a new relay connection once the socket of the last one closed', async 
   } finally {
     globalThis.WebSocket = RealSocket
   }
+})
+
+it('shows a request raised before the phone connected, once', async () => {
+  const first = fakeConn([view('r-1')])
+  const second = fakeConn([view('r-1'), view('r-2')])
+  mockConnect.mockResolvedValueOnce(first.conn).mockResolvedValue(second.conn)
+  const svc = await pairService(pocket())
+  const got: ComputerApproval[] = []
+  svc.onApproval((a) => got.push(a))
+  await settle()
+  expect(got.map((a) => a.view.request.id)).toEqual(['r-1'])
+  first.drop()
+  await svc.refresh()
+  await settle()
+  expect(got.map((a) => a.view.request.id)).toEqual(['r-1', 'r-2'])
+  // The first card is still on screen: its answer goes over the connection the phone has now.
+  await got[0]?.decide('approve')
+  expect(second.conn.approve).toHaveBeenCalledTimes(1)
+  expect(first.conn.approve).not.toHaveBeenCalled()
+})
+
+it('a card that came at home does not approve a start over the relay, but still denies it and still stops a print', async () => {
+  const home = fakeConn([view('start'), view('stop', 'printer.cancel')])
+  const away = fakeConn([], 'relay')
+  mockConnect.mockResolvedValueOnce(home.conn).mockResolvedValue(away.conn)
+  const svc = await pairService(pocket())
+  const got: ComputerApproval[] = []
+  svc.onApproval((a) => got.push(a))
+  await settle()
+  home.drop()
+  await expect(got[0]?.decide('approve')).rejects.toThrow('Approve this at home')
+  expect(away.conn.approve).not.toHaveBeenCalled()
+  await got[0]?.decide('deny')
+  expect(away.conn.deny).toHaveBeenCalledTimes(1)
+  await got[1]?.decide('approve')
+  expect(away.conn.approve).toHaveBeenCalledTimes(1)
 })

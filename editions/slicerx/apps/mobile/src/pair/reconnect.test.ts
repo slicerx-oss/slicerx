@@ -15,7 +15,7 @@ const drops: (() => void)[] = []
 const open = () => {
   const cbs: (() => void)[] = []
   drops.push(() => cbs.forEach((cb) => cb()))
-  return Promise.resolve({ info: { identity: { name: 'Studio Mac' }, rights: mockHost.rights, slicing: ['host'] }, on: jest.fn(), onClose: (cb: () => void) => cbs.push(cb) })
+  return Promise.resolve({ info: { identity: { name: 'Studio Mac' }, rights: mockHost.rights, slicing: ['host'] }, on: jest.fn(), approvals: () => Promise.resolve([]), onClose: (cb: () => void) => cbs.push(cb) })
 }
 const pocket = () =>
   ({

@@ -23,6 +23,7 @@ import {
 import Constants from 'expo-constants'
 import * as ExpoCrypto from 'expo-crypto'
 import { Alert, AppState, Platform } from 'react-native'
+import { relayBlock } from '../data/verified-card'
 import { hookQuestions, type ComputerQuestion } from './questions'
 import type { PocketHost } from '../host'
 import { secureIdentityStore, securePairingStore } from './storage'
@@ -158,6 +159,8 @@ async function createService(pocket: PocketHost): Promise<PairService> {
   const changed = new Set<() => void>()
   const approvalCbs = new Set<(a: ComputerApproval) => void>()
   const resolvedCbs = new Set<(r: ComputerResolved) => void>()
+  /** Requests already handed to the screens, so a reconnect does not bring back a card the person closed. */
+  const raised = new Set<string>()
   const questionCbs = new Set<(q: ComputerQuestion) => void>()
   const tellQuestion = (q: ComputerQuestion) => {
     for (const cb of [...questionCbs]) cb(q)
@@ -185,7 +188,8 @@ async function createService(pocket: PocketHost): Promise<PairService> {
           void reload().then(retryLater)
         })
         hookQuestions(conn, pairingId, tellQuestion)
-        conn.on('approval.request', async (view) => {
+        const raise = async (view: ApprovalView) => {
+          raised.add(view.request.id)
           // Requests the printer adapter raised for this phone are answered by the adapter itself.
           if (await printerHosts.get(pairingId)?.ownsSettled(view.request.id)) return
           const a: ComputerApproval = {
@@ -193,11 +197,29 @@ async function createService(pocket: PocketHost): Promise<PairService> {
             hostName: conn.info.identity.name,
             view,
             via: conn.via,
-            decide: (d, o) => (d === 'approve' ? conn.approve(view, { bedClear: o?.bedClear === true }) : conn.deny(view)),
-            ...(conn.info.remoteStart ? { checkPlate: (printerId: string) => conn.plateCheck(printerId) } : {}),
+            // A card can outlive the connection it came over, so its answer goes over the one there is by then.
+            decide: async (d, o) => {
+              const now = await connection(pairingId)
+              // The card's own away-from-home rule was read on the way it came; the way there now can be the relay.
+              const blocked = d === 'approve' ? relayBlock(view.request, now.via, view.remoteStart) : undefined
+              if (blocked) throw new Error(blocked)
+              await (d === 'approve' ? now.approve(view, { bedClear: o?.bedClear === true }) : now.deny(view))
+            },
+            ...(conn.info.remoteStart ? { checkPlate: async (printerId: string) => (await connection(pairingId)).plateCheck(printerId) } : {}),
           }
           for (const cb of [...approvalCbs]) cb(a)
-        })
+        }
+        conn.on('approval.request', raise)
+        // The computer announces only new requests. One raised before this connection, such as the one a push
+        // announced, is in its list.
+        if (conn.info.rights.approve) {
+          conn.approvals().then(
+            (views) => {
+              for (const v of views) if (!raised.has(v.request.id)) void raise(v)
+            },
+            () => undefined,
+          )
+        }
         conn.on('approval.resolved', (r) => {
           for (const cb of [...resolvedCbs]) cb({ pairingId, ...r })
         })
