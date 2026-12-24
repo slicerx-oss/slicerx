@@ -1094,15 +1094,27 @@ fn host_port(url: &str) -> Option<(String, u16)> {
     }
 }
 
-async fn connect_plain(url: &str) -> Result<WebSocketStream<TcpStream>, String> {
-    let (host, port) = host_port(url).ok_or("bad relay URL")?;
-    let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((host.as_str(), port)))
+/// How long each step of reaching the relay may take: the connection, TLS and the upgrade.
+const RELAY_WAIT: Duration = Duration::from_secs(10);
+
+/// One step of reaching the relay. A relay that goes silent in the middle of it fails the attempt, so
+/// `run` tries again.
+async fn relay_step<T, E: std::fmt::Display>(step: impl Future<Output = Result<T, E>>) -> Result<T, String> {
+    tokio::time::timeout(RELAY_WAIT, step)
         .await
         .map_err(|_| "relay timed out".to_owned())?
-        .map_err(|e| e.to_string())?;
-    let (ws, _) = tokio_tungstenite::client_async_with_config(url, tcp, Some(ws_config()))
-        .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
+
+async fn connect_plain(url: &str) -> Result<WebSocketStream<TcpStream>, String> {
+    let (host, port) = host_port(url).ok_or("bad relay URL")?;
+    let tcp = relay_step(TcpStream::connect((host.as_str(), port))).await?;
+    let (ws, _) = relay_step(tokio_tungstenite::client_async_with_config(
+        url,
+        tcp,
+        Some(ws_config()),
+    ))
+    .await?;
     Ok(ws)
 }
 
@@ -1118,17 +1130,14 @@ async fn connect_tls(
         .map_err(|e| e.to_string())?
         .with_no_client_auth();
     let name = rustls::pki_types::ServerName::try_from(host.clone()).map_err(|e| e.to_string())?;
-    let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((host.as_str(), port)))
-        .await
-        .map_err(|_| "relay timed out".to_owned())?
-        .map_err(|e| e.to_string())?;
-    let stream = tokio_rustls::TlsConnector::from(Arc::new(tls))
-        .connect(name, tcp)
-        .await
-        .map_err(|e| e.to_string())?;
-    let (ws, _) = tokio_tungstenite::client_async_with_config(url, stream, Some(ws_config()))
-        .await
-        .map_err(|e| e.to_string())?;
+    let tcp = relay_step(TcpStream::connect((host.as_str(), port))).await?;
+    let stream = relay_step(tokio_rustls::TlsConnector::from(Arc::new(tls)).connect(name, tcp)).await?;
+    let (ws, _) = relay_step(tokio_tungstenite::client_async_with_config(
+        url,
+        stream,
+        Some(ws_config()),
+    ))
+    .await?;
     Ok(ws)
 }
 

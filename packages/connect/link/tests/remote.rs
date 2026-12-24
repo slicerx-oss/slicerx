@@ -401,6 +401,26 @@ async fn a_paired_phone_reaches_the_hub_through_the_relay() {
 }
 
 #[tokio::test]
+async fn a_relay_that_never_answers_the_handshake_is_tried_again() {
+    let link = hub_in(None).await;
+    let mut app = paired(&link, CODE).await;
+    // Takes connections and never answers one.
+    let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/v1", relay.local_addr().unwrap());
+    let r = call(
+        &mut app,
+        2,
+        "remote.configure",
+        json!({ "enabled": true, "relay": url, "host": identity(1, "Studio Mac"), "hostDh": ps::b64(&HOST_DH) }),
+    )
+    .await;
+    assert_eq!(r["result"]["enabled"], true, "{r}");
+    let _first = relay.accept().await.unwrap();
+    let second = tokio::time::timeout(Duration::from_secs(20), relay.accept()).await;
+    assert!(second.is_ok(), "the hub still waits on the first connection");
+}
+
+#[tokio::test]
 async fn agents_never_get_the_approve_right_or_the_remote_settings() {
     let mut s = setup().await;
     let key: [u8; 32] = rand_bytes();
