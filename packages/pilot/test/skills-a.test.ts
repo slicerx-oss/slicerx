@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runScenario } from '../evals/runner'
 import { evalKb } from '../evals/harness'
 import { FUNCTION_SCENARIOS, SCENARIOS } from '../evals/skills/a'
@@ -14,7 +14,8 @@ import { needsPerson } from '../skills/fleet_overview/index'
 import { fitsVolume } from '../skills/printer_match/index'
 import { planSchedule, type PlanPlate, type PlanPrinter } from '../skills/schedule/index'
 import { checkSpoolFit, fitVerdict, swapLayer, type FitResult } from '../skills/spool_fit/index'
-import type { ToolContext } from '../src/tool'
+import { createEstimate } from '../skills/estimate/index'
+import { localDay, type ToolContext } from '../src/tool'
 
 const kb = evalKb()
 const intent = (id: string) => kb.get('intent', id)
@@ -160,6 +161,18 @@ describe('spool fit', () => {
     const r = await fit(1)
     expect(r.advice).toEqual(['Load a fuller spool before printing'])
     expect(r.advice.join(' ')).not.toMatch(/layer 0/)
+  })
+})
+
+describe('estimate', () => {
+  afterEach(() => void vi.useRealTimers())
+
+  it('starts now when no start is given, so a deadline sooner than the print is late', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-11-20T23:00:00Z'), toFake: ['Date'] })
+    const shared = { machineRates: new Map(), slices: new Map([[1, { plate: 1, result: { stats: { timeS: 36000, filamentG: [100], cost: 2 } } }]]) } as never
+    const ctx = { kb, context: {}, today: localDay(Date.now()), host: {} } as unknown as ToolContext
+    const out = await createEstimate(shared).run({ deadline: '2026-11-21T06:00:00Z' }, ctx)
+    expect(out.output).toMatchObject({ finishesAt: '2026-11-21T09:00:00.000Z', onTime: false })
   })
 })
 
