@@ -24,6 +24,7 @@ import { colorName } from '../../filament/rail'
 import { useHost } from '../../host'
 import { useFleet, type FleetRow } from '../../lib/queries'
 import { formatDuration } from '../../lib/preview-stats'
+import { allPlates } from '../../plate/all-plates'
 import { BED_CLEAR, sendPreflight, type SendCheck } from '../../plate/guard'
 import { sendLedger } from '../../plate/send-ledger'
 import { useApp } from '../../state/store'
@@ -183,8 +184,11 @@ function SendCardView({ request, resolution, actionable, onApprove, onCancel, ru
   // the slice's plate as it is now, as the slice card reads it: the run the card was drawn with may be older than an edit
   const fingerprintNow = useApp((s) => plateFingerprint(s, run?.slice?.plate ?? 1))
   const plate = useApp((s) => plateName(s.plates, run?.slice?.plate ?? 1))
-  // the part by its own name when it is alone on the plate, else the plate's
-  const part = useApp((s) => (s.plate.length === 1 ? s.plate[0]!.name.trim() || null : null)) ?? plate
+  // the part by its own name when it is alone on the sliced plate, else the plate's
+  const part = useApp((s) => {
+    const on = allPlates(s)[(run?.slice?.plate ?? 1) - 1]?.objects ?? []
+    return on.length === 1 ? on[0]!.name.trim() || null : null
+  }) ?? plate
   // what a reading must be made for to count: the card as it is in this render, so the render that ticks the bed or
   // picks a spool already reads the last one as old
   const readingFor = `${live}:${bed}:${pick ?? ''}:${printersRev(host.printers)}:${request.id}:${file?.sha256 ?? ''}`

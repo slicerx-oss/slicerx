@@ -14,6 +14,7 @@ import type { ApprovalCardProps } from '@slicerx/pilot/ui'
 import { refusal } from '../src/agent-bridge/dom'
 import { HostContext } from '../src/host'
 import { boxMesh } from '../src/plate/mesh-ops'
+import { switchPlate } from '../src/plate/plates'
 import { sendLedger } from '../src/plate/send-ledger'
 import { compose } from '../src/plate/transform'
 import { get, set, type PlateEntry } from '../src/state/store'
@@ -180,6 +181,22 @@ describe('the send card', () => {
     expect(screen.getByTestId('mimir-send-cancel').classList.contains('send-rec-gone')).toBe(false)
     expect(screen.getByTestId('mimir-send-status').textContent).toMatch(/^Pick a spool and tick the bed check to print\. Expires in /)
     expect(slide().getAttribute('data-state')).toBe('off')
+  })
+
+  it('names the part on the plate it sends, whichever plate is shown', async () => {
+    const two = { plate: [clip()], plates: [{ id: 'p1', name: 'Plate 1', objects: [], settings: {} }, { id: 'p2', name: 'Plate 2', objects: [{ ...clip('b'), name: 'Vase' }], settings: {} }], activePlate: 'p1' }
+    const was = { plates: get().plates, activePlate: get().activePlate }
+    set(two as never)
+    try {
+      await card()
+      await checked()
+      act(() => switchPlate('p2'))
+      expect(get().plate.map((p) => p.name)).toEqual(['Vase'])
+      expect(screen.getByTestId('mimir-send-title').textContent).toBe('Clip ready. Send it to Bay 2?')
+    } finally {
+      cleanup()
+      set(was)
+    }
   })
 
   it('an empty slot and a spool of another material cannot be picked; a loaded one names itself in the header', async () => {
