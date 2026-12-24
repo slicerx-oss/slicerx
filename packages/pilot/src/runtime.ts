@@ -1731,12 +1731,13 @@ export function createPilot(opts: CreatePilotOptions): Pilot & {
     // sent back so far when it would end without them
     let keptAtStart: KeptRow[] | null = null
     let keepsNudges = 0
+    // read whole, as designRead reads it: a cut answer does not parse, and nothing would count as lost
     const stepsTool = follow ? findTool('design.steps') : undefined
     const stepsNow = async (design: string): Promise<KeptRow[] | null> => {
       if (!stepsTool) return null
       const call: LlmToolCall = { id: `steps_${sessionId}_${now()}_${lookN++}`, name: 'design.steps', arguments: JSON.stringify({ design }) }
       const res = await execute(call, sessionId, context, () => undefined, signal, citations, cards, stops)
-      return keptRows(res.message)
+      return keptRows(res.whole ?? res.message)
     }
     // the person's words for this run
     const request = requestOf(messages, runStart)

@@ -18,7 +18,7 @@ interface Built {
   state: string
 }
 
-function setup(steps: ScriptStep[], shares: number[] = []) {
+function setup(steps: ScriptStep[], shares: number[] = [], note = '') {
   const log: string[] = []
   let n = 0
   const built: Built[] = []
@@ -41,7 +41,7 @@ function setup(steps: ScriptStep[], shares: number[] = []) {
     log.push(`edit ${s.feature}`)
     return { summary: `Edited step ${i.step}`, output: { design: i.design } }
   })
-  const list = tool('design.steps', 'read', z.object({ design: z.string() }), (i) => ({ summary: `${built.length} steps`, output: { design: i.design, steps: built.map((b, k) => ({ index: k + 1, ...b })) } }))
+  const list = tool('design.steps', 'read', z.object({ design: z.string() }), (i) => ({ summary: `${built.length} steps`, output: { design: i.design, steps: built.map((b, k) => ({ index: k + 1, ...b, ...(note ? { note } : {}) })) } }))
   const look = tool('design.look', 'read', z.object({ design: z.string(), compare: z.boolean().optional() }), (i) => {
     if (!i.compare) return { summary: 'Looked at the model', output: { design: i.design }, images: [{ mime: 'image/png', data: 'AAAA' }] }
     const pct = shares.shift() ?? 50
@@ -83,6 +83,14 @@ describe('a follow-up keeps what it did not change', () => {
     expect(note).toContain('took away Lower tier, Upper tier, Stacks, Front pole, which the person did not ask to remove')
     expect(t.built.map((b) => b.feature)).toEqual(FEATURES)
     expect(events.some((e) => e.type === 'error' && e.message.startsWith('Missing after this change'))).toBe(false)
+  })
+
+  it('sends it back on a long design too, whose steps run past what a tool result keeps', async () => {
+    const t = setup([...first, undo(2), { text: 'Rolled back.' }, x('Stacks'), x('Front pole'), { text: 'All back.' }], [], 'n'.repeat(4000))
+    await t.say('make a model')
+    await t.say('round off the upper blocks')
+    expect(keepsNoteOf(t.notes())).toContain('took away Stacks, Front pole')
+    expect(t.built.map((b) => b.feature)).toEqual(FEATURES)
   })
 
   it('says what is missing in the chat when the run still ends without it after two notes', async () => {
