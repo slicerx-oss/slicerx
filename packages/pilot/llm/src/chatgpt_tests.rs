@@ -495,6 +495,41 @@ async fn refreshes_an_expiring_token_and_saves_the_rotation() {
 }
 
 #[tokio::test]
+async fn a_dead_sign_in_falls_back_to_the_saved_key() {
+    let (store, endpoints, _, _) = connected(false, false).await;
+    // The auth server refuses this refresh token, as it does after the app is disconnected in ChatGPT.
+    let mut v: serde_json::Value = serde_json::from_str(&store.raw()).unwrap();
+    v["expires_at"] = serde_json::json!(now() - 10);
+    v["refresh_token"] = serde_json::json!("refresh-revoked");
+    store
+        .set(CHATGPT_KEYCHAIN_SERVICE, CHATGPT_KEYCHAIN_ACCOUNT, &v.to_string())
+        .unwrap();
+    let send = || {
+        let req = crate::LlmHttpRequest {
+            provider: "openai".to_owned(),
+            url: "https://api.openai.com/v1/responses".to_owned(),
+            method: crate::HttpMethod::Post,
+            headers: std::collections::BTreeMap::new(),
+            body: r#"{"input":[]}"#.to_owned(),
+        };
+        crate::stream_with_store(&store, &endpoints, req)
+    };
+    // With no key, the auth server's answer is what the person sees.
+    let err = send().await.err().unwrap();
+    assert!(matches!(err, crate::Error::Http { status: 400, .. }), "{err:?}");
+    // A key no header can carry: using it fails before anything goes out, and says the key was tried.
+    store
+        .set(
+            OPENAI_KEYCHAIN_SERVICE,
+            OPENAI_KEYCHAIN_ACCOUNT,
+            "sk-test-0123456789\nabcdefghij",
+        )
+        .unwrap();
+    let err = send().await.err().unwrap();
+    assert!(matches!(err, crate::Error::InvalidKey { .. }), "{err:?}");
+}
+
+#[tokio::test]
 async fn disconnect_revokes_and_forgets() {
     let (store, endpoints, mock, _) = connected(false, false).await;
     disconnect(&store, &endpoints).await.unwrap();

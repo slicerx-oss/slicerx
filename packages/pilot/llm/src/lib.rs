@@ -477,15 +477,30 @@ async fn get_text(url: Url, key: Option<ApiKey>) -> Result<String> {
         .map_err(|_| Error::Transport("timed out".to_owned()))?
 }
 
-/// Sends on the ChatGPT plan. When the plan refuses the request ([`chatgpt::fall_back`])
-/// and an API key exists, sends it once more with the key, unchanged.
+/// Sends on the ChatGPT plan. When the plan refuses the request ([`chatgpt::fall_back`]) or
+/// the sign-in can no longer be refreshed, and an API key exists, sends it once more with
+/// the key, unchanged.
 async fn send_on_plan(
     store: &dyn chatgpt::SecretStore,
     endpoints: &chatgpt::Endpoints,
     req: LlmHttpRequest,
     needs: chatgpt::Needs,
 ) -> Result<reqwest::Response> {
-    let token = chatgpt::plan_token(store, endpoints).await?;
+    let token = match chatgpt::plan_token(store, endpoints).await {
+        Ok(token) => token,
+        // the auth server refused the refresh: the sign-in no longer works
+        Err(
+            e @ Error::Http {
+                status: 400..=499, ..
+            },
+        ) => {
+            return match keys::openai_key(store) {
+                Some(key) => send_response(Checked::new(&req)?, req, Some(key)).await,
+                None => Err(e),
+            };
+        }
+        Err(e) => return Err(e),
+    };
     let first = send_response(Checked::new(&req)?, plan_request(req.clone()), Some(token)).await;
     match first {
         Err(Error::Http {
