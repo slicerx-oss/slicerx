@@ -15,7 +15,8 @@ import { openSketch, useSketchInUse } from '../../cad/sketches'
 import { useHost } from '../../host'
 import { useMadeBy } from './use-made-by'
 import { useBottomPanel } from '../../shell/bottom-panel'
-import { set, toast, useApp } from '../../state/store'
+import { allPlates, switchPlate } from '../../plate/plates'
+import { get, set, toast, useApp } from '../../state/store'
 import { DEFAULT_UNITS, formatLength, lengthText, type UnitPrefs } from '../../cad/units'
 import { useLengthWords } from '../../cad/use-units'
 
@@ -29,6 +30,17 @@ export function chipName(s: Pick<Step, 'params'>, units: UnitPrefs = DEFAULT_UNI
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const quiet = (e: unknown) => (e as { name?: string }).name === 'AbortError'
 const LATER = 'Rolled back: move the marker past it to use it.'
+
+/**
+ * Shows the plate a body is on: the strip lists every plate's steps, but picks and edits work on the shown plate. An
+ * open step closes first, so the body it rolled back is whole on the plate left behind.
+ */
+function showPlateOf(body: string): void {
+  const on = allPlates().find((p) => p.objects.some((e) => e.id === body))
+  if (!on || on.id === get().activePlate) return
+  cancelEdit()
+  switchPlate(on.id)
+}
 
 /** One chip: a sketch, or a feature with its params whole and its place among its body's live steps. */
 type Chip = { kind: 'sketch'; item: SketchItem } | { kind: 'feature'; item: FeatureItem; step: Step | null; index: number | null }
@@ -86,6 +98,7 @@ export function Timeline() {
   const open = (c: Chip) => {
     if (c.kind !== 'feature' || c.index === null || !c.step || !toolFor(c.step.params)) return
     const index = c.index
+    showPlateOf(c.item.body)
     void run(() => beginEdit(host.slicer, c.item.body, index))
   }
   // The marker spot under the pointer: before the first chip whose middle is right of it.
@@ -174,7 +187,9 @@ export function Timeline() {
                 data-tip-body={later ? LATER : (f.broken ?? 'Click to pick its body, double-click to edit it, drag to move it among its body’s steps.')}
                 disabled={busy}
                 onClick={() => {
-                  if (!later && edit === null) set({ selection: f.body, selectedIds: [f.body] })
+                  if (later || edit !== null) return
+                  showPlateOf(f.body)
+                  set({ selection: f.body, selectedIds: [f.body] })
                 }}
                 onDoubleClick={() => open(c)}
                 onDragStart={(e) => {
@@ -198,6 +213,7 @@ export function Timeline() {
                   if (from?.kind !== 'feature' || from.item.body !== f.body || from.index === null || c.index === null || from.index === c.index) return
                   const a = from.index
                   const b = c.index
+                  showPlateOf(f.body)
                   void run(() => moveStep(host.slicer, f.body, a, b))
                 }}
                 onDragEnd={() => {

@@ -276,6 +276,35 @@ describe('the design timeline in the tree and the strip', () => {
     expect(rows[0]!.getAttribute('aria-label')).toMatch(/^Shell/)
   })
 
+  describe('a body on another plate', () => {
+    const plates = () => [
+      { id: 'p1', name: 'Plate 1', objects: [entry('o1', 'Pi enclosure', STEPS)], settings: {} },
+      { id: 'p2', name: 'Plate 2', objects: [], settings: {} },
+    ]
+    const before = { plates: get().plates, activePlate: get().activePlate }
+    afterEach(() => set({ ...before, selection: null, selectedIds: [], historyEdit: null }))
+
+    it('shows its plate and picks it on a click on its step', () => {
+      set({ plates: plates(), activePlate: 'p2', plate: [entry('o2', 'Ball')], timeline: { ...timeline(), marker: 4 } })
+      const el = mount(() => createElement(TimelineStrip))
+      flushSync(() => el.querySelectorAll<HTMLElement>('.tl-chip')[1]!.click())
+      expect(get().selection).toBe('o1')
+      expect(get().plate.map((p) => p.id)).toEqual(['o1'])
+      expect(get().activePlate).toBe('p1')
+      expect(get().plates[1]!.objects.map((p) => p.id)).toEqual(['o2'])
+    })
+
+    it('closes an open step before it shows the plate, so the body left behind is whole', () => {
+      const ball = entry('o2', 'Ball', [STEPS[1]!, STEPS[2]!])
+      set({ plates: plates(), activePlate: 'p2', plate: [{ ...ball, parts: [] }], historyEdit: { objectId: 'o2', index: 1, original: ball }, timeline: { ...timeline(), marker: 4 } })
+      const el = mount(() => createElement(TimelineStrip))
+      flushSync(() => el.querySelectorAll<HTMLElement>('.tl-chip')[1]!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+      expect(get().activePlate).toBe('p1')
+      expect(get().historyEdit).toBeNull()
+      expect(get().plates[1]!.objects.map((p) => p.parts === ball.parts)).toEqual([true])
+    })
+  })
+
   it("picks out a hovered item's body in the tree", () => {
     set({ plate: [entry('o1', 'Box'), entry('o2', 'Box')], timeline: timeline() })
     const tree = mount(() => createElement(HistoryTree))
