@@ -2624,3 +2624,46 @@ async fn an_upload_may_take_longer_than_an_ordinary_request() {
         .collect();
     assert!(failed.is_empty(), "{failed:?}");
 }
+
+// The U1's file is read back before a start; a large one takes longer than the ten seconds an ordinary
+// request gets, and the print still starts.
+#[tokio::test]
+async fn a_u1_start_reads_a_large_file_back_however_long_it_takes() {
+    let pieces = ["G28\n", "G1 X10 E1\n", "G1 X20 E1\n"];
+    let slow = pieces.map(|p| (Duration::from_secs(4), p.to_owned())).to_vec();
+    let (port, seen) = paced_printer(move |line| {
+        let body = if line.contains("/server/files/gcodes/") {
+            return slow.clone();
+        } else if line.contains("/printer/objects/list") {
+            r#"{"result":{"objects":["print_task_config","extruder"]}}"#
+        } else {
+            r#"{"result":{}}"#
+        };
+        vec![(Duration::ZERO, body.to_owned())]
+    })
+    .await;
+    let gate = Arc::new(MemoryGate::new());
+    let session = MoonrakerConnector::new(gate.clone())
+        .connect(&config("u1", "moonraker", port), &secrets(&[]))
+        .await
+        .unwrap();
+    let file = sx_connect::RemoteFile {
+        printer_id: "u1".into(),
+        path: "large.gcode".into(),
+        name: "large.gcode".into(),
+        sha256: Some(toolhead_test_hash(pieces.concat().as_bytes())),
+    };
+    let opts = StartOptions::default();
+    let token = gate.mint(
+        sx_connect::Action::Start,
+        "u1",
+        &sx_connect::params::start("u1", &file, &opts),
+    );
+    session.start(&file, opts, &token).await.unwrap();
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("POST /printer/print/start"))
+    );
+}

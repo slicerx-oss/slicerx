@@ -657,6 +657,47 @@ async fn octoprint_works_through_the_tunnel_with_no_printer_key_and_no_camera() 
     assert!(!paths.iter().any(|p| p == "POST /api/files/local"), "{paths:?}");
 }
 
+// Obico gives a printer 30 seconds to answer, so the U1's file may take longer to come back than on the
+// local network. The mock's wait blocks a thread, so this test has two.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_u1_start_through_the_tunnel_waits_for_a_slow_answer() {
+    let mock = Mock::start(|r| match r.path.as_str() {
+        "/server/files/gcodes/part.gcode" => {
+            std::thread::sleep(Duration::from_secs(12));
+            (200, vec![], "G28\n".to_owned())
+        }
+        "/printer/objects/list" => {
+            json_reply(r#"{"result": {"objects": ["print_task_config", "extruder"]}}"#)
+        }
+        _ => json_reply(r#"{"result": {}}"#),
+    })
+    .await;
+    let (cfg, secrets) = routed("u1slow", "moonraker", &mock);
+    let gate = Arc::new(MemoryGate::new());
+    let s = crate::drivers::MoonrakerConnector::new(gate.clone())
+        .connect(&cfg, &secrets)
+        .await
+        .unwrap();
+    let file = crate::RemoteFile {
+        printer_id: "u1slow".to_owned(),
+        path: "part.gcode".to_owned(),
+        name: "part.gcode".to_owned(),
+        sha256: None,
+    };
+    let opts = crate::StartOptions::default();
+    let token = gate.mint(
+        crate::Action::Start,
+        "u1slow",
+        &crate::params::start("u1slow", &file, &opts),
+    );
+    s.start(&file, opts, &token).await.unwrap();
+    assert!(
+        mock.seen()
+            .iter()
+            .any(|r| r.path.starts_with("/printer/print/start"))
+    );
+}
+
 #[tokio::test]
 async fn moonraker_through_a_tunnel_reports_the_tunnel_problem_not_a_login_one() {
     let mock = Mock::start(|r| match r.path.as_str() {

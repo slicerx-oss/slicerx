@@ -1,14 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::MoonrakerSession;
 use crate::error::{Error, Result};
+use crate::http::upload_timeout;
 use crate::toolhead_map::{PreparedToolheadMap, prepared_map};
 use crate::{JobFile, PrinterSession, RemoteFile};
+
+/// The largest file read back from the printer.
+const MAX_REMOTE_FILE: usize = 512 * 1024 * 1024;
+/// How long the printer may send nothing while a file is read back. The whole read gets the time an upload does.
+const READ_BACK_STALL: Duration = Duration::from_secs(10);
+/// The same through a tunnel, which gives a printer 30 seconds to answer.
+const TUNNEL_READ_BACK_STALL: Duration = Duration::from_secs(40);
 
 impl MoonrakerSession {
     async fn validate_choices(&self, map: &PreparedToolheadMap) -> Result<()> {
@@ -52,19 +61,30 @@ impl MoonrakerSession {
             .map_err(|()| fail("The printer file address is invalid"))?
             .pop_if_empty()
             .extend(file.path.split('/'));
-        let mut response = self.inner.call(|i| i.sign(i.client.get(url.clone()))).await?;
+        let whole = upload_timeout(MAX_REMOTE_FILE);
+        let stall = if self.inner.tunnel.is_some() {
+            TUNNEL_READ_BACK_STALL
+        } else {
+            READ_BACK_STALL
+        };
+        let request = self
+            .inner
+            .call(|i| i.sign(i.client.get(url.clone())).timeout(whole));
+        let mut response = tokio::time::timeout(stall, request)
+            .await
+            .map_err(|_| Error::unreachable(self.inner.id(), "error sending request"))??;
         let mut header = Vec::new();
         let mut proof = None;
         let mut parsed = false;
         let mut digest = Sha256::new();
         let mut size = 0usize;
-        while let Some(chunk) = response
-            .chunk()
+        while let Some(chunk) = tokio::time::timeout(stall, response.chunk())
             .await
+            .map_err(|_| fail("Could not read the remote G-code file"))?
             .map_err(|_| fail("Could not read the remote G-code file"))?
         {
             size = size.saturating_add(chunk.len());
-            if size > 512 * 1024 * 1024 {
+            if size > MAX_REMOTE_FILE {
                 return Err(fail("The G-code file is too large to verify"));
             }
             digest.update(&chunk);
