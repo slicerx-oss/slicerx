@@ -66,8 +66,8 @@ export class Painter {
   settings: PaintSettings = { ...DEFAULT_PAINT, heightRangeMm: [...DEFAULT_PAINT.heightRangeMm] }
   private colors: readonly string[] = SLOT_FALLBACK
   private readonly parts = new Map<string, PartPaint>()
-  /** Edits of the running stroke, by part: a drag can cross onto another part of the model. */
-  private stroke: { objectId: string; layer: PaintLayer; parts: Map<number, Map<number, PaintNode | null>> } | null = null
+  /** What the running stroke's triangles held before it, by object and part: a drag can cross onto another of either. */
+  private stroke: { layer: PaintLayer; objects: Map<string, Map<number, Map<number, PaintNode | null>>> } | null = null
   private cursorGroup: Group | null = null
   active = false
   private strokeErase = false
@@ -287,16 +287,21 @@ export class Painter {
     this.strokeErase = opts.erase ?? false
     this.strokeState = opts.state ?? null
     this.button = opts.button ?? 'left'
-    this.stroke = { objectId: entry.id, layer: this.settings.layer, parts: new Map([[part, new Map()]]) }
+    this.stroke = { layer: this.settings.layer, objects: new Map([[entry.id, new Map([[part, new Map()]])]]) }
   }
 
   private strokeBefore(entry: ObjectEntry, part: number): PaintRecorder {
-    if (!this.stroke || this.stroke.objectId !== entry.id) this.begin(entry, part)
+    if (!this.stroke) this.begin(entry, part)
     const st = this.stroke as NonNullable<Painter['stroke']>
-    let before = st.parts.get(part)
+    let parts = st.objects.get(entry.id)
+    if (!parts) {
+      parts = new Map()
+      st.objects.set(entry.id, parts)
+    }
+    let before = parts.get(part)
     if (!before) {
       before = new Map()
-      st.parts.set(part, before)
+      parts.set(part, before)
     }
     const b = before
     return (t, prev) => {
@@ -498,7 +503,7 @@ export class Painter {
     return out
   }
 
-  /** Ends a stroke and reports it. */
+  /** Ends a stroke and reports it, for every object it went over. */
   end(): void {
     const st = this.stroke
     this.stroke = null
@@ -506,11 +511,13 @@ export class Painter {
     this.strokeState = null
     this.button = 'none'
     if (!st) return
-    for (const [part, before] of st.parts) {
-      const pp = this.parts.get(this.key(st.objectId, part, st.layer))
-      if (!pp) continue
-      const edits = this.edits(pp.map, before)
-      if (edits.length) this.emitStroke({ objectId: st.objectId, partIndex: part, layer: st.layer, edits })
+    for (const [objectId, parts] of st.objects) {
+      for (const [part, before] of parts) {
+        const pp = this.parts.get(this.key(objectId, part, st.layer))
+        if (!pp) continue
+        const edits = this.edits(pp.map, before)
+        if (edits.length) this.emitStroke({ objectId, partIndex: part, layer: st.layer, edits })
+      }
     }
   }
 
