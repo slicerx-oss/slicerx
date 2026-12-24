@@ -1149,7 +1149,13 @@ export function createPilot(opts: CreatePilotOptions): Pilot & {
     const undoSend = (): void => {
       if (ctx.run && JSON.stringify(ctx.run.get().send) !== JSON.stringify(sendBefore)) ctx.run.recordSend(sendBefore)
     }
+    const canceled = (): Gated => {
+      undoSend()
+      return { kind: 'blocked', message: 'Run canceled.', stop: true }
+    }
     const request: ApprovalRequest = { ...(await buildApprovalRequest(tool, input, ctx, { id: `apr_${newId()}`, sessionId, expiresAt: new Date(now() + approvalTimeout).toISOString() })), origin: 'pilot' }
+    // getting the card ready is a wait (a printer's status, an export): a run stopped meanwhile shows none
+    if (signal.aborted) return canceled()
     if (askReasons.length) request.lines = [...request.lines, ...askReasons]
     // Only pause and cancel reach a printer on the policy alone; everything else there waits for a person.
     if (mode === 'allow' && !policyMayGrant(request)) mode = 'ask'
@@ -1159,6 +1165,10 @@ export function createPilot(opts: CreatePilotOptions): Pilot & {
       // the approval recorded the send before the host refused the card: take the record back
       undoSend()
       throw e
+    }
+    if (signal.aborted) {
+      await opts.host.approvals.deny(request.id, 'canceled').catch(() => undefined)
+      return canceled()
     }
     if (mode === 'allow') {
       emit({ type: 'permission_note', permission, mode: 'allow', tool: tool.name, message: skipped ?? `${label} is set to Allow in Permissions, so ${ASSISTANT_NAME} continued without asking.` })
@@ -1170,9 +1180,8 @@ export function createPilot(opts: CreatePilotOptions): Pilot & {
     emit({ type: 'approval_request', request, source: tool.source, ...(isBuiltin(tool) ? { builtin: true } : {}) })
     const decision = await waitForDecision(request, signal)
     if (decision === 'aborted') {
-      undoSend()
       await opts.host.approvals.deny(request.id, 'canceled').catch(() => undefined)
-      return { kind: 'blocked', message: 'Run canceled.', stop: true }
+      return canceled()
     }
     if (decision === 'expired') {
       undoSend()
@@ -1330,6 +1339,10 @@ export function createPilot(opts: CreatePilotOptions): Pilot & {
           resolve({ id: askOpts.auto })
           return
         }
+        if (signal.aborted) {
+          reject(new Error('Run canceled.'))
+          return
+        }
         const onAbort = (): void => {
           asks.delete(askId)
           face(sessionId, -1)
@@ -1411,6 +1424,10 @@ export function createPilot(opts: CreatePilotOptions): Pilot & {
           for (const old of [...wentAhead].slice(0, Math.max(0, wentAhead.size - 50))) wentAhead.delete(old)
           emit({ type: 'sheet', sheet })
           finish({}, undefined, true)
+          return
+        }
+        if (signal.aborted) {
+          reject(new Error('Run canceled.'))
           return
         }
         face(sessionId, 1)
