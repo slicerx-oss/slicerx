@@ -304,7 +304,8 @@ export function LayerDock() {
   // Tall shows every slider, medium the time and layer ones, and the slim bar only the transport.
   const mode = compact ? 'full' : shut ? 'slim' : dockSize < 150 ? 'compact' : 'full'
   const z = preview.layerZ[top - 1] ?? 0
-  const layerT = preview.layerTimeS[top - 1] ?? 0
+  // whole seconds first, so 119.6 s carries into the next minute
+  const layerT = Math.round(preview.layerTimeS[top - 1] ?? 0)
   const segs = (preview.layerStart[top] ?? 0) - (preview.layerStart[top - 1] ?? 0)
   const moves = Math.round(segs * moveCut)
   const changeIndex = toolChange ? timeline.changes.findIndex((c) => c.segment === toolChange.segment) : -1
@@ -406,7 +407,7 @@ export function LayerDock() {
       {toolChange ? null : (
         <span className="hide-sm dock-lt" {...(narrow ? tipAttrs({ title: 'Layer time' }) : {})}>
           {narrow ? null : 'Layer time '}
-          <b>{layerT < 60 ? `${layerT.toFixed(0)} s` : `${Math.floor(layerT / 60)}m ${Math.round(layerT % 60)}s`}</b>
+          <b>{layerT < 60 ? `${layerT} s` : `${Math.floor(layerT / 60)}m ${layerT % 60}s`}</b>
         </span>
       )}
       {changeText ? (
