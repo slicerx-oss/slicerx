@@ -6307,6 +6307,60 @@ fn brick_layers_lift_the_inner_walls_half_a_layer() {
     assert!((ratio - 1.5).abs() < 0.05, "{ratio}");
 }
 
+/// A layer with a top surface keeps its walls level, so it lays half a bead on the lifted walls below it, and the
+/// next lifted layer fills one and a half layers, as at the ends of the run.
+#[test]
+fn brick_layers_fill_the_room_they_have_around_a_stepped_top() {
+    let mesh = Arc::new(Mesh {
+        name: "steps".into(),
+        parts: vec![
+            cuboid([0.0, 40.0], [0.0, 40.0], [0.0, 4.0], "base"),
+            cuboid([10.0, 30.0], [10.0, 30.0], [4.0, 10.0], "tower"),
+        ],
+        ..Mesh::default()
+    });
+    let req: SliceRequest = serde_json::from_value(json!({
+        "plate": {"objects": [{"mesh": "b", "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 100,100,0,1]}]},
+        "config": {
+            "brim_width": 0, "skirt_loops": 0, "layer_height": 0.2, "initial_layer_print_height": 0.2,
+            "use_relative_e_distances": true, "brick_layers": true, "wall_loops": 3,
+            "sparse_infill_density": 20, "top_shell_layers": 4, "bottom_shell_layers": 2,
+        },
+        "options": {"shards": 3},
+    }))
+    .unwrap();
+    let run = common::run_request(&req, &move |_: &str| Ok(mesh.clone())).unwrap();
+    assert_valid(&run);
+    let g = text(&run);
+    let layers: Vec<&str> = g.split(sx_core::extras::layer_mark(&g)).skip(1).collect();
+    assert_eq!(layers.len(), 50);
+    let e_per_mm = |l: &str| -> f64 {
+        let (mut x, mut y, mut e, mut d, mut inner) = (0.0, 0.0, 0.0, 0.0, false);
+        for line in l.lines() {
+            if let Some(t) = line.strip_prefix(";TYPE:") {
+                inner = t == "Inner wall";
+            }
+            if line.starts_with("G1 X") || line.starts_with("G0 X") {
+                let (nx, ny) = (field(line, 'X').unwrap_or(x), field(line, 'Y').unwrap_or(y));
+                if inner && let Some(v) = field(line, 'E').filter(|v| *v > 0.0) {
+                    e += v;
+                    d += (nx - x).hypot(ny - y);
+                }
+                (x, y) = (nx, ny);
+            }
+        }
+        e / d
+    };
+    // The base ends at Z 4.0, layer 19: its walls stay level on lifted ones, and layer 20 is lifted off a level one.
+    assert!(layers[19].contains(";TYPE:Top surface"));
+    let ratios: Vec<f64> = (17..23)
+        .map(|i| e_per_mm(layers[i]) / e_per_mm(layers[10]))
+        .collect();
+    for (r, want) in ratios.iter().zip([1.0, 1.0, 0.5, 1.5, 1.0, 1.0]) {
+        assert!((r - want).abs() < 0.05, "layers 17 to 22: {ratios:?}");
+    }
+}
+
 fn block_gcode(config: Value) -> String {
     let mesh = Arc::new(Mesh {
         name: "block".into(),

@@ -13400,7 +13400,15 @@ impl SliceSession {
         // the layer's other paths and counts its time. Brick layers change flows only, after the time.
         paths::cool_with(&mut out, cfg, &fc);
         if let Some(role) = crate::brick::role(cfg, layer, n, top_n) {
-            crate::brick::apply(&mut out, role);
+            let top = |works: &[ToolWork]| works.iter().any(|w| !w.top.is_empty());
+            // The layer below is worked out again, so a layer never depends on another shard's work.
+            let top_below = role != crate::brick::Role::First
+                && layer.checked_sub(1).is_some_and(|below| {
+                    self.layer_start(below, cfg, mods, get, micros, tags)
+                        .rest
+                        .is_some_and(|r| top(&r.works))
+                });
+            crate::brick::apply(&mut out, role, top(&works), top_below);
         }
         Micros::add(&micros.paths, &t);
         out
