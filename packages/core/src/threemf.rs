@@ -269,7 +269,7 @@ pub(crate) fn load_plate_objects_legacy(bytes: &[u8], name: &str) -> Result<Vec<
             part_settings,
             notes,
             settings,
-            brim_points: ears_of(&ears, item_no, &IDENTITY, scale),
+            brim_points: ears_of(&ears, numbers.get(&item.object).copied(), &IDENTITY, scale),
             height_ranges,
             layer_heights,
             placement: Some(placement(item.object, &item.transform, scale)),
@@ -355,7 +355,7 @@ fn from_geom(bytes: &[u8], name: &str, which: Plates) -> Result<(Vec<crate::api:
             continue;
         }
         // In the object's space, as its parts load.
-        let brim_points = ears_of(&ears, item_no, &IDENTITY, scale);
+        let brim_points = ears_of(&ears, numbers.get(&o.id).copied(), &IDENTITY, scale);
         let placed_by = placement(o.id, &o.transform, scale);
         let object = if prusa {
             let mut out = crate::prusa::object_overrides(&o.settings, prusa_config.as_deref());
@@ -721,11 +721,11 @@ fn brim_ears_note(text: &str) -> Option<String> {
     })
 }
 
-/// The painted brim ears of the build item at `item_no` (0-based; the file numbers them from 1), placed by the item's
-/// transform and the file's unit, as the geometry loads.
-fn ears_of(ears: &[(u32, Vec<[f32; 4]>)], item_no: usize, t: &Transform, scale: f32) -> Vec<[f32; 4]> {
+/// The painted brim ears of the object the file numbers `number` ([`object_numbers`]), placed by its item's transform and
+/// the file's unit, as the geometry loads.
+fn ears_of(ears: &[(u32, Vec<[f32; 4]>)], number: Option<u32>, t: &Transform, scale: f32) -> Vec<[f32; 4]> {
     let scale = if scale > 0.0 { scale } else { 1.0 };
-    let Ok(number) = u32::try_from(item_no + 1) else {
+    let Some(number) = number else {
         return Vec::new();
     };
     ears.iter()
@@ -3222,6 +3222,31 @@ mod tests {
         // A plate read as one mesh keeps them.
         let merged = &load_plates(&bytes, "p.3mf").unwrap()[0].1;
         assert_eq!(merged.brim_points, vec![[1.0, 2.0, 0.0, 5.0]]);
+    }
+
+    /// The file numbers objects, each once however many copies the build places: the ears of object 2 are not the
+    /// second copy of object 1's.
+    #[test]
+    fn painted_ears_count_an_object_with_copies_once() {
+        let model = format!(
+            r#"<model unit="millimeter"><resources>{CUBE_OBJECT}<object id="3" type="model"><components><component objectid="2"/></components></object></resources><build><item objectid="2"/><item objectid="2" transform="1 0 0 0 1 0 0 0 1 30 0 0"/><item objectid="3" transform="1 0 0 0 1 0 0 0 1 60 0 0"/></build></model>"#
+        );
+        for (line, want) in [
+            ("object_id=2|1 2 0 5\n", [0, 0, 1]),
+            ("object_id=1|1 2 0 5\n", [1, 1, 0]),
+        ] {
+            let bytes = zip(&[
+                ("3D/3dmodel.model", model.as_bytes(), true),
+                ("Metadata/brim_ear_points.txt", line.as_bytes(), false),
+            ]);
+            for items in [
+                &load_plate_objects(&bytes, "p.3mf").unwrap()[0].1,
+                &load_plate_objects_legacy(&bytes, "p.3mf").unwrap()[0].1,
+            ] {
+                let ears: Vec<usize> = items.iter().map(|m| m.brim_points.len()).collect();
+                assert_eq!(ears, want, "{line}");
+            }
+        }
     }
 
     /// A project's height ranges go to the object the file numbers them by (its place in the build, from 1), with the

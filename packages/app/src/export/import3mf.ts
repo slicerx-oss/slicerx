@@ -426,8 +426,8 @@ export function brimEarsNote(bytes: Uint8Array | undefined): string | undefined 
 }
 
 /**
- * Metadata/brim_ear_points.txt: an optional `brim_points_format_version=` line, then `object_id=N|...` per build item
- * (1-based), four numbers per ear (x y z r) in format 0 and five in format 1. Untrusted: an ear with a bad number or a
+ * Metadata/brim_ear_points.txt: an optional `brim_points_format_version=` line, then `object_id=N|...` per object
+ * (from 1, in the order the build first places them), four numbers per ear (x y z r) in format 0 and five in format 1. Untrusted: an ear with a bad number or a
  * radius outside (0, 50] is dropped on its own, huge lists are cut, and a format this reader does not know gives none.
  */
 export function parseBrimEars(bytes: Uint8Array | undefined): Map<number, [number, number, number, number][]> {
@@ -601,7 +601,6 @@ export async function readProject(bytes: Uint8Array, bed: { widthMm: number; dep
 /** One build item's object as a reader put it together, before it is laid out on its plate. */
 interface Assembled {
   objectId: string
-  itemIndex: number
   name: string
   parts: MeshPart[]
   paint: Record<number, PaintOfPart>
@@ -680,7 +679,7 @@ async function assembleGeom(g: GeomProject, prusaConfig?: Uint8Array): Promise<A
   // The engine's note for a part type it does not know names the file's type text; the open note says it in plain
   // words instead (readerNoteOf), so the engine's line is dropped.
   const typeNotes = new Set<string>()
-  for (const [itemIndex, o] of g.objects.entries()) {
+  for (const o of g.objects) {
     const parts: MeshPart[] = []
     const paint: Record<number, PaintOfPart> = {}
     const volumes: ImportedVolume[] = []
@@ -709,7 +708,6 @@ async function assembleGeom(g: GeomProject, prusaConfig?: Uint8Array): Promise<A
     }
     items.push({
       objectId: String(o.id),
-      itemIndex,
       name: o.name || parts[0]?.name || 'Part',
       parts,
       paint,
@@ -851,7 +849,7 @@ async function assembleScanned(scanned: ScannedProject): Promise<Assembly> {
 
   const items: Assembled[] = []
   const unknownType: string[] = []
-  for (const [itemIndex, item] of main.items.entries()) {
+  for (const item of main.items) {
     const obj = main.objects.get(item.objectId)
     if (!obj) continue
     const info = meta.get(item.objectId)
@@ -903,7 +901,7 @@ async function assembleScanned(scanned: ScannedProject): Promise<Assembly> {
         parts.push(baked)
       }
     }
-    items.push({ objectId: item.objectId, itemIndex, name: info?.name ?? pz?.name ?? obj.name ?? parts[0]?.name ?? 'Part', parts, paint: paintByPart, volumes, rawPartSettings, rawObjectSettings: info?.raw ?? pz?.settings ?? {}, noSlot, transform: item.transform, printable: item.printable, placed: sources.some((s) => s.matrix) })
+    items.push({ objectId: item.objectId, name: info?.name ?? pz?.name ?? obj.name ?? parts[0]?.name ?? 'Part', parts, paint: paintByPart, volumes, rawPartSettings, rawObjectSettings: info?.raw ?? pz?.settings ?? {}, noSlot, transform: item.transform, printable: item.printable, placed: sources.some((s) => s.matrix) })
   }
   return { plateCfg, items, unknownType, notes: [] }
 }
@@ -933,6 +931,9 @@ export async function projectOf(scanned: ScannedProject, bed: { widthMm: number;
   // How many parts and volumes use each positions buffer: centerObject copies a shared one rather than moving it.
   const uses = new Map<Float32Array, number>()
   for (const a of items) for (const p of [...a.parts, ...a.volumes.map((v) => v.part)]) uses.set(p.positions, (uses.get(p.positions) ?? 0) + 1)
+  // The file numbers objects from 1 in the order the build first places them, each once however many copies it has: the
+  // brim ears here, and the layer height profiles and height ranges below.
+  const order = [...new Set(items.map((i) => i.objectId))]
   for (const a of items) {
     const { parts, volumes } = a
     if (parts.length === 0) continue
@@ -941,7 +942,7 @@ export async function projectOf(scanned: ScannedProject, bed: { widthMm: number;
     const t = a.transform ? [...a.transform] : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     t[12] = t[12]! - ox - ax
     t[13] = t[13]! - oy - ay
-    const itemEars = ears.get(a.itemIndex + 1)?.map((e) => [...e] as [number, number, number, number])
+    const itemEars = ears.get(order.indexOf(a.objectId) + 1)?.map((e) => [...e] as [number, number, number, number])
     if (a.placed) centerObject(parts, volumes, t, itemEars, uses)
     const own = marks.objects.get(a.objectId)
     const source = own ? sourceOf({ ...marks.root, ...own }) : rootSource
@@ -956,12 +957,10 @@ export async function projectOf(scanned: ScannedProject, bed: { widthMm: number;
     }
   }
   if (plates.every((p) => p.objects.length === 0)) throw new ProjectReadError('The 3MF has nothing to print.')
-  // Each object's layer height profile, objects numbered from 1 in the order the build first places them, as for the
-  // height ranges below.
+  // Each object's layer height profile.
   const profilesPart = LAYER_HEIGHTS_PARTS.map((n) => files.get(n)).find((b) => b !== undefined)
   if (profilesPart) {
     const profiles = readLayerHeights(dec.decode(profilesPart))
-    const order = [...new Set(items.map((i) => i.objectId))]
     for (const pl of plates) {
       for (const o of pl.objects) {
         const own = profiles.get(order.indexOf(o.fileId) + 1)
@@ -975,8 +974,6 @@ export async function projectOf(scanned: ScannedProject, bed: { widthMm: number;
     try {
       const { importProject } = await import('@slicerx/settings')
       const ranges = importProject({ projectSettings: {}, layerRanges: dec.decode(rangesText) }).layerRanges
-      // The file numbers objects from 1 in the order the build first places them, not by their ids.
-      const order = [...new Set(items.map((i) => i.objectId))]
       for (const pl of plates) {
         for (const o of pl.objects) {
           const index = String(order.indexOf(o.fileId) + 1)

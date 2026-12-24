@@ -117,6 +117,18 @@ describe('brim ears in a project file', () => {
     o.brimPoints!.forEach((q, i) => q.forEach((v, k) => expect(v).toBeCloseTo(placed[i]![k]!, 3)))
   })
 
+  it('go to every copy of the object the file numbers, objects counted once however many copies the build places', async () => {
+    const cube = (id: number) => `<object id="${id}" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/></vertices><triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/><triangle v1="0" v2="3" v3="2"/><triangle v1="1" v2="2" v3="3"/></triangles></mesh></object>`
+    const item = (id: number, x: number) => `<item objectid="${id}" transform="1 0 0 0 1 0 0 0 1 ${x} 50 0"/>`
+    const model = `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>${cube(1)}${cube(2)}</resources><build>${item(1, 20)}${item(1, 60)}${item(2, 100)}</build></model>`
+    const earsOf = async (line: string) => {
+      const p = await readProject(zip([{ name: '3D/3dmodel.model', data: model }, { name: 'Metadata/brim_ear_points.txt', data: `brim_points_format_version=0\n${line}\n` }]), bed)
+      return p.plates[0]!.objects.map((o) => [o.fileId, o.brimPoints?.length ?? 0])
+    }
+    expect(await earsOf('object_id=2|1 2 0 5')).toEqual([['1', 0], ['1', 0], ['2', 1]])
+    expect(await earsOf('object_id=1|1 2 0 5')).toEqual([['1', 1], ['1', 1], ['2', 0]])
+  })
+
   it('drops bad numbers and absurd radii from a file', () => {
     const bytes = new TextEncoder().encode('brim_points_format_version=0\nobject_id=1|1 2 3 4 x 2 3 4 1 1 1 999 5 5 -0.1 7\nobject_id=2|junk\n')
     expect([...parseBrimEars(bytes)]).toEqual([[1, [[1, 2, 3, 4], [5, 5, -0.1, 7]]]])
