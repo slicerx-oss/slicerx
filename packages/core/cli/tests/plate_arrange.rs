@@ -604,6 +604,48 @@ fn new_plates_take_the_parts_with_no_room_in_one_call() {
     assert_eq!(on_plates, want, "{report}");
 }
 
+/// Objects without ids go to new plates too, under the names the engine gives them.
+#[test]
+fn new_plates_take_parts_without_ids() {
+    let config = a1(&json!({"skirt_loops": 0, "brim_type": "no_brim", "enable_support": false}));
+    let named: Vec<Value> = (1..=40)
+        .map(|k| part(&format!("object-{k}"), [40.0, 40.0, 4.0], [100.0, 100.0]))
+        .collect();
+    let bare: Vec<Value> = named
+        .iter()
+        .cloned()
+        .map(|mut o| {
+            o.as_object_mut().unwrap().remove("id");
+            o
+        })
+        .collect();
+    let arranged = |name: &str, objects: &[Value]| {
+        let mut req = request(&config, objects, Some("arrange"));
+        req["plate"]["arrange"] = json!({"newPlates": true});
+        let (out, _) = run(name, "arrange", &req);
+        assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+        stdout_json(&out)
+    };
+    let report = arranged("plates-bare", &bare);
+    assert!(
+        report["plates"].as_array().is_some_and(|p| !p.is_empty()),
+        "{report}"
+    );
+    let want = arranged("plates-named", &named);
+    for key in ["objects", "notFit"] {
+        assert_eq!(report[key], want[key], "{key}");
+    }
+    let layouts = |r: &Value| -> Vec<Value> {
+        r["plates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["objects"].clone())
+            .collect()
+    };
+    assert_eq!(layouts(&report), layouts(&want));
+}
+
 /// A plate in one filament with a second painted on prints a prime tower, so the layout keeps its room free, as with
 /// two parts in two filaments. So does one part in a mix of two filaments. Paint in the part's own filament needs none.
 #[test]

@@ -1588,6 +1588,11 @@ pub struct SliceRun {
     pub preview: Vec<u8>,
 }
 
+/// The id of the plate's object `i` (from 0) when the request gives it none.
+fn unnamed_id(i: usize) -> String {
+    format!("object-{}", i + 1)
+}
+
 /// Builds the plate for a request, asking `meshes` for each object's mesh.
 pub fn build_plate(req: &SliceRequest, meshes: &dyn Fn(&str) -> Result<Arc<Mesh>>) -> Result<Plate> {
     let bed = req.plate.bed.map_or_else(Bed::default, |b| Bed {
@@ -1609,7 +1614,7 @@ pub fn build_plate(req: &SliceRequest, meshes: &dyn Fn(&str) -> Result<Arc<Mesh>
             None => crate::plate::centered_transform(&mesh, bed, Some(middle)),
         };
         let id = if o.id.is_empty() {
-            format!("object-{}", i + 1)
+            unnamed_id(i)
         } else {
             o.id.clone()
         };
@@ -2311,6 +2316,12 @@ pub fn arrange_request_with(
         held.borrow_mut().insert(id.to_owned(), m.clone());
         Ok(m)
     };
+    // The report names an object without an id as the plate does, and the lookups below go by that name.
+    for (i, o) in req.plate.objects.iter_mut().enumerate() {
+        if o.id.is_empty() {
+            o.id = unnamed_id(i);
+        }
+    }
     let spec = req.plate.arrange.clone().unwrap_or_default();
     let mut left = req.clone();
     let mut report = arrange_one(req, &get, first)?;
