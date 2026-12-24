@@ -151,6 +151,7 @@ export async function installAgent(host: AgentInstallHost, client: AgentId): Pro
   const first = steps[0]
   if (!first || first.kind === 'waits') return { ok: false, message: first?.kind === 'waits' ? first.reason : 'No install step for this client yet.', ...config }
   if (first.kind === 'config') return { ok: true, message: `Copied the entry. Paste it into ${first.path}.`, ...config }
-  const r = await host.run(client, first)
+  // A step that could not run (the client's command is not found) still leaves the entry to paste.
+  const r = await host.run(client, first).catch((e: unknown): InstallResult => ({ ok: false, message: e instanceof Error ? e.message : String(e) }))
   return { ...r, ...(r.paste ? {} : config) }
 }

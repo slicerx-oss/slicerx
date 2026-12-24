@@ -54,6 +54,13 @@ describe('connect your AI agent', () => {
     expect(r).toMatchObject({ ok: false, message: 'The printer bridge is not running.', pasteInto: '~/.cursor/mcp.json' })
   })
 
+  it('still shows the entry when the client\'s own command does not start', async () => {
+    const h = host({ run: async () => Promise.reject('claude did not start') })
+    const r = await installAgent(h.host, 'claude-code')
+    expect(r).toMatchObject({ ok: false, message: 'claude did not start' })
+    expect(r.paste).toContain('SLICERX_MCP_LINK_KEY_REF')
+  })
+
   it('opens a link for Cursor and waits for the relay for ChatGPT', async () => {
     const h = host()
     await installAgent(h.host, 'cursor')
