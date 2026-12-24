@@ -495,7 +495,8 @@ function readTimeline(files: ReadonlyMap<string, Uint8Array>, objectIds: Readonl
     }
   }
   requireExactHistories(j, objectIds, histories)
-  if (!histories.size) return null
+  // a design of sketches alone has no bodies; one whose bodies do not read is not opened as its sketches
+  if (!histories.size && (objects.length || !(j['items'] as unknown[]).length)) return null
   const items: Item[] = []
   let marker = 0
   const counted = projectionCounts(j['items'] as unknown[])

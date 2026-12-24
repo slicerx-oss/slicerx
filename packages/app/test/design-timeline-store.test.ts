@@ -4,7 +4,7 @@
 // brings it back with the plate, an object that leaves takes its features, and a project saves it as version 3 and
 // opens it again with the rolled back steps kept.
 import { afterEach, describe, expect, it } from 'vitest'
-import { historyOf, joinTimelines, syncTimeline, timelineOf, withBodyIds, type FaceFrame, type History, type SketchLoop, type Step, type StepParams, type Timeline } from '@slicerx/cad-history'
+import { historyOf, joinTimelines, syncTimeline, timelineOf, withBodyIds, withSketch, type FaceFrame, type History, type SketchLoop, type Step, type StepParams, type Timeline } from '@slicerx/cad-history'
 import type { MeshHandle } from '@slicerx/contracts'
 import { readProject } from '../src/export/import3mf'
 import { writeProject } from '../src/export/threemf'
@@ -83,6 +83,17 @@ describe('design timeline in the app', () => {
     const [fa, fb] = p.plates[0]!.objects.map((o) => o.fileId)
     expect(p.histories.get(fa!)!.steps.map((s) => s.id)).toEqual([id(0, 1)])
     expect(p.histories.get(fb!)!.steps.map((s) => s.id)).toEqual([id(1000, 2)])
+  })
+
+  it('saves and opens a finished sketch when no object has a history', async () => {
+    const { history: _h, ...stl } = entry('a', box())
+    const t = withSketch({ bodies: [], items: [], marker: 0 }, { id: 'k1', frame: top(), loops: [square()], on: { body: 'a', part: 0 } })
+    const bed = { widthMm: 256, depthMm: 256 }
+    const p = await readProject(writeProject({ plates: [{ id: 'p1', name: 'Plate 1', objects: [stl], settings: {} }], bed, settings: {}, timeline: t }), bed)
+    expect(p.timeline?.items).toEqual([{ ...t.items[0], on: { body: p.plates[0]!.objects[0]!.fileId, part: 0 } }])
+    expect(p.timeline?.marker).toBe(1)
+    expect(p.histories.size).toBe(0)
+    expect(p.historyNote).toBeUndefined()
   })
 })
 

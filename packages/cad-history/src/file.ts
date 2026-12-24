@@ -85,7 +85,8 @@ export function historyFiles(objects: readonly { id: string; history?: History; 
 
 /**
  * The design's parts of a project (version 3): bodies by 3MF object id with their base meshes, then the timeline.
- * A body whose object is not written (a copy, or gone) is left out with its features. Empty when nothing is left.
+ * A body whose object is not written (a copy, or gone) is left out with its features. Sketches are kept with no body
+ * at all, such as one drawn over an imported object. Empty when nothing is left.
  */
 export function timelineFiles(d: Timeline, fileIds: ReadonlyMap<string, number>): ZipEntry[] {
   const files: ZipEntry[] = []
@@ -98,7 +99,6 @@ export function timelineFiles(d: Timeline, fileIds: ReadonlyMap<string, number>)
     stores.set(b.id, store)
     bodies.push({ object: String(id), base: b.base.length ? store(b.base) : null, ...(b.exact ? { exact: true } : {}), ...(b.ended ? { ended: b.ended } : {}), ...(b.placed ? { placed: b.placed } : {}) })
   }
-  if (!bodies.length) return []
   const items: unknown[] = []
   let marker = 0
   d.items.forEach((it, i) => {
@@ -118,5 +118,6 @@ export function timelineFiles(d: Timeline, fileIds: ReadonlyMap<string, number>)
     }
     if (i < d.marker) marker = items.length
   })
+  if (!bodies.length && !items.length) return []
   return [{ name: 'Metadata/slicerx_history.json', data: JSON.stringify({ version: DESIGN_FILE_VERSION, sketchAnchors: SKETCH_ANCHORS, bodies, items, marker }) }, ...files]
 }
