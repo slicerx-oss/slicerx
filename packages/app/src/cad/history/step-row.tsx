@@ -71,7 +71,7 @@ export function StepRow(props: {
     if (e.key === 'F2') {
       e.preventDefault()
       setRenaming(true)
-    } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !(e.target instanceof HTMLInputElement)) {
       e.preventDefault()
       e.stopPropagation()
       const to = index + (e.key === 'ArrowUp' ? -1 : 1)

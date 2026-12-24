@@ -161,6 +161,8 @@ export function HistoryTree() {
           e.stopPropagation()
           return closeFilter()
         }
+        // the arrows, Home and End in a step's number field move its caret
+        if (e.target instanceof HTMLInputElement) return
         treeKey(e.currentTarget, e, (id, o) => setOpen((s) => ({ ...s, [id]: o })))
       }}
     >

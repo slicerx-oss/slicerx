@@ -166,6 +166,19 @@ describe('the Design tree', () => {
     expect(el.querySelector('[data-testid="model-tree-filter"]')).toBeNull()
   })
 
+  it("keeps the arrow, Home and End keys of a step's number in its field", () => {
+    set({ plate: [entry('o1', 'Pi enclosure', [step('a', { op: 'hollow', wallMm: 2 }), step('b', { op: 'hollow', wallMm: 3 })])], selection: 'o1', selectedIds: ['o1'] })
+    const el = render()
+    flushSync(() => el.querySelectorAll<HTMLElement>('.cad-step-name')[1]!.click())
+    const field = el.querySelector<HTMLInputElement>('.cad-step-edit input')!
+    field.focus()
+    for (const init of [{ key: 'ArrowLeft' }, { key: 'ArrowRight' }, { key: 'ArrowUp' }, { key: 'ArrowDown' }, { key: 'Home' }, { key: 'End' }, { key: 'ArrowUp', altKey: true }]) {
+      const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+      flushSync(() => field.dispatchEvent(e))
+      expect([init, document.activeElement === field, e.defaultPrevented]).toEqual([init, true, false])
+    }
+  })
+
   it('badges a broken step in red and a step with a note in orange, and shows lock and printable off', () => {
     const broken = [{ ...STEPS[0]!, broken: 'The sketch is gone.' }, { ...STEPS[1]!, note: 'Thin wall.' }, STEPS[2]!]
     set({ plate: [{ ...entry('o1', 'Pi enclosure', broken), locked: true, printable: false }], selection: 'o1', selectedIds: ['o1'] })
