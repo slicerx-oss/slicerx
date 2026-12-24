@@ -7,7 +7,10 @@ import { allPlates } from '../plate/all-plates'
 import { appStore, get, set, type AppState } from '../state/store'
 
 /** What counts as a project change; slicing state does not. */
-const INPUTS = ['plate', 'plates', 'objectSettings', 'slotSetup', 'mixes', 'layerMarks', 'overrides', 'easy', 'bed'] as const satisfies readonly (keyof AppState)[]
+const INPUTS = ['plate', 'plates', 'objectSettings', 'slotSetup', 'mixes', 'tower', 'layerMarks', 'overrides', 'easy', 'bed'] as const satisfies readonly (keyof AppState)[]
+
+/** The flush volumes changed, not only the measured tables behind them (filament/flush.ts writes `flush` again when they load). */
+const flushChanged = (a: AppState['flush'], b: AppState['flush']): boolean => a !== b && (a.manual !== b.manual || a.multiplier !== b.multiplier || a.multiplierSet !== b.multiplierSet)
 
 let dirty = false
 let tracking = false
@@ -153,7 +156,7 @@ export function startDirtyTracking(): void {
   if (tracking) return
   tracking = true
   appStore.subscribe((s, prev) => {
-    if (INPUTS.some((k) => s[k] !== prev[k])) {
+    if (INPUTS.some((k) => s[k] !== prev[k]) || flushChanged(s.flush, prev.flush)) {
       dirty = true
       if (!quiet) edits++
     }

@@ -347,6 +347,12 @@ async function addProjectShown(
         pinned.add(k)
       }
     }
+    if (own) {
+      // The flush volumes and tower spots it was saved with.
+      const { keepProjectFlushAndTower } = await import('../filament/project-kept')
+      await (await import('@slicerx/settings/flush')).loadFlushData().catch(() => undefined)
+      mine(() => keepProjectFlushAndTower(project.settings, madePlates, true))
+    }
     // Its printer G-code: stock text needs nothing, anything else waits for the person at the next slice.
     markOpenStage('settings')
     mine(() => undefined)

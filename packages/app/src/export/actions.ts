@@ -9,9 +9,11 @@ import { exportPlateGcode } from '../calibration/gcode'
 import { slotConfig } from '../filament/slot-config'
 import { currentHotends, currentMap, mapExtruders, mapHotends, masterExtruder, pickedMap } from '../filament/nozzle-map'
 import { slotOverridesFor, usedSlots } from '../filament/slots'
+import { areaOrigin } from '../plate/bed-origin'
 import { activeMeta, allPlates, projectBase, switchPlate } from '../plate/plates'
 import { printBlock } from '../plate/heimdall'
 import { heldBodies } from '../plate/timeline'
+import { plateTower } from '../plate/tower'
 import { projectPlans } from '../project/plans-source'
 import { markClean } from '../project/unsaved'
 import { slicePlate, STALE_SLICE } from '../state/actions'
@@ -23,7 +25,7 @@ import { savedPaintNote } from './paint-check'
 import { railFilaments, type RailFilaments } from './rail-filaments'
 import type { ProjectInput } from './threemf'
 import { fromVault } from './vault'
-import { evenFilamentLists } from '@slicerx/settings/slot-settings'
+import { evenFilamentLists, towerMm } from '@slicerx/settings/slot-settings'
 
 const fileBase = projectBase
 
@@ -125,6 +127,18 @@ function withSwaps(p: PlateMeta): PlateMeta {
 }
 
 /**
+ * Each plate's own tower spot as project files keep them, one entry per plate, when an opened project's plates stand
+ * theirs in different places. Otherwise the shown plate's, which the slot settings carry, is every plate's.
+ */
+function towerSpots(api: SettingsApi, plates: readonly PlateMeta[]): Record<string, string[]> {
+  const s = get()
+  const towers = plates.map((p) => plateTower(s, p.id))
+  if (towers.some((t) => t.auto) || towers.every((t) => t.x === towers[0]!.x && t.y === towers[0]!.y)) return {}
+  const [ox, oy] = areaOrigin((api.resolveConfig(s.easy, s.overrides) as Record<string, SettingValue>)['printable_area'])
+  return { wipe_tower_x: towers.map((t) => String(towerMm(t.x + ox))), wipe_tower_y: towers.map((t) => String(towerMm(t.y + oy))) }
+}
+
+/**
  * Builds the .sx3mf bytes for plates. `offPage` writes them in the project worker, so a big project no longer holds
  * the page for seconds; without a worker, or when it fails, the page writes them. `withoutHistory` writes the plates as
  * they show with no design history (a Vault upload): the upload check refuses the history's binary meshes and the
@@ -133,7 +147,7 @@ function withSwaps(p: PlateMeta): PlateMeta {
 export async function sx3mfBytes(plates: readonly PlateMeta[], extra: Partial<Pick<ProjectInput, 'settings' | 'gcode'>> = {}, opts: { offPage?: boolean; withoutHistory?: boolean } = {}): Promise<Uint8Array> {
   const s = get()
   const api = extra.settings ? null : await loadSettings()
-  const settings = extra.settings ?? orcaSettings(api!, {}, await railFilaments(api!))
+  const settings = extra.settings ?? orcaSettings(api!, towerSpots(api!, plates), await railFilaments(api!))
   // a project saved rolled back keeps the bodies made after the marker
   const held = extra.gcode || opts.withoutHistory ? [] : heldBodies(s)
   const written = (held.length ? plates.map((p) => ({ ...p, objects: [...p.objects, ...held.filter((h) => h.plate === p.id).map((h) => h.entry)] })) : plates).map(withSwaps)
