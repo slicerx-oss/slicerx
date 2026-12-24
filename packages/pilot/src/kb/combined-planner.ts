@@ -4,7 +4,7 @@
 // and printer profiles, clamps, blockers and questions) first, then the
 // knowledge planner for what it leaves out (nozzle geometry, melt-rate speed
 // caps, chamber and printer baseline speeds). Keys planSettings decides keep
-// its value and reason.
+// its value and reason, and a key past the printer's limit stays out.
 import type { PilotMachine, SettingValue } from '@slicerx/contracts'
 import { planSettings } from '@slicerx/settings'
 import type { PlannedChange, PlanOptions, PlanResult, SettingsPlanner } from '../planner'
@@ -22,11 +22,16 @@ export function createCombinedPlanner(kb: KnowledgeBase): SettingsPlanner {
       const t: PilotMachine = { printer: resolve('printer', to.printer), material: resolve('filament', to.material), nozzle: to.nozzle }
       const fallback = kbPlanner.plan(f, t, current)
       let sp: ReturnType<typeof planSettings>
+      let refused: typeof sp.refused
       try {
         const planOpts: Parameters<typeof planSettings>[3] = {}
         if (current && Object.keys(current).length) planOpts.keep = new Set(Object.keys(current))
         if (opts.goals?.length) planOpts.intent = { goals: opts.goals.map((g) => (g.level ? { id: g.id, level: g.level } : { id: g.id })) }
-        sp = planSettings({ printer: f.printer, filament: f.material, nozzleDiameter: f.nozzle }, { printer: t.printer, filament: t.material, nozzleDiameter: t.nozzle }, opts.base, planOpts)
+        const [a, b] = [{ printer: f.printer, filament: f.material, nozzleDiameter: f.nozzle }, { printer: t.printer, filament: t.material, nozzleDiameter: t.nozzle }]
+        sp = planSettings(a, b, opts.base, planOpts)
+        // planSettings skips the overridden keys, limits included, and the knowledge planner fills them: check them here.
+        const { keep, ...rest } = planOpts
+        refused = keep ? planSettings(a, b, opts.base, rest).refused : sp.refused
       } catch {
         return fallback
       }
@@ -38,8 +43,9 @@ export function createCombinedPlanner(kb: KnowledgeBase): SettingsPlanner {
         if (c.goal) change.goal = c.goal
         changes.set(c.key, change)
       }
+      const settled = new Set([...changes.keys(), ...refused.map((r) => r.key)])
       // A blocked setup (abrasive filament on a soft nozzle) gets no settings, only the reasons.
-      if (sp.blockers.length === 0) for (const c of fallback.changes) if (!changes.has(c.key)) changes.set(c.key, c)
+      if (sp.blockers.length === 0) for (const c of fallback.changes) if (!settled.has(c.key)) changes.set(c.key, c)
       const warnings = [...new Set([...sp.warnings, ...fallback.warnings])]
       return {
         from,
@@ -51,7 +57,7 @@ export function createCombinedPlanner(kb: KnowledgeBase): SettingsPlanner {
         caveats: sp.caveats,
         advice: sp.advice,
         clamps: sp.clamps,
-        refused: sp.refused,
+        refused,
         tellUser: sp.tellUser,
         computedMs: sp.computedMs,
       }

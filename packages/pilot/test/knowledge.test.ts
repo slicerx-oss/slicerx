@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
+import type { PrintConfig } from '@slicerx/contracts'
 import { describe, expect, it } from 'vitest'
 import { evalKb } from '../evals/harness'
 import { parseIntent } from '../src/intent'
@@ -75,5 +76,23 @@ describe('combined planner', () => {
     expect(petg['nozzle_temperature']).toBe(245)
     const big = Object.fromEntries(p.plan({ printer: 'prusa_mk4s', material: 'petg', nozzle: 0.4 }, { printer: 'Prusa MK4S', material: 'PETG', nozzle: 0.6 }).changes.map((c) => [c.key, c.after]))
     expect(big['layer_height']).toBe(0.3)
+  })
+
+  it('leaves out a bed temperature the printer limit refused', async () => {
+    const { createCombinedPlanner } = await import('../src/kb/combined-planner')
+    const r = createCombinedPlanner(kb).plan({ printer: 'bambu_a1_mini', material: 'pla', nozzle: 0.4 }, { printer: 'bambu_a1_mini', material: 'abs', nozzle: 0.4 }, undefined, { base: { hot_plate_temp: [55], textured_plate_temp: [55] } as unknown as PrintConfig })
+    const refused = (r.refused ?? []).map((x) => x.key)
+    expect(refused).toEqual(expect.arrayContaining(['hot_plate_temp', 'textured_plate_temp']))
+    expect(r.changes.map((c) => c.key).filter((k) => refused.includes(k))).toEqual([])
+    expect(r.changes.find((c) => c.key === 'nozzle_temperature')).toBeDefined()
+  })
+
+  it('still plans the keys an earlier plan set, but not past the printer limit', async () => {
+    const { createCombinedPlanner } = await import('../src/kb/combined-planner')
+    const petg = { nozzle_temperature: 245, hot_plate_temp: 70, textured_plate_temp: 70 }
+    const r = createCombinedPlanner(kb).plan({ printer: 'bambu_a1_mini', material: 'petg', nozzle: 0.4 }, { printer: 'bambu_a1_mini', material: 'abs', nozzle: 0.4 }, petg, { base: petg as unknown as PrintConfig })
+    expect(r.changes.find((c) => c.key === 'nozzle_temperature')?.after).toBe(260)
+    expect(r.changes.map((c) => c.key).filter((k) => k.endsWith('_plate_temp'))).toEqual([])
+    expect((r.refused ?? []).map((x) => x.key)).toEqual(expect.arrayContaining(['hot_plate_temp', 'textured_plate_temp']))
   })
 })
