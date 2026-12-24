@@ -485,7 +485,9 @@ pub(crate) fn dismiss_call(b: &Arc<Bridge>, p: &Value) -> Rpc<Value> {
 
 /// One round of the heater steps after a watch pause nobody answered: bed off (nozzle held) after
 /// the first limit, both heaters off after the second. A printer that left the paused state was
-/// answered and is forgotten. Each step is in the audit log with origin `watch`.
+/// answered and is forgotten. A step the printer did not take is sent again next round, unless the
+/// printer has no such command. Each step is in the audit log with origin `watch`, and so is its
+/// first refusal.
 pub(crate) async fn heater_steps(b: &Arc<Bridge>) {
     let steps = b.hub.pause_steps;
     let now = now_ms();
@@ -498,28 +500,52 @@ pub(crate) async fn heater_steps(b: &Arc<Bridge>) {
         if let Some(r) = crate::hub::lock(&b.hub.auto_paused).get_mut(&printer) {
             r.seen_paused |= rec.seen_paused;
         }
-        let (name, change) = match round {
+        let bed = ("bed_off", sx_connect::Adjustment::Bed { celsius: 0 });
+        let nozzle = ("heaters_off", sx_connect::Adjustment::Nozzle { celsius: 0 });
+        let due = match round {
             PauseRound::Wait => continue,
             PauseRound::Forget => {
                 crate::hub::lock(&b.hub.auto_paused).remove(&printer);
                 continue;
             }
-            PauseRound::BedOff => ("bed_off", sx_connect::Adjustment::Bed { celsius: 0 }),
-            PauseRound::HeatersOff => ("heaters_off", sx_connect::Adjustment::Nozzle { celsius: 0 }),
+            PauseRound::BedOff => vec![bed],
+            // A bed that never took its own step goes off here too.
+            PauseRound::HeatersOff if !rec.bed_off => vec![bed, nozzle],
+            PauseRound::HeatersOff => vec![nozzle],
         };
-        let out = heater_off(b, &printer, &change).await;
-        b.hub.audit(json!({
-            "origin": "watch", "action": "printer.adjust", "step": name, "printerId": printer,
-            "ok": out.is_ok(), "error": out.as_ref().err().map(|e| e.message.clone()),
-        }));
-        if let Some(r) = crate::hub::lock(&b.hub.auto_paused).get_mut(&printer) {
-            if name == "bed_off" {
-                r.bed_off = true;
-            } else {
-                r.all_off = true;
+        for (name, change) in due {
+            // The last reading can be from before a lost connection: read again, so a print somebody
+            // resumed meanwhile keeps its heat.
+            let st = crate::hub_rpc::observe(b, &printer).await;
+            if st.is_none_or(|st| st.state != sx_connect::PrinterState::Paused) {
+                break;
+            }
+            let out = heater_off(b, &printer, &change).await;
+            let refused_before = {
+                let mut paused = crate::hub::lock(&b.hub.auto_paused);
+                let Some(r) = paused.get_mut(&printer) else { break };
+                let (done, refused) = if name == "bed_off" {
+                    (&mut r.bed_off, &mut r.refused.0)
+                } else {
+                    (&mut r.all_off, &mut r.refused.1)
+                };
+                *done = settled(&out);
+                std::mem::replace(refused, out.is_err())
+            };
+            if out.is_ok() || !refused_before {
+                b.hub.audit(json!({
+                    "origin": "watch", "action": "printer.adjust", "step": name, "printerId": printer,
+                    "ok": out.is_ok(), "error": out.as_ref().err().map(|e| e.message.clone()),
+                }));
             }
         }
     }
+}
+
+/// Whether a heater step is over: the printer took it, or its connection cannot send heater commands,
+/// so asking again never helps.
+fn settled(out: &Rpc<()>) -> bool {
+    out.as_ref().err().is_none_or(|e| e.code == "not_supported")
 }
 
 /// What one round of [`heater_steps`] does with a watch pause.
@@ -554,10 +580,10 @@ fn pause_round(
         };
     }
     rec.seen_paused = true;
-    if !rec.bed_off && elapsed >= bed_after {
-        PauseRound::BedOff
-    } else if rec.bed_off && !rec.all_off && elapsed >= all_after {
+    if !rec.all_off && elapsed >= all_after {
         PauseRound::HeatersOff
+    } else if !rec.bed_off && elapsed >= bed_after {
+        PauseRound::BedOff
     } else {
         PauseRound::Wait
     }
@@ -650,8 +676,9 @@ async fn heater_off(b: &Arc<Bridge>, printer: &str, change: &sx_connect::Adjustm
 
 #[cfg(test)]
 mod tests {
-    use super::{PauseRound, pause_note, pause_round, sniff_image};
+    use super::{PauseRound, pause_note, pause_round, settled, sniff_image};
     use crate::hub::AutoPaused;
+    use crate::rpc::RpcError;
     use serde_json::json;
     use std::time::Duration;
     use sx_connect::PrinterState;
@@ -711,6 +738,33 @@ mod tests {
         // Back and idle: someone ended the print.
         let idle = Some(PrinterState::Idle);
         assert_eq!(pause_round(&mut rec, idle, 2800, steps), PauseRound::Forget);
+    }
+
+    #[test]
+    fn a_bed_that_refuses_its_step_does_not_hold_the_nozzle_on() {
+        let steps = (Duration::from_millis(600), Duration::from_millis(1500));
+        let mut rec = AutoPaused {
+            at_ms: 1000,
+            ..AutoPaused::default()
+        };
+        let paused = Some(PrinterState::Paused);
+        assert_eq!(pause_round(&mut rec, paused, 1700, steps), PauseRound::BedOff);
+        assert_eq!(pause_round(&mut rec, paused, 1800, steps), PauseRound::BedOff);
+        assert_eq!(pause_round(&mut rec, paused, 2500, steps), PauseRound::HeatersOff);
+        // The nozzle went off and the bed still did not: the bed is asked again.
+        rec.all_off = true;
+        assert_eq!(pause_round(&mut rec, paused, 2600, steps), PauseRound::BedOff);
+        rec.bed_off = true;
+        assert_eq!(pause_round(&mut rec, paused, 2700, steps), PauseRound::Wait);
+    }
+
+    #[test]
+    fn a_heater_step_is_asked_again_unless_the_printer_cannot_take_it() {
+        assert!(settled(&Ok(())));
+        assert!(settled(&Err(RpcError::new("not_supported", "no changes"))));
+        for code in ["timeout", "unreachable", "refused", "protocol"] {
+            assert!(!settled(&Err(RpcError::new(code, "try again"))), "{code}");
+        }
     }
 
     #[test]

@@ -204,14 +204,15 @@ fn agent_role() -> crate::roles::Role {
 /// State, layer and layer count a printer last reported.
 pub(crate) type Observed = (PrinterState, Option<u32>, Option<u32>);
 
-/// A print the watch paused: when, whether a reading has shown it paused yet, and which heater
-/// steps followed.
+/// A print the watch paused: when, whether a reading has shown it paused yet, which heater steps
+/// the printer took, and which (bed, both) it refused the last time.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct AutoPaused {
     pub at_ms: u64,
     pub seen_paused: bool,
     pub bed_off: bool,
     pub all_off: bool,
+    pub refused: (bool, bool),
 }
 
 /// A file this hub put on a printer: its content hash, and the size and time the printer reported

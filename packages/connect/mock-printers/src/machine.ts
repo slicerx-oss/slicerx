@@ -53,6 +53,8 @@ export class MockMachine {
   relative = false
   /** How many `G90` lines to refuse next, to show a jog that cannot restore absolute mode. */
   failG90 = 0
+  /** How many `M140` lines to refuse next, to show a bed that does not take its target. */
+  failM140 = 0
   /** How long an upload takes before the file lands, in milliseconds (`/slow`), to race uploads and starts. */
   uploadDelayMs = 0
   /** Status reads that start before this time (ms since the epoch) answer with the state at their start, `statusHoldMs` later. */
@@ -141,6 +143,10 @@ export class MockMachine {
     if (line === 'G90' && this.failG90 > 0) {
       this.failG90--
       throw new MockError(500, 'G90 refused')
+    }
+    if (line.startsWith('M140') && this.failM140 > 0) {
+      this.failM140--
+      throw new MockError(500, 'M140 refused')
     }
     // Homing finds every axis's end stop; the head rests at the origin.
     if (line === 'G28') {

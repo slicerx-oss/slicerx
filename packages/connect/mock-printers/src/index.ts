@@ -378,12 +378,13 @@ export async function startMocks(opts: StartOptions = {}): Promise<RunningMocks>
       if (b.storage) prusaExtra.storage = b.storage
       return { json: { storage: prusaExtra.storage } }
     }
-    // POST /motion {mock, homed?, position?, failG90?}: where the head is and which axes are homed.
+    // POST /motion {mock, homed?, position?, failG90?, failM140?}: where the head is, which axes are homed and which lines fail next.
     if (req.path === '/motion' && req.method === 'POST') {
-      const b = req.json() as { mock: string; homed?: string; position?: [number, number, number]; failG90?: number }
+      const b = req.json() as { mock: string; homed?: string; position?: [number, number, number]; failG90?: number; failM140?: number }
       const m = machines.get(b.mock)
       if (!m) return { status: 404 }
       if (b.failG90 !== undefined) m.failG90 = b.failG90
+      if (b.failM140 !== undefined) m.failM140 = b.failM140
       if (b.homed !== undefined) m.homed = b.homed
       if (b.position) m.position = b.position
       return { json: { homed: m.homed, position: m.position } }

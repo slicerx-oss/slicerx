@@ -2829,6 +2829,76 @@ async fn an_unanswered_watch_pause_turns_the_bed_then_the_nozzle_off() {
 }
 
 #[tokio::test]
+async fn a_bed_off_step_the_printer_refused_is_sent_again() {
+    let dir = temp_dir("heaters-refused");
+    let broker = Arc::new(ApprovalBroker::new().unwrap());
+    let cfg = LinkConfig {
+        port: 0,
+        fixed_code: Some(CODE.to_owned()),
+        fixed_watch_code: Some(WATCH_CODE.to_owned()),
+        state_dir: Some(dir.clone()),
+        watch_every: Duration::from_millis(100),
+        push_url: String::new(),
+        pause_bed_off_after: Duration::from_millis(600),
+        pause_heaters_off_after: Duration::from_millis(2000),
+        ..LinkConfig::loopback()
+    };
+    let link = serve_with_approvals(
+        cfg,
+        Arc::new(BrokerGate(broker.clone())),
+        Arc::new(MemorySecrets::new()),
+        Some(broker),
+    )
+    .await
+    .unwrap();
+    let mocks = common::Mocks::start("moonraker", &[]).await;
+    let mut app = paired(&link).await;
+    add_bay4(&mut app, &mocks).await;
+    mocks.set_state("moonraker", "printing").await;
+    wait_bed(&mut app, "busy").await;
+    let _ = call(
+        &mut app,
+        3,
+        "watch.autoPause",
+        json!({ "printerId": "bay-4", "enabled": true }),
+    )
+    .await;
+    // The printer refuses the bed command three times, then takes it.
+    mocks.set_motion("moonraker", json!({ "failM140": 3 })).await;
+    let mut det = connect(&link).await;
+    let pp = pairing::proof_params(&mut det, WATCH_CODE, json!({})).await;
+    let _ = call(&mut det, 1, "pair", pp).await;
+    let r = call(
+        &mut det,
+        2,
+        "watch.report",
+        json!({ "printerId": "bay-4", "kind": "spaghetti", "confidence": 0.92, "confirmed": true }),
+    )
+    .await;
+    assert_eq!(r["result"]["paused"], true, "{r}");
+    let mut log = Vec::new();
+    let mut audit = String::new();
+    for _ in 0..60 {
+        log = mock_log(&mocks).await;
+        audit = std::fs::read_to_string(dir.join("audit.jsonl")).unwrap_or_default();
+        if audit.contains("\"step\":\"heaters_off\"") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let gcode: Vec<&String> = log.iter().filter(|l| l.starts_with("gcode ")).collect();
+    assert_eq!(gcode, vec!["gcode M140 S0", "gcode M104 S0"], "{audit}");
+    // The audit log has the refusal once, not once a round, and the step that went through.
+    let bed: Vec<Value> = audit
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|l| l["step"] == "bed_off")
+        .map(|l| l["ok"].clone())
+        .collect();
+    assert_eq!(bed, vec![json!(false), json!(true)], "{audit}");
+}
+
+#[tokio::test]
 async fn an_answered_watch_pause_keeps_its_heaters() {
     let broker = Arc::new(ApprovalBroker::new().unwrap());
     let cfg = LinkConfig {
