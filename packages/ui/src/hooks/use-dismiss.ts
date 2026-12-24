@@ -10,6 +10,8 @@ export function useDismiss(ref: RefObject<HTMLElement | null>, active: boolean, 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
+        // the browser would also close the dialog it is in
+        e.preventDefault()
         onDismiss()
       }
     }
