@@ -510,6 +510,21 @@ fn percent(cfg: &crate::config::PrintConfig, key: &str, default: f64) -> f64 {
     }
 }
 
+/// The settings the last layer's walls are built with. [`island_walls`] reads `initial_layer_min_bead_width` on the
+/// first layer and the last, but it is the first layer's own: here it is what `min_bead_width` says.
+pub(crate) fn past_first_layer(
+    cfg: &crate::config::PrintConfig,
+) -> std::borrow::Cow<'_, crate::config::PrintConfig> {
+    let (own, first) = ("min_bead_width", "initial_layer_min_bead_width");
+    let width = percent(cfg, own, 85.0);
+    if !cfg.arachne_walls() || width.to_bits() == percent(cfg, first, 85.0).to_bits() {
+        return std::borrow::Cow::Borrowed(cfg);
+    }
+    let mut c = cfg.clone();
+    c.raw.insert(first.to_owned(), serde_json::json!(width));
+    std::borrow::Cow::Owned(c)
+}
+
 /// Walls of every island of `region` by the Arachne generator, in the shape the rest of the pipeline
 /// reads: per island the wall lines, and the area left for infill (`overlap` is the infill overlap,
 /// in units). Falls back to fixed-width walls for an island the generator cannot process.

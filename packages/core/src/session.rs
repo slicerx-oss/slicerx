@@ -9776,6 +9776,12 @@ impl SliceSession {
                     })
                 });
             let mut group_area = None;
+            // The settings the walls are built with.
+            let walls_cfg = if layer > 0 && layer + 1 == n {
+                crate::arachne::past_first_layer(cfg)
+            } else {
+                std::borrow::Cow::Borrowed(cfg)
+            };
             let (islands, inner) = match group.first() {
                 Some(&first) if group.len() > 1 => {
                     let own = if ri == first {
@@ -9785,7 +9791,7 @@ impl SliceSession {
                             .collect();
                         let outline = perimeters::union_all(&all);
                         let (islands, inner) = perimeters::walls_for_top(
-                            cfg,
+                            &walls_cfg,
                             &outline,
                             loops,
                             w,
@@ -9833,7 +9839,7 @@ impl SliceSession {
                     // Counterbore floors a bridge can span are not walled; they print as bridging infill.
                     let walled = perimeters::difference(shapes, &counterbore_cut);
                     let (islands, inner) = perimeters::walls_for_top(
-                        cfg,
+                        &walls_cfg,
                         &walled,
                         loops,
                         w,
@@ -9879,7 +9885,7 @@ impl SliceSession {
                         .and_then(memo);
                     let fresh = || {
                         perimeters::walls_for_top(
-                            cfg,
+                            &walls_cfg,
                             shapes,
                             loops,
                             w,
@@ -9897,7 +9903,7 @@ impl SliceSession {
                         (Some(v), ..) => (**v).clone(),
                         (None, Some(c), Some(top)) if cfg.arachne_walls() => crate::arachne::island_walls_or(
                             shapes,
-                            cfg,
+                            &walls_cfg,
                             loops,
                             own_overlap,
                             layer_height,
@@ -9916,7 +9922,7 @@ impl SliceSession {
                         if cfg.arachne_walls() {
                             crate::arachne::reference::island_walls(
                                 shapes,
-                                cfg,
+                                &walls_cfg,
                                 loops,
                                 own_overlap,
                                 layer_height,

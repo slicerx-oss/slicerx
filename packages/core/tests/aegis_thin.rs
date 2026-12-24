@@ -91,7 +91,12 @@ fn plate() -> (Arc<Mesh>, Vec<Feature>) {
 }
 
 fn run(m: &Arc<Mesh>, precise: bool) -> String {
-    let config = json!({
+    run_with(m, precise, &json!({}))
+}
+
+/// [`run`] with `extra` settings on top.
+fn run_with(m: &Arc<Mesh>, precise: bool, extra: &serde_json::Value) -> String {
+    let mut config = json!({
         "wall_generator": "aegis",
         "wall_loops": 2,
         "outer_wall_line_width": 0.42,
@@ -110,6 +115,9 @@ fn run(m: &Arc<Mesh>, precise: bool) -> String {
         "use_relative_e_distances": true,
         "slow_down_for_layer_cooling": false,
     });
+    for (k, v) in extra.as_object().unwrap() {
+        config[k] = v.clone();
+    }
     let req: SliceRequest =
         serde_json::from_value(json!({"plate": {"objects": [{"mesh": "m"}]}, "config": config})).unwrap();
     let m = m.clone();
@@ -238,4 +246,33 @@ fn aegis_fills_thin_fins_and_a_small_peg() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `initial_layer_min_bead_width` sets the first layer's narrowest wall line and no other's: the last layer takes
+/// `min_bead_width`, as every layer above the first does.
+#[test]
+fn the_first_layers_narrowest_wall_line_leaves_the_last_layer_alone() {
+    let (m, _) = plate();
+    let layers = |initial: u32| {
+        let g = run_with(
+            &m,
+            true,
+            &json!({"min_bead_width": 50, "initial_layer_min_bead_width": initial}),
+        );
+        let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (z, x0, y0, x1, y1, e) in extrusions(&g) {
+            out.entry(format!("{z:.2}"))
+                .or_default()
+                .push(format!("{x0:.3} {y0:.3} {x1:.3} {y1:.3} {e:.4}"));
+        }
+        out
+    };
+    let (narrow, wide) = (layers(85), layers(100));
+    assert_eq!(narrow.len(), 20);
+    let changed: Vec<&String> = narrow
+        .iter()
+        .filter(|(z, moves)| wide.get(*z) != Some(moves))
+        .map(|(z, _)| z)
+        .collect();
+    assert_eq!(changed, ["0.20"]);
 }
