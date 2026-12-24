@@ -4,7 +4,8 @@
 // finished slice stale. The math lives in ./transform.
 import type { MeshHandle, MeshPart, PlateCheck } from '@slicerx/contracts'
 import type { History } from '@slicerx/cad-history'
-import { get, markStale, selectedIds, set, toast, type PlateEntry } from '../state/store'
+import { get, markStale, selectedIds, set, toast, type PaintData, type PlateEntry } from '../state/store'
+import { paintOfPiece, partChoices, sharedSettings, volumesOfPiece } from './carry'
 import { bake, mergeParts, primitive, splitPieces, splitToObjects, type PrimitiveShape } from './mesh-ops'
 import { arrange, ARRANGE_DEFAULTS, fillCount, placeOnPlate, type ArrangeOptions, type ArrangeResult } from './arrange'
 import { placedLifted } from './lift'
@@ -465,7 +466,10 @@ function colorsFor(src: Pick<PlateEntry, 'colors' | 'parts'>, from: readonly num
   return from.map((i) => src.colors[i] ?? src.colors[0] ?? objectPalette()[((src.parts[i]?.slot ?? 1) - 1) % 6]!)
 }
 
-/** Split to parts: each connected piece becomes a part of the same object. Returns the new part count. */
+/**
+ * Split to parts: each connected piece becomes a part of the same object, with the filament, settings and paint of the
+ * part it was. A copy becomes an object of its own, with its source's settings. Returns the new part count.
+ */
 export async function splitSelectedToParts(host: Loader): Promise<number> {
   const src = selectedEntry()
   if (!src) return 0
@@ -478,14 +482,23 @@ export async function splitSelectedToParts(host: Loader): Promise<number> {
   const handle = await host.loadParts(src.name, parts)
   // Splitting ends a CAD history: the parts are the new start.
   const history = src.history ? (await import('../cad/history/record')).endHistory(src, parts, 'the object was split into parts.') : undefined
-  const { history: _h, ...plain } = src
+  const { history: _h, instanceOf: _was, slotOverrides: _s, partSettings: _p, paint: _t, ...plain } = src
   const cur = get().plate
-  set({ plate: cur.map((p) => (p.id === src.id ? { ...plain, handle, parts, colors: colorsFor(src, pieces.map((x) => x.from)), ...(history ? { history } : {}) } : p)) })
+  const kept = partChoices(cur, src, pieces.map((x) => [src.parts[x.from]!.name, x.part.name]))
+  // copies of the object are not split and read its settings under the old part names
+  const partSettings = cur.some((p) => p.instanceOf === src.id) && src.partSettings ? { ...src.partSettings, ...kept.partSettings } : kept.partSettings
+  const paint: PaintData = {}
+  pieces.forEach((x, i) => {
+    const own = paintOfPiece(src.paint?.[x.from], x.triangles)
+    if (own) paint[i] = own
+  })
+  const next: PlateEntry = { ...plain, handle, parts, colors: colorsFor(src, pieces.map((x) => x.from)), ...kept, ...(partSettings ? { partSettings } : {}), ...(Object.keys(paint).length ? { paint } : {}), ...(history ? { history } : {}) }
+  set({ plate: cur.map((p) => (p.id === src.id ? next : p)), ...(src.instanceOf ? sharedSettings(get(), src, [src.id]) : {}) })
   markStale()
   return parts.length
 }
 
-/** Split to objects: each connected piece becomes its own object, left where it was. */
+/** Split to objects: each connected piece becomes its own object, left where it was, with what the object set for it. */
 export async function splitSelectedToObjects(host: Loader): Promise<number> {
   const src = selectedEntry()
   if (!src) return 0
@@ -499,12 +512,14 @@ export async function splitSelectedToObjects(host: Loader): Promise<number> {
     pieces.map(async (piece, i) => {
       const name = `${src.name} ${i + 1}`
       const handle = await host.loadParts(name, piece.parts)
-      return { id: newObjectId(), name, handle, parts: piece.parts, colors: colorsFor(src, [piece.from]), transform: piece.transform, ...(src.source ? { source: src.source } : {}) }
+      const paint = paintOfPiece(src.paint?.[piece.from], piece.triangles)
+      const kept = { ...partChoices(get().plate, src, [[src.parts[piece.from]!.name, piece.parts[0]!.name]]), ...volumesOfPiece(src, piece.parts, piece.into), ...(paint ? { paint: { 0: paint } } : {}) }
+      return { id: newObjectId(), name, handle, parts: piece.parts, colors: colorsFor(src, [piece.from]), transform: piece.transform, ...kept, ...(src.source ? { source: src.source } : {}) }
     }),
   )
   const cur = get().plate
   const at = cur.findIndex((p) => p.id === src.id)
-  set({ plate: [...cur.slice(0, at), ...entries, ...cur.slice(at + 1)], selection: entries[0]?.id ?? null, selectedIds: entries.map((e) => e.id) })
+  set({ plate: [...cur.slice(0, at), ...entries, ...cur.slice(at + 1)], ...sharedSettings(get(), src, entries.map((e) => e.id)), selection: entries[0]?.id ?? null, selectedIds: entries.map((e) => e.id) })
   markStale()
   return entries.length
 }

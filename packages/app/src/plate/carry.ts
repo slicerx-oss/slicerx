@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
-// What an object keeps beside its mesh, taken along when an edit makes new objects of it: the filament choices and
-// settings kept by part name, the object's own settings and its volumes.
-import type { AppState, PlateEntry, PlateVolumeEntry } from '../state/store'
+// What an object keeps beside its mesh, taken along when a cut, a split or a merge makes new objects or parts of it:
+// the filament choices and settings kept by part name, the object's own settings, its volumes, and paint by triangle.
+import type { AppState, PaintData, PlateEntry, PlateVolumeEntry } from '../state/store'
 import { partOverridesOf, sourceId } from './object-settings'
 import { bounds, identity, multiply, type Mat4 } from './transform'
 
@@ -45,4 +45,17 @@ export function volumesOfPiece(e: PlateEntry, parts: PlateEntry['parts'], into: 
     return !b || !piece || axes.every((k) => b.max[k]! > piece.min[k]! && b.min[k]! < piece.max[k]!)
   })
   return volumes.length ? { volumes } : {}
+}
+
+/** A part's paint on a piece of it whose triangle i was the part's `triangles[i]`; without `triangles` the piece is the whole part. */
+export function paintOfPiece(paint: PaintData[number] | undefined, triangles: readonly number[] | undefined): PaintData[number] | undefined {
+  if (!paint || !triangles) return paint
+  const out: Record<string, Record<number, string>> = {}
+  for (const [layer, texts] of Object.entries(paint)) {
+    triangles.forEach((t, i) => {
+      const text = texts?.[t]
+      if (text !== undefined) (out[layer] ??= {})[i] = text
+    })
+  }
+  return Object.keys(out).length ? out : undefined
 }

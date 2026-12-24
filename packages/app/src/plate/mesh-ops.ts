@@ -8,11 +8,16 @@ import { apply, identity, multiply, type Mat4, type Vec3 } from './transform'
 
 /** Groups triangles that share a vertex position (welded to 1 um) into connected pieces (meshPieces). */
 export function components(part: MeshPart): MeshPart[] {
+  return componentsOf(part).map((x) => x.part)
+}
+
+/** The connected pieces, each with the part's triangle its own triangle i was; without them when the part is one piece. */
+function componentsOf(part: MeshPart): { part: MeshPart; triangles?: number[] }[] {
   const pos = part.positions
   const idx = part.indices
   const groups = meshPieces(pos, idx).triangles
-  if (groups.length <= 1) return [part]
-  const out: MeshPart[] = []
+  if (groups.length <= 1) return [{ part }]
+  const out: { part: MeshPart; triangles: number[] }[] = []
   let n = 0
   // a piece keeps its triangles' exact normals, six numbers per triangle in the same order
   const normals = part.normals?.length === idx.length * 2 ? part.normals : undefined
@@ -35,10 +40,10 @@ export function components(part: MeshPart): MeshPart[] {
         ix.push(nv)
       }
     }
-    out.push({ name: `${part.name} ${++n}`, slot: part.slot, positions: new Float32Array(p), indices: new Uint32Array(ix), ...(nm ? { normals: nm } : {}) })
+    out.push({ part: { name: `${part.name} ${++n}`, slot: part.slot, positions: new Float32Array(p), indices: new Uint32Array(ix), ...(nm ? { normals: nm } : {}) }, triangles: tris })
   }
   // Biggest piece first, so the main body keeps the first name.
-  return out.sort((a, b) => b.indices.length - a.indices.length)
+  return out.sort((a, b) => b.triangles.length - a.triangles.length)
 }
 
 /** Every connected piece of every part, as parts. */
@@ -46,9 +51,9 @@ export function splitToParts(parts: readonly MeshPart[]): MeshPart[] {
   return splitPieces(parts).map((x) => x.part)
 }
 
-/** The connected pieces of the parts, each with the index of the part it came from. */
-export function splitPieces(parts: readonly MeshPart[]): { part: MeshPart; from: number }[] {
-  return parts.flatMap((p, from) => components(p).map((part) => ({ part, from })))
+/** The connected pieces of the parts, each with the index of the part it came from and, for a part that split, that part's triangles. */
+export function splitPieces(parts: readonly MeshPart[]): { part: MeshPart; from: number; triangles?: number[] }[] {
+  return parts.flatMap((p, from) => componentsOf(p).map((x) => ({ ...x, from })))
 }
 
 function boundsOf(parts: readonly MeshPart[]): { min: Vec3; max: Vec3 } {
@@ -86,6 +91,10 @@ export interface SplitObject {
   transform: Mat4
   /** The index of the source part the piece came from. */
   from: number
+  /** The source part's triangle each of the piece's triangles was; absent when the part is one piece. */
+  triangles?: number[]
+  /** From the source object's coordinates to the piece's. */
+  into: Mat4
 }
 
 /**
@@ -95,10 +104,10 @@ export interface SplitObject {
 export function splitToObjects(parts: readonly MeshPart[], transform: Mat4): SplitObject[] {
   const pieces = splitPieces(parts)
   if (pieces.length <= 1) return []
-  return pieces.map(({ part: piece, from }) => {
+  return pieces.map(({ part: piece, ...of }) => {
     const b = boundsOf([piece])
     const c: Vec3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, 0]
-    return { parts: [shift(piece, [-c[0], -c[1], 0])], transform: multiply(transform, translation(c)), from }
+    return { parts: [shift(piece, [-c[0], -c[1], 0])], transform: multiply(transform, translation(c)), into: translation([-c[0], -c[1], 0]), ...of }
   })
 }
 

@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
-// An object's colors are per part (colors[i] is part i's), so split and merge carry each part's own color.
+// An object's colors are per part (colors[i] is part i's), so split and merge carry each part's own color. So do its
+// filament choices, settings, paint and volumes.
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { MeshHandle, MeshPart } from '@slicerx/contracts'
+import { effectiveSlot } from '../src/filament/slots'
 import { mergeSelected, splitSelectedToObjects, splitSelectedToParts } from '../src/plate/edit'
 import { bake, boxMesh } from '../src/plate/mesh-ops'
-import { compose } from '../src/plate/transform'
+import { objectOverrides, partOverridesOf } from '../src/plate/object-settings'
+import { bounds, compose } from '../src/plate/transform'
+import { requestVolumes } from '../src/plate/volumes'
 import { get, set, type PlateEntry } from '../src/state/store'
 
 const handle = (id: string): MeshHandle => ({ id, hash: id, name: id, triangles: 12, bboxMm: [20, 20, 20], openEdges: 0, parts: [] })
@@ -23,7 +27,7 @@ function twoBoxes(name: string, slot: number): MeshPart {
 const box = (name: string, slot: number, x = 0): MeshPart => ({ ...bake(boxMesh(10, 10, 10), at(x)), name, slot })
 const entry = (id: string, parts: MeshPart[], colors: string[], x = 100): PlateEntry => ({ id, name: id, handle: handle(id), parts, colors, transform: compose({ position: [x, 100, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }) })
 
-beforeEach(() => set({ plate: [], plates: [{ id: 'p1', name: 'Plate 1', objects: [], settings: { sequence: 'by-layer' } }], activePlate: 'p1', selection: null, selectedIds: [], toast: null }))
+beforeEach(() => set({ plate: [], plates: [{ id: 'p1', name: 'Plate 1', objects: [], settings: { sequence: 'by-layer' } }], activePlate: 'p1', selection: null, selectedIds: [], objectSettings: {}, toast: null }))
 
 describe('per-part colors', () => {
   // Part 0 prints in slot 2 and part 1 in slot 1: indexing the colors by slot would swap them.
@@ -58,5 +62,61 @@ describe('per-part colors', () => {
     set({ plate: [entry('one', [box('a', 2)], [RED], 60), entry('two', [box('b', 1)], [GREEN], 160)], selection: 'one', selectedIds: ['one', 'two'] })
     await mergeSelected(loader)
     expect(get().plate[0]!.colors).toEqual([RED, GREEN])
+  })
+})
+
+const slots = (e: PlateEntry) => e.parts.map((p) => effectiveSlot(e, p))
+const negative = (id: string, x: number) => ({ id, name: 'Negative volume 1', role: 'negative' as const, handle: handle(id), part: boxMesh(4, 4, 4), local: at(x) })
+/** The middle of a volume on the bed, along X. */
+const middle = (e: PlateEntry, i: number) => {
+  const b = bounds([e.volumes![i]!.part], requestVolumes(e)[i]!.transform!)!
+  return (b.min[0] + b.max[0]) / 2
+}
+
+describe('what an object keeps through a split', () => {
+  // Triangle 14 is the second box's third one.
+  const src = (): PlateEntry => ({
+    ...entry('a', [box('cap', 1, 80), twoBoxes('body', 1)], ['#111111', '#222222']),
+    slotOverrides: { body: 3 },
+    partSettings: { body: { wall_loops: 5 } },
+    paint: { 0: { seam: { 1: '4' } }, 1: { color: { 14: '8' }, support: { 0: '4', 13: '8' } } },
+    volumes: [negative('v', 40)],
+  })
+
+  it('into parts: filament, settings and paint stay on their pieces', async () => {
+    set({ plate: [src()], selection: 'a', selectedIds: ['a'] })
+    expect(await splitSelectedToParts(loader)).toBe(3)
+    const o = get().plate[0]!
+    expect(o.parts.map((p) => p.name)).toEqual(['cap', 'body 1', 'body 2'])
+    expect(slots(o)).toEqual([1, 3, 3])
+    expect(o.partSettings).toEqual({ 'body 1': { wall_loops: 5 }, 'body 2': { wall_loops: 5 } })
+    expect(o.paint).toEqual({ 0: { seam: { 1: '4' } }, 1: { support: { 0: '4' } }, 2: { color: { 2: '8' }, support: { 1: '8' } } })
+    expect(middle(o, 0)).toBeCloseTo(140)
+  })
+
+  it('into objects: filament, settings, paint and volumes go with their pieces', async () => {
+    set({ plate: [src()], selection: 'a', selectedIds: ['a'], objectSettings: { a: { layer_height: 0.12 } } })
+    expect(await splitSelectedToObjects(loader)).toBe(3)
+    const s = get()
+    expect(s.plate.map(slots)).toEqual([[1], [3], [3]])
+    expect(s.plate.map((e) => e.partSettings)).toEqual([undefined, { 'body 1': { wall_loops: 5 } }, { 'body 2': { wall_loops: 5 } }])
+    expect(s.plate.map((e) => objectOverrides(s, e))).toEqual([{ layer_height: 0.12 }, { layer_height: 0.12 }, { layer_height: 0.12 }])
+    expect(s.plate.map((e) => e.paint)).toEqual([{ 0: { seam: { 1: '4' } } }, { 0: { support: { 0: '4' } } }, { 0: { color: { 2: '8' }, support: { 1: '8' } } }])
+    // the volume sits in the second box and stays there
+    expect(s.plate.map((e) => e.volumes?.length ?? 0)).toEqual([0, 0, 1])
+    expect(middle(s.plate[2]!, 0)).toBeCloseTo(140)
+  })
+
+  it('a copy split into parts keeps what it shared with its source, and the source\'s other copies keep theirs', async () => {
+    const { partSettings: _own, ...copy } = src()
+    set({ plate: [src(), { ...copy, id: 'b', instanceOf: 'a' }, { ...copy, id: 'c', instanceOf: 'a' }], selection: 'b', selectedIds: ['b'], objectSettings: { a: { layer_height: 0.12 } } })
+    await splitSelectedToParts(loader)
+    const b = get().plate[1]!
+    expect(objectOverrides(get(), b)).toEqual({ layer_height: 0.12 })
+    expect(partOverridesOf(get().plate, b)).toEqual({ 'body 1': { wall_loops: 5 }, 'body 2': { wall_loops: 5 } })
+    set({ selection: 'a', selectedIds: ['a'] })
+    await splitSelectedToParts(loader)
+    expect(partOverridesOf(get().plate, get().plate[0]!)).toMatchObject({ 'body 1': { wall_loops: 5 }, 'body 2': { wall_loops: 5 } })
+    expect(partOverridesOf(get().plate, get().plate[2]!)['body']).toEqual({ wall_loops: 5 })
   })
 })
