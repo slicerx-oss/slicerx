@@ -13,6 +13,18 @@ export function setPlansSource(next: Source | null): void {
   source = next
 }
 
+let forget: (() => void) | null = null
+
+/** What the plan state lets go of when a new project starts (clearProject). */
+export function setPlansForget(next: () => void): void {
+  forget = next
+}
+
+/** The project the plans were for is going. */
+export function forgetPlans(): void {
+  forget?.()
+}
+
 /** The plans to write for the objects written (by plate object id); `designs` says whether any of them has a history. */
 export function projectPlans(objects: readonly { id: string; history?: unknown }[]): PlansInput | undefined {
   if (!source) return undefined

@@ -18,6 +18,7 @@ import { writeProject } from '../src/export/threemf'
 import { unzipEntries } from '../src/export/unzip'
 import { zip } from '../src/export/zip'
 import { boxMesh } from '../src/plate/mesh-ops'
+import { clearProject } from '../src/project/new'
 import { setPlansSource } from '../src/project/plans-source'
 import { get, set, type PlateEntry, type PlateMeta } from '../src/state/store'
 import { checkedDesign, forgetPlanState, projectPlans, restorePlans, standingPlan, withPlanState } from '../src/workspaces/mimir/plan-state'
@@ -142,6 +143,20 @@ describe('saving a project with no mimir plan open', () => {
     const after = await sx3mfBytes(plates, { settings: {} })
     expect(after).toEqual(before)
     expect((await unzipEntries(after)).has(PLANS_PART)).toBe(false)
+  })
+})
+
+describe('a new project after a plan approved but never built', () => {
+  it('does not write the plan or give it to a new chat', async () => {
+    mimirPlans.put(plan('p1') as never, undefined, 'card')
+    const [shown] = withPlanState([{ name: 'design.plan', run: async () => ({ ok: true, output: { planId: 'p1', accepted: true } }) } as never])
+    await shown!.run({} as never, {} as never)
+    expect(projectPlans(new Set(), false)?.entries).toHaveLength(1)
+    expect(standingPlan()).toBeDefined()
+    clearProject()
+    set({ plate: [entry('obj_b')] })
+    expect(projectPlans(new Set(['obj_b']), false)).toBeUndefined()
+    expect(standingPlan()).toBeUndefined()
   })
 })
 

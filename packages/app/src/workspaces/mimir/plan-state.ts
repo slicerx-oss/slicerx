@@ -10,7 +10,7 @@ import { stepName } from '@slicerx/cad-history'
 import { planSeed, type LlmMessage, type PilotTool, type StandingPlan } from '@slicerx/pilot'
 import type { PlansInput } from '@slicerx/threemf/project'
 import type { SavedPlans } from '../../export/plans-file'
-import { setPlansSource } from '../../project/plans-source'
+import { setPlansForget, setPlansSource } from '../../project/plans-source'
 import { get } from '../../state/store'
 import { mimirPlans } from './plans'
 
@@ -198,3 +198,8 @@ export function forgetPlanState(): void {
 }
 
 setPlansSource(projectPlans)
+// a new project has no plan approved last; the plans themselves stay for the chat that made them
+setPlansForget(() => {
+  last = null
+  opened = null
+})

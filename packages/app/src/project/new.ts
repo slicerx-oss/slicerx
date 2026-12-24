@@ -8,11 +8,14 @@ import { get, set } from '../state/store'
 import { freshVary } from '../lib/sleipnir-default'
 import { forgetWaiting, releaseKeptBodies } from '../cad/waiting'
 import { setLockedSession } from './locked-session'
+import { forgetPlans } from './plans-source'
 import { confirmDiscard, markClean, setKeptRow } from './unsaved'
 
 export function clearProject(): void {
   // Designs a design host keeps waiting for a first body belong to the project that is going: none can land now.
   forgetWaiting()
+  // So does a mimir plan approved and not started: the next project neither saves it nor finishes it.
+  forgetPlans()
   // A slice still running is for a plate that is going: it stops, so the next design does not wait for the slicer.
   cancelSlice({ quiet: true })
   // The project's printer goes with it, and so do the settings and machine G-code the project brought: the plate
