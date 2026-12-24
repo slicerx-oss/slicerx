@@ -12,6 +12,7 @@ import { BODY_GONE, clearReplayCache, featureParams, followProjections, historyO
 import { designToolset } from '@slicerx/mcp/toolset'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appDesignHost } from '../src/cad/design-host'
+import { beginEdit, saveEdit } from '../src/cad/history/ops'
 import { addsTo, bodyOf, changeProjection, faceSource, followBodies, projectNow } from '../src/cad/project-sketch'
 import { afterSolid, finishSketch, oneAtATime, sketchById, solidOnNewSketch, updateSketch } from '../src/cad/sketches'
 import { applyExtrude, applyRevolve, type ExtrudeInput } from '../src/cad/cad-ops'
@@ -1230,5 +1231,35 @@ describe('projections in a sketch made from SVG', () => {
     expect(back.loops.slice(0, ART.length)).toEqual(ART)
     expect(back.projections!.map((p) => [p.id, p.source.kind, p.source.body, p.mode])).toEqual([['p2', 'face', 'b', 'real']])
     expect(back.nextProjection).toBe(2)
+  })
+})
+
+describe('two solids of one body on one sketch', () => {
+  /** A body with two extrudes on the finished sketch k1, a 4 mm square. */
+  const twoOnOne = () => {
+    finishSketch({ frame: BED, loops: [square(4)] }, 'k1')
+    const step = (id: string, distanceMm: number) => ({ id, part: 0, transform: [...I], params: extrudeOf([square(4)], distanceMm), sketch: 'k1' })
+    set({ plate: [{ ...body('c', 4), history: { version: 1, base: [], steps: [step('s1', 5), step('s2', 12)] } }] })
+  }
+  const drawn = () => ({
+    sketch: sketchById(get().timeline, 'k1')!.loops,
+    object: [0, 1].map((i) => loopsOf(get().plate[0]!.history!, i).loops),
+    saved: [0, 1].map((i) => loopsOf(historyOf(get().timeline, 'c'), i).loops),
+  })
+
+  it.each([[0, 5], [1, 12]])('both take the drawing that an edit of step %i saves, as the sketch does', async (index, distanceMm) => {
+    twoOnOne()
+    await beginEdit(loader, 'c', index)
+    await saveEdit(loader, extrudeOf([square(9)], distanceMm))
+    expect(drawn()).toEqual({ sketch: [square(9)], object: [[square(9)], [square(9)]], saved: [[square(9)], [square(9)]] })
+    expect(widest(get().plate[0]!.parts[0]!)).toBe(9)
+  })
+
+  it('keep their drawing when an edit changes only one of their distances', async () => {
+    twoOnOne()
+    await beginEdit(loader, 'c', 0)
+    await saveEdit(loader, extrudeOf([square(4)], 7))
+    expect(drawn()).toEqual({ sketch: [square(4)], object: [[square(4)], [square(4)]], saved: [[square(4)], [square(4)]] })
+    expect(get().plate[0]!.history!.steps.map((s) => (s.params as Extract<StepParams, { op: 'shape.extrude' }>).spec.distanceMm)).toEqual([7, 12])
   })
 })

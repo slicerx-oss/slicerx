@@ -14,7 +14,7 @@ import { commitMade, partColors } from '../commit'
 import { objectsFor } from '../dimensions'
 import { currentValues } from '../value-table'
 import { bindFor } from '../values'
-import { BED_FRAME, direction, followField, followFor, followsOf, invert, madeName, mainNumber, multiply, newSlot, point, recordedOnSketch, replayHistory, unstopped, withFound, withPlaced, type History, type Placed, type HistoryMesh, type Mat4, type ReplayRequest, type ReplayResult, type SketchItem, type Step, type StepParams, type StepStatus } from '@slicerx/cad-history'
+import { BED_FRAME, direction, followField, followFor, followsOf, invert, madeName, mainNumber, multiply, newSlot, point, recordedOnSketch, replayHistory, unstopped, withFound, withPlaced, withSharedDrawings, type History, type Placed, type HistoryMesh, type Mat4, type ReplayRequest, type ReplayResult, type SketchItem, type Step, type StepParams, type StepStatus } from '@slicerx/cad-history'
 import { sessionFonts, takeBind } from './record'
 import { exactSolids, noteFallBack, noteQuietLofts } from './exact-flag'
 import { brandAccent, editionHasCad } from '../../edition'
@@ -117,6 +117,8 @@ export async function applyHistory(host: Loader, objectId: string, next: History
     // an edit of a body's first step takes the body off the plate while it is open (beginEdit)
     const hidden = open?.objectId === objectId && !get().plate.some((p) => p.id === objectId)
     if (current.history?.exact && !next.exact) throw new Error('This edit would remove the required exact history. The design is unchanged.')
+    // a step's new drawing is its sketch's, so the object's other steps on that sketch take it too
+    if (current.history) next = withSharedDrawings(get().timeline, objectId, current.history, next)
     const r = await runReplay({ history: next }, ac.signal)
     if (ac.signal.aborted) throw abortError()
     if (r.parts.length === 0) throw new Error(r.status.find((s) => s.state === 'broken')?.message ?? 'Nothing is left of this object.')

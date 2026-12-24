@@ -297,6 +297,37 @@ export function withHistory(t: Timeline, body: string, h: History): Timeline {
   return { bodies, items, marker: atEnd ? items.length : marker }
 }
 
+/**
+ * A body's history with every step on one sketch of the timeline taking the drawing an edit gave one of them, as
+ * changing the sketch itself does: the sketch is one item, so its features never keep different drawings. Each keeps
+ * its own plane and the projections it was made with. `was` is the history before the edit.
+ */
+export function withSharedDrawings(t: Timeline, body: string, was: History, h: History): History {
+  const sketchOf = new Map(t.items.flatMap((i) => (i.kind === 'feature' && i.body === body && i.sketch !== undefined ? [[i.id, i.sketch]] : [])))
+  const drawing = (s: Step | undefined): SketchItem | null => (s && isSketch(s.params) ? split(s, body, '')[0] : null)
+  const same = (a: SketchItem, b: SketchItem) => JSON.stringify([a.loops, a.constraints]) === JSON.stringify([b.loops, b.constraints])
+  const edited = new Map<string, SketchItem>()
+  const kept = new Set<string>()
+  for (const s of h.steps) {
+    const sketch = sketchOf.get(s.id)
+    const now = drawing(s)
+    const before = drawing(was.steps.find((x) => x.id === s.id))
+    if (sketch === undefined || !now || !before) continue
+    if (same(now, before)) kept.add(s.id)
+    else edited.set(sketch, now)
+  }
+  if (!edited.size || !kept.size) return h
+  const steps = h.steps.map((s): Step => {
+    const from = kept.has(s.id) ? edited.get(sketchOf.get(s.id)!) : undefined
+    if (!from) return s
+    const [k, f] = split(s, body, '')
+    const { constraints: _c, ...own } = k
+    const next: SketchItem = { ...own, loops: mergedLoops(k, from.loops), ...(from.constraints ? { constraints: from.constraints } : {}) }
+    return { ...s, params: featureParams(f, new Map([[k.id, next]]))! }
+  })
+  return { ...h, steps }
+}
+
 /** The timeline with a finished sketch put in at the marker, named the next Sketch N; a feature can draw on it later. */
 export function withSketch(t: Timeline, sketch: Omit<SketchItem, 'kind' | 'name'>): Timeline {
   const at = Math.min(t.marker, t.items.length)
