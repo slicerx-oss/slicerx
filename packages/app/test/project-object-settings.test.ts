@@ -13,6 +13,7 @@ import { projectOf, readProject, readProjectsWithGeom, scanProjectFile } from '.
 import { setGeomProvider } from '../src/geom/client'
 import { callEngine, type GeomExports } from '../src/geom/engine-call'
 import { writeProject } from '../src/export/threemf'
+import { unzipEntries } from '../src/export/unzip'
 import { zip } from '../src/export/zip'
 import { boxMesh } from '../src/plate/mesh-ops'
 import { resolveConfig } from '../src/adapters/config'
@@ -136,6 +137,16 @@ describe("a project object's own settings", () => {
     await openModelBytes(host, 'box.3mf', buf(bytes), undefined, { fresh: true })
     const s = get()
     expect(objectOverrides(s, s.plate[0]!)).toEqual({ wall_loops: 4, layer_height: 0.28 })
+  })
+
+  it('are saved with a yes or no as 1 or 0, by height too, as other slicers read them', async () => {
+    const e: PlateEntry = { id: 'o1', name: 'Box', handle: handle('o1'), parts: [{ ...boxMesh(10, 10, 10), name: 'Body', slot: 1 }], colors: ['#fff'], transform: compose({ position: [50, 50, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }), layerRanges: [{ minZ: 0, maxZ: 5, settings: { enable_pressure_advance: [true], wall_loops: 3 } }] }
+    const bytes = writeProject({ plates: [{ id: 'p1', name: 'Plate 1', objects: [e], settings: {} }], bed, settings: {}, objectSettings: { o1: { enable_support: true, detect_thin_wall: false, wall_loops: 4 } } })
+    const o = (await readProject(bytes, bed)).plates[0]!.objects[0]!
+    expect(o.rawObjectSettings).toEqual({ enable_support: '1', detect_thin_wall: '0', wall_loops: '4' })
+    expect(modifierSettings(o.rawObjectSettings!)).toEqual({ enable_support: true, detect_thin_wall: false, wall_loops: 4 })
+    const ranges = new TextDecoder().decode((await unzipEntries(bytes)).get('Metadata/layer_config_ranges.xml'))
+    expect(ranges).toContain('<option opt_key="enable_pressure_advance">1</option><option opt_key="wall_loops">3</option>')
   })
 })
 

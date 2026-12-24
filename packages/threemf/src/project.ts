@@ -174,12 +174,13 @@ export type VolumeRole = 'negative' | 'support_blocker' | 'support_enforcer' | '
 
 const VOLUME_SUBTYPE: Record<VolumeRole, string> = { negative: 'negative_part', support_blocker: 'support_blocker', support_enforcer: 'support_enforcer', modifier: 'modifier_part' }
 
-/** A modifier's settings as the part's own metadata entries, in Orca's value format. */
-function modifierMeta(settings: Readonly<Record<string, unknown>> | undefined): string {
+/** A setting's value as Orca writes it: booleans as 1 and 0, lists joined by commas; the schema is not needed for that. */
+const settingText = (v: unknown): string => (typeof v === 'boolean' ? (v ? '1' : '0') : Array.isArray(v) ? v.map(settingText).join(',') : String(v))
+
+/** The settings of an object, a part or a modifier as its own metadata entries. */
+function settingsMeta(settings: Readonly<Record<string, unknown>> | undefined): string {
   if (!settings) return ''
-  // Orca writes booleans as 1 and 0 and lists joined by commas; the schema is not needed for that.
-  const text = (v: unknown): string => (typeof v === 'boolean' ? (v ? '1' : '0') : Array.isArray(v) ? v.map(text).join(',') : String(v))
-  return Object.entries(settings).map(([k, v]) => `<metadata key="${esc(k)}" value="${esc(text(v))}"/>`).join('')
+  return Object.entries(settings).map(([k, v]) => `<metadata key="${esc(k)}" value="${esc(settingText(v))}"/>`).join('')
 }
 
 /** The name a plate entry of model_settings.config gives each plate type, as other apps read it there. */
@@ -883,7 +884,7 @@ export function projectFiles(input: ProjectInput, splitAt = SPLIT_BYTES): ZipInp
       t[13] = (t[13] ?? 0) + oy + ay
       const pts = obj.brimPoints
       // Settings by height (layer_config_ranges.xml), objects numbered from 1 in build order as for the brim ears.
-      if (obj.layerRanges?.length) rangesCfg.push(`<object id="${build.length + 1}">${obj.layerRanges.map((r) => `<range min_z="${f(r.minZ)}" max_z="${f(r.maxZ)}">${Object.entries(r.settings).map(([k, v]) => `<option opt_key="${esc(k)}">${esc(String(v))}</option>`).join('')}</range>`).join('')}</object>`)
+      if (obj.layerRanges?.length) rangesCfg.push(`<object id="${build.length + 1}">${obj.layerRanges.map((r) => `<range min_z="${f(r.minZ)}" max_z="${f(r.maxZ)}">${Object.entries(r.settings).map(([k, v]) => `<option opt_key="${esc(k)}">${esc(settingText(v))}</option>`).join('')}</range>`).join('')}</object>`)
       if (pts?.length) brimLines.push(`object_id=${build.length + 1}|${pts.map((q) => q.map(f).join(' ')).join(' ')}`)
       // The plate's own layer heights, as each object's profile from its bottom (objects numbered as for the ranges).
       const profile = plate.settings.layerProfile
@@ -897,9 +898,9 @@ export function projectFiles(input: ProjectInput, splitAt = SPLIT_BYTES): ZipInp
         `<object id="${objId}"><metadata key="name" value="${esc(obj.name)}"/><metadata key="extruder" value="${obj.parts[0] ? (obj.slotOverrides?.[obj.parts[0].name] ?? obj.parts[0].slot) : 1}"/>` +
           (src?.modelId ? `<metadata key="sx:Listing" value="${esc(src.modelId)}"/>` : '') +
           (src?.creatorId ? `<metadata key="sx:Creator" value="${esc(src.creatorId)}"/>` : '') +
-          Object.entries(own).map(([k, v]) => `<metadata key="${esc(k)}" value="${esc(String(v))}"/>`).join('') +
-          obj.parts.map((p, i) => `<part id="${partIds[i]}" subtype="normal_part"><metadata key="name" value="${esc(p.name)}"/><metadata key="extruder" value="${obj.slotOverrides?.[p.name] ?? p.slot}"/>${modifierMeta(obj.partSettings?.[p.name])}</part>`).join('') +
-          volParts.map((v) => `<part id="${v.id}" subtype="${v.subtype}"><metadata key="name" value="${esc(v.name)}"/><metadata key="extruder" value="${v.extruder}"/>${modifierMeta(v.settings)}</part>`).join('') +
+          settingsMeta(own) +
+          obj.parts.map((p, i) => `<part id="${partIds[i]}" subtype="normal_part"><metadata key="name" value="${esc(p.name)}"/><metadata key="extruder" value="${obj.slotOverrides?.[p.name] ?? p.slot}"/>${settingsMeta(obj.partSettings?.[p.name])}</part>`).join('') +
+          volParts.map((v) => `<part id="${v.id}" subtype="${v.subtype}"><metadata key="name" value="${esc(v.name)}"/><metadata key="extruder" value="${v.extruder}"/>${settingsMeta(v.settings)}</part>`).join('') +
           `</object>`,
       )
       const identify = obj.printable !== false ? labelIds[printing++] : undefined
