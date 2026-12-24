@@ -6799,6 +6799,20 @@ fn the_preview_plays_the_time_the_estimate_states() {
     }
 }
 
+/// The layer times are the finished file's with and without a preview.
+#[test]
+fn layer_times_are_the_same_without_a_preview() {
+    for shards in [1, 4] {
+        let times = |preview: bool| {
+            let options = json!({"shards": shards, "emitPreview": preview});
+            run(&request(options, json!({}))).unwrap().report
+        };
+        let (seen, blind) = (times(true), times(false));
+        assert_eq!(blind.stats.time_s, seen.stats.time_s, "{shards} shards");
+        assert_eq!(blind.layer_time_s, seen.layer_time_s, "{shards} shards");
+    }
+}
+
 #[test]
 fn a_tool_change_retracts_and_spirals_up_first() {
     // Orca's set_extruder: the tool change retraction, then a spiral lift made at once, whatever the lift type.

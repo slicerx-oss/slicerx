@@ -3126,7 +3126,7 @@ fn run_prepared_timed(
             #[allow(clippy::cast_possible_truncation, reason = "seconds of a layer")]
             let layer_s: Vec<f32> = timing.layer_s.iter().map(|&t| t as f32).collect();
             report.stats.prepare_s = timing.prepare_s;
-            if want_preview && crate::preview::set_layer_times(&mut run.preview, &layer_s) {
+            if !want_preview || crate::preview::set_layer_times(&mut run.preview, &layer_s) {
                 report.layer_time_s = layer_s;
             }
         }
