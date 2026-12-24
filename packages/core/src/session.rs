@@ -8051,10 +8051,11 @@ impl SliceSession {
     }
 
     /// How many support layers under support layer `layer` print interface: the interface
-    /// count that turns the interface lines of snug supports between layers, as in Orca.
+    /// count that turns the interface lines of snug supports between layers, as in Orca. Support on the
+    /// object's layers over a raft has only the base layer under the object in the stack ([`Self::plan_print`]).
     fn interface_id(&self, cfg: &PrintConfig, layer: u32) -> usize {
         let n = layer as usize;
-        if self.stack.is_empty() {
+        if self.stack.is_empty() || !self.independent {
             self.support_layers(cfg)
                 .iter()
                 .take(n)
@@ -8076,13 +8077,15 @@ impl SliceSession {
             .unwrap_or_default()
     }
 
-    /// The support layer right above `layer`, when it rests on it.
+    /// The support layer right above `layer`, when it rests on it. Over a raft `layer` counts from 1
+    /// ([`Self::support_at`]).
     fn support_layer_above(&self, cfg: &PrintConfig, layer: u32) -> Option<&crate::support::SupportLayer> {
-        let next = layer as usize + 1;
-        if self.stack.is_empty() {
+        let here = (layer as usize).saturating_sub(usize::from(self.raft.is_some()));
+        let next = here + 1;
+        if self.stack.is_empty() || !self.independent {
             self.support_layers(cfg).get(next)
         } else {
-            match (self.stack.get(layer as usize), self.stack.get(next)) {
+            match (self.stack.get(here), self.stack.get(next)) {
                 (Some(here), Some(up)) if up.top - up.height <= here.top + 1e-4 => Some(&up.layer),
                 _ => None,
             }
