@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2026 The SlicerX contributors
+// What a project's objects keep when a client changes the project: their filament, plate, settings, lock and place.
+import { describe, expect, it } from 'vitest'
+import type { SettingValue } from '@slicerx/contracts'
+import type { ProjectObject } from '@slicerx/pilot'
+import { DataStore, resolveDataPaths } from '../src/data'
+import { readStlPositions } from '../src/mesh'
+import { ProfileCatalog } from '../src/profiles'
+import { McpProject } from '../src/project'
+import { createStubSlicer } from '../src/slicer'
+import { createNodeSlicerHost } from '../src/slicerhost'
+import { boxStl } from './helpers'
+
+const store = new DataStore(resolveDataPaths())
+
+/** An empty P1S project without the geometry engine, so arrange packs boxes, and how to add a box to it. */
+function project() {
+  const host = createNodeSlicerHost(createStubSlicer(), '/tmp/slicerx-mcp-test-project-objects')
+  const p = new McpProject({ name: 'Objects', profiles: [], printer: 'bambu_p1s' }, store, new ProfileCatalog(store), host)
+  const add = async (positions: Float32Array, name = 'box'): Promise<string> => {
+    const handle = await host.loadParts(name, [part(positions, name)])
+    return p.addMesh(handle.id, name, handle.bboxMm, handle.triangles, 1).id
+  }
+  return { p, add, box: (x: number, y: number, z = 10) => add(readStlPositions(boxStl(x, y, z))) }
+}
+
+const part = (positions: Float32Array, name = 'box') => ({ name, slot: 1, positions, indices: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i) })
+
+type Shown = { id: string; plates: number[]; filament?: number; locked: boolean; printable: boolean; settings: Record<string, SettingValue> }
+const shown = (p: McpProject): Shown[] => (p.describe() as { objects: Shown[] }).objects
+
+type Box = { x0: number; y0: number; x1: number; y1: number }
+const boxes = (p: McpProject, plate: number): Box[] => p.placements(plate).map((q) => ({ x0: q.centerMm[0] - q.sizeMm[0] / 2, y0: q.centerMm[1] - q.sizeMm[1] / 2, x1: q.centerMm[0] + q.sizeMm[0] / 2, y1: q.centerMm[1] + q.sizeMm[1] / 2 }))
+const overlaps = (a: Box, b: Box): boolean => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
+
+describe('replacing an object', () => {
+  const swap = (id: string, x: number): ProjectObject => ({ id, name: id, bboxMm: [x, 20, 10], mesh: async () => [part(readStlPositions(boxStl(x, 20, 10)))] })
+
+  it('keeps its filament, lock, print state, plate and copies when its mesh is swapped in place', async () => {
+    const { p, box } = project()
+    await box(30, 20)
+    const id = await box(20, 20)
+    p.addFilament({ type: 'PETG' })
+    p.addPlate()
+    p.moveToPlate(id, 2)
+    p.setObjectFilament(id, 2)
+    p.setPrintable(id, false)
+    p.setLocked(id, true)
+    const plates = p.plates()
+    await p.replaceObjects([id], [swap(id, 24)])
+    // The functions that swap a mesh give the plates back after it (replaceGeometry).
+    p.setPlates(plates)
+    expect(shown(p).find((o) => o.id === id)).toMatchObject({ filament: 2, printable: false, locked: true, plates: [2] })
+    expect(p.plates()).toEqual(plates)
+  })
+
+  it('leaves the objects of the plate where they are when a locked one is swapped', async () => {
+    const { p, box } = project()
+    const id = await box(20, 20)
+    await box(30, 20)
+    p.setLocked(id, true)
+    const before = p.placements(1).map((q) => [q.objectId, q.centerMm])
+    const plates = p.plates()
+    await p.replaceObjects([id], [swap(id, 20)])
+    p.setPlates(plates)
+    expect(p.placements(1).map((q) => [q.objectId, q.centerMm])).toEqual(before)
+  })
+
+  it('puts the pieces of a cut on its plate, with its settings, filament and print state', async () => {
+    const { p, box } = project()
+    await box(30, 20)
+    const id = await box(20, 20)
+    p.addFilament({ type: 'PETG' })
+    p.addPlate()
+    p.moveToPlate(id, 2)
+    p.setObjectFilament(id, 2)
+    p.setObjectSettings(id, { wall_loops: 5 })
+    p.setPrintable(id, false)
+    await p.replaceObjects([id], [swap('left', 10), swap('right', 10)])
+    for (const piece of ['left', 'right']) expect(shown(p).find((o) => o.id === piece)).toMatchObject({ filament: 2, plates: [2], settings: { wall_loops: 5 }, printable: false })
+    expect(p.plates().map((x) => x.items.map((i) => i.objectId))).toEqual([['obj-1'], ['left', 'right']])
+  })
+})

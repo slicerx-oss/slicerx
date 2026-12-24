@@ -209,9 +209,10 @@ export class McpProject implements PilotProject {
       const asked = where(plates, e.obj.id)
       if (asked !== '[]' && asked !== where(this.layout, e.obj.id)) unlocked(e)
     }
-    const ids = new Set(locked.map((e) => e.obj.id))
-    const kept = this.layout.flatMap((p) => p.items.filter((i) => ids.has(i.objectId)).map((i) => ({ index: p.index, item: { ...i } })))
-    this.layout = plates.map((p) => ({ ...p, items: p.items.filter((i) => !ids.has(i.objectId)).map((i) => ({ ...i })) }))
+    // One the layout names is where it was, so it keeps its turn in the rows; only one left out is put back.
+    const out = new Set(locked.map((e) => e.obj.id).filter((id) => where(plates, id) === '[]'))
+    const kept = this.layout.flatMap((p) => p.items.filter((i) => out.has(i.objectId)).map((i) => ({ index: p.index, item: { ...i } })))
+    this.layout = plates.map((p) => ({ ...p, items: p.items.map((i) => ({ ...i })) }))
     for (const k of kept) {
       let plate = this.layout.find((p) => p.index === k.index)
       if (!plate) {
@@ -1178,7 +1179,9 @@ export class McpProject implements PilotProject {
 
   /**
    * Replaces objects with others (cut parts, a repaired or hollowed mesh). Each replacement's geometry is
-   * loaded, so it slices; a replacement that keeps an object's id keeps its rotation, scale, place, settings and volumes.
+   * loaded, so it slices. A replacement that keeps an object's id keeps its rotation, scale, place, settings, volumes,
+   * filament, lock and print state. The others go on the first object's plate, with its settings, filament and print
+   * state, as in the app.
    */
   async replaceObjects(ids: string[], replacements: ProjectObject[]): Promise<void> {
     // A mesh swapped in place (a repair, a hollow) keeps a locked object where it is; a cut into parts does not.
@@ -1196,6 +1199,7 @@ export class McpProject implements PilotProject {
       }),
     )
     const before = new Map(ids.map((id) => [id, this.entries.get(id)]))
+    const first = ids.map((id) => before.get(id)).find(Boolean)
     for (const id of ids) this.entries.delete(id)
     for (const e of loaded) {
       const old = before.get(e.obj.id)
@@ -1203,13 +1207,17 @@ export class McpProject implements PilotProject {
       if (old?.rotate) kept.rotate = old.rotate
       if (old?.scale) kept.scale = old.scale
       if (old?.position) kept.position = old.position
-      if (old?.settings) kept.settings = old.settings
       if (old?.volumes) kept.volumes = old.volumes
+      if (old?.locked) kept.locked = true
+      const from = old ?? first
+      if (from?.settings) kept.settings = { ...from.settings }
+      if (from?.filament !== undefined) kept.filament = from.filament
+      if (from?.printable === false) kept.printable = false
       this.entries.set(e.obj.id, kept)
     }
-    for (const p of this.layout) p.items = p.items.filter((i) => !ids.includes(i.objectId))
-    const first = this.layout[0]
-    if (first) for (const r of replacements) first.items.push({ objectId: r.id, copies: 1 })
+    const home = this.layout.find((p) => p.items.some((i) => ids.includes(i.objectId))) ?? this.layout[0]
+    for (const p of this.layout) p.items = p.items.filter((i) => !ids.includes(i.objectId) || this.entries.has(i.objectId))
+    for (const r of replacements) if (!before.get(r.id)) home?.items.push({ objectId: r.id, copies: 1 })
     this.ranges = this.ranges.map((r) => (r.objects ? { ...r, objects: r.objects.filter((o) => !ids.includes(o) || replacements.some((x) => x.id === o)) } : r))
   }
 
