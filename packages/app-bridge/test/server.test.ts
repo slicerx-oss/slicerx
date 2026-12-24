@@ -97,6 +97,20 @@ describe('running-app MCP server', () => {
     expect(seen).toEqual([{ tool: 'click', args: { testid: 'vault-tab' }, auth: `Bearer ${TOKEN}`, host: expect.stringMatching(/^127\.0\.0\.1:\d+$/) }])
   })
 
+  it('asks the app for the wait a slice and a Vault download promise, unless the call names one', async () => {
+    const { file, seen } = await fakeApp({ slice: () => ({ status: 'done' }), open_vault_design: () => ({ opened: true }) })
+    const call = await connect(file)
+    await call('app_slice')
+    await call('app_slice', { force: true, timeoutMs: 5000 })
+    await call('app_open_vault_design', { id: 'x-mark' })
+    // without a timeoutMs the app and the client stop after about 35 s, however long the page would wait
+    expect(seen.map((x) => [x.tool, x.args])).toEqual([
+      ['slice', { timeoutMs: 300_000 }],
+      ['slice', { force: true, timeoutMs: 5000 }],
+      ['open_vault_design', { id: 'x-mark', timeoutMs: 120_000 }],
+    ])
+  })
+
   it('reads the loaded spools and moves a part to one, reading the move back', async () => {
     // A stand-in Filament section: two spools, a cube on A1.
     let on = 1

@@ -78,7 +78,8 @@ async function openFileAndWait(client: AppClient, path: string, waitMs: number):
 /** Registers every tool on a new server that talks to the app through `client`. */
 export function createAppBridgeServer(client: AppClient): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION })
-  const forward = (tool: string) => (args: Record<string, unknown>) => guard(async () => ok(await client.call(tool, args)))
+  // `wait` is the tool's default timeoutMs when it is over the 30 s the app and the client give a call that names none.
+  const forward = (tool: string, wait?: number) => (args: Record<string, unknown>) => guard(async () => ok(await client.call(tool, wait === undefined ? args : { timeoutMs: wait, ...args })))
 
   // Reads
   server.registerTool(
@@ -238,7 +239,7 @@ export function createAppBridgeServer(client: AppClient): McpServer {
       inputSchema: { id: z.string().optional(), title: z.string().optional(), timeoutMs: timeoutMs(120_000) },
       annotations: { ...act, openWorldHint: true },
     },
-    forward('open_vault_design'),
+    forward('open_vault_design', 120_000),
   )
   server.registerTool(
     'app_clear_plate',
@@ -287,7 +288,7 @@ export function createAppBridgeServer(client: AppClient): McpServer {
       inputSchema: { force: z.boolean().optional(), timeoutMs: timeoutMs(300_000) },
       annotations: act,
     },
-    forward('slice'),
+    forward('slice', 300_000),
   )
   server.registerTool(
     'app_export_gcode',
