@@ -134,6 +134,8 @@ interface Picked {
   printProfile?: UploadPrintProfile
   /** The colors read from the file and its meshes by slot, for drawing the cover in edited colors. */
   model?: UploadModel | null
+  /** The cover drawn from this file. */
+  cover?: PendingImage | null
 }
 
 export interface UploadDraft {
@@ -211,7 +213,7 @@ function UploadForm() {
   const [file, setFile] = useState<Picked | null>(null)
   const [picked, setPicked] = useState<Picked | null>(null)
   const [projectFile, setProjectFile] = useState<Picked | null>(null)
-  const [autoCover, setAutoCover] = useState<PendingImage | null>(null)
+  const [recolored, setRecolored] = useState<PendingImage | null>(null)
   const [customCover, setCustomCover] = useState<PendingImage | null>(null)
   const [preparing, setPreparing] = useState(false)
   const [draft, setDraft] = useState<UploadDraft>({ title: '', description: '', tags: '', license: 'cc-by' })
@@ -240,10 +242,9 @@ function UploadForm() {
     void currentProjectUpload()
       .then(async (p) => {
         if (!live || !p) return
-        const model = await projectModel().catch(() => null)
+        const [model, cover] = await Promise.all([projectModel().catch(() => null), encodeCover(p.cover).catch(() => null)])
         if (!live) return
-        setProjectFile({ name: p.name, bytes: p.bytes, format: 'sx3mf', vaultCreators: p.vaultCreators, model, ...(p.printProfile ? { printProfile: p.printProfile } : {}) })
-        setAutoCover(keep(await encodeCover(p.cover)))
+        setProjectFile({ name: p.name, bytes: p.bytes, format: 'sx3mf', vaultCreators: p.vaultCreators, model, cover: keep(cover), ...(p.printProfile ? { printProfile: p.printProfile } : {}) })
         setDraft((d) => (d.title ? d : { ...d, title: p.name.replace(/\.sx3mf$/, '').replace(/[-_]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) }))
       })
       .finally(() => setPreparing(false))
@@ -260,6 +261,7 @@ function UploadForm() {
   useEffect(() => {
     setColors(draftOf(file?.model?.colors?.colors, file?.model?.colors?.slots))
     setColorsTouched(false)
+    setRecolored(null)
   }, [file])
   useEffect(() => {
     const model = file?.model
@@ -268,7 +270,7 @@ function UploadForm() {
     const t = window.setTimeout(() => {
       void coverInColors(model, slotColors(colors)).then(async (img) => {
         const next = img ? keep(await encodeCover(img)) : null
-        if (live && next) setAutoCover(next)
+        if (live && next) setRecolored(next)
       })
     }, 250)
     return () => {
@@ -293,8 +295,7 @@ function UploadForm() {
     try {
       const bytes = new Uint8Array(await f.arrayBuffer())
       const [cover, vaultCreators, model] = await Promise.all([coverForFile(f.name, bytes), vaultCreatorsInFile(f.name, bytes), fileModel(f.name, bytes)])
-      setPicked({ name: f.name, bytes, format, vaultCreators, model })
-      setAutoCover(cover ? keep(await encodeCover(cover)) : null)
+      setPicked({ name: f.name, bytes, format, vaultCreators, model, cover: cover ? keep(await encodeCover(cover).catch(() => null)) : null })
       setDraft((d) => (d.title ? d : { ...d, title: f.name.replace(/\.(sx3mf|3mf|stl)$/i, '').replace(/[-_]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) }))
     } finally {
       setPreparing(false)
@@ -308,6 +309,7 @@ function UploadForm() {
     else setCustomCover(keep(r))
   }
 
+  const autoCover = recolored ?? file?.cover ?? null
   const cover = customCover ?? autoCover
   const errors = uploadErrors(draft, file, mine.data?.id ?? null)
   const shown = (k: string) => (tried ? errors[k] : undefined)
