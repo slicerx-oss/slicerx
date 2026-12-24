@@ -10,7 +10,7 @@ import { geom, toGeom } from '../geom/client'
 import { pickEdge } from '../geom/cad'
 import { get, type PlateEntry } from '../state/store'
 import { runReplay } from './history/ops'
-import { placeOf } from './sketch-place'
+import { entryOf, placeOf } from './sketch-place'
 import { sketchById, updateSketch, type SketchBody } from './sketches'
 
 type Loader = { loadParts(name: string, parts: PlateEntry['parts']): Promise<MeshHandle> }
@@ -20,7 +20,7 @@ const call = (op: string, req: unknown): Promise<unknown> => geom().call(op, req
 /** Where each body stands before item `at` of timeline `t`: its history replayed that far, or its parts when it has none. */
 export function partsAt(t: Timeline): PartsAt {
   return async (body, at) => {
-    const e = get().plate.find((p) => p.id === body)
+    const e = entryOf(body)
     if (!e) return null
     const h = t.bodies.some((b) => b.id === body) ? historyOf({ ...t, marker: Math.min(at, t.marker) }, body) : null
     if (!h) return { parts: e.parts as HistoryMesh[], transform: e.transform }
@@ -105,7 +105,7 @@ export async function projectNow(source: ProjectSource, frame: SketchItem['frame
   const t = get().timeline
   const k = sketch !== undefined ? sketchById(t, sketch) : null
   if (sketch !== undefined && !k) throw Object.assign(new Error(`No finished sketch ${sketch} in the design timeline; slicerx_design_timeline lists them.`), { code: 'not_found' })
-  const at = await partsAt(t)(source.body, k ? t.items.indexOf(k) : t.marker)
+  const at = !get().plate.some((p) => p.id === source.body) ? null : await partsAt(t)(source.body, k ? t.items.indexOf(k) : t.marker)
   if (!at) throw Object.assign(new Error(`design: no body ${source.body} on the plate; design.list lists them`), { code: 'not_found' })
   const r = await resolveProjection(call, source, at.parts, at.transform, k ? frameNow(t, k, placeOf) : frame)
   if ('lost' in r) throw Object.assign(new Error(r.lost), { code: 'invalid_input' })

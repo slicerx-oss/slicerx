@@ -13,6 +13,7 @@ import { cancelEdit, runReplay, toPart, withStatus } from './history/ops'
 import { paintOf } from './history/paint'
 import { newStep, withLast, type UndoStep } from '../plate/history'
 import { followBodies } from './project-sketch'
+import { entryOf } from './sketch-place'
 
 type Loader = { loadParts(name: string, parts: PlateEntry['parts']): Promise<MeshHandle> }
 
@@ -124,7 +125,7 @@ export async function updateSketch(host: Loader, id: string, s: SketchBody, o: {
   const t: Timeline = { ...t0, items: s.projections ? withoutTaken(items, id, new Set(s.projections.map((p) => p.id))) : items }
   const views = new Map<string, PlateEntry>()
   for (const b of usersOf(t, id)) {
-    const entry = get().plate.find((e) => e.id === b)
+    const entry = entryOf(b)
     const h = historyOf(t, b)
     // a body whose steps take nothing that changed (a projection made after them) stays as it is
     if (!entry || !h || JSON.stringify(h.steps) === JSON.stringify(historyOf(t0, b)?.steps)) continue
@@ -137,10 +138,11 @@ export async function updateSketch(host: Loader, id: string, s: SketchBody, o: {
     const paint = paintOf(r.parts)
     views.set(b, { ...kept, handle, parts, colors: colorsFor(parts.length, entry.colors, brandAccent()), ...(paint ? { paint } : {}), history: { ...h, steps: withStatus(h.steps, r.status, r.found) } })
   }
-  const commit = () => set((st) => ({ timeline: t, plate: st.plate.map((e) => views.get(e.id) ?? e) }))
+  const made = (list: PlateEntry[]) => (list.some((e) => views.has(e.id)) ? list.map((e) => views.get(e.id) ?? e) : list)
+  const commit = () => set((st) => ({ timeline: t, plate: made(st.plate), plates: st.plates.map((p) => (p.id !== st.activePlate && made(p.objects) !== p.objects ? { ...p, objects: made(p.objects) } : p)) }))
   if (o.join) withLast(commit)
   else commit()
-  if (views.size) markStale()
+  if (get().plate.some((e) => views.has(e.id))) markStale()
   await followBodies(host, views.keys())
   return { replayed: views.size }
 }

@@ -7,8 +7,14 @@
 // first body, where a design host keeps it waiting.
 import { BED_FRAME, frameNow, movedSketch, recordedOnSketch, sketchMove, type FaceFrame, type Mat4, type SketchItem, type StepParams } from '@slicerx/cad-history'
 import { heldBodies } from '../plate/timeline'
-import { fullPlate, get } from '../state/store'
+import { fullPlate, get, type PlateEntry } from '../state/store'
 import { waitingAt } from './waiting'
+
+/** The object of body `id`, on the shown plate or on another. */
+export function entryOf(id: string): PlateEntry | undefined {
+  const s = get()
+  return [...s.plate, ...s.plates.flatMap((p) => (p.id === s.activePlate ? [] : p.objects))].find((p) => p.id === id)
+}
 
 /** Where body `id` stands now, or undefined when it stands nowhere. */
 export function placeOf(id: string): Mat4 | undefined {
