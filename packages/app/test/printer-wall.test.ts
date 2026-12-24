@@ -222,6 +222,14 @@ describe('Printers page', () => {
     expect(el.querySelector('.pcard[aria-label^="Garage Ender"] > .wall-open')).toBeNull()
   })
 
+  it('names the plate the queue prints, not always the first', async () => {
+    const part = { id: 'lid', name: 'Lid', parts: [], colors: [], thumb: 'data:,' } as never
+    set({ plates: [{ id: 'p1', name: 'Plate 1', objects: [], settings: {} }, { id: 'p2', name: 'Lids', objects: [], settings: {} }], activePlate: 'p2', plate: [part], slice: { status: 'done', result: { stats: { timeS: 600, filamentG: [5] } } } as never })
+    await render()
+    expect(el.querySelector('.queue .qrow b')!.textContent).toBe('Lids: Lid This plate')
+    act(() => set({ plates: [{ id: 'p1', name: 'Plate 1', objects: [], settings: {} }], activePlate: 'p1', plate: [], slice: { status: 'idle' } }))
+  })
+
   it('sends the ravens scouting from an empty wall', async () => {
     set({ setup: null })
     await render([])

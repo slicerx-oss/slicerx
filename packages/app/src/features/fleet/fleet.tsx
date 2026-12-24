@@ -661,6 +661,7 @@ function Queue({ rows, groups }: { rows: FleetRow[]; groups: readonly Fleet[] })
   const tab = useTabLabel('prepare')
   const slice = useApp((s) => s.slice)
   const plate = useApp((s) => s.plate)
+  const plateName = useApp((s) => s.plates.find((p) => p.id === s.activePlate)?.name ?? 'Plate 1')
   const idle = rows.filter((r) => !isExportOnly(r) && (r.status.state === 'idle' || r.status.state === 'finished'))
   const [target, setTarget] = useState<string>('')
   // A fleet target sends to its first idle printer.
@@ -678,7 +679,7 @@ function Queue({ rows, groups }: { rows: FleetRow[]; groups: readonly Fleet[] })
           <span className="obj-thumb">{plate[0].thumb ? <img src={plate[0].thumb} alt="" /> : <Silhouette parts={plate[0].parts} />}</span>
           <div className="min0">
             <b>
-              Plate 1: {plate[0].name} <Chip tone="purple">This plate</Chip>
+              {plateName}: {plate[0].name} <Chip tone="purple">This plate</Chip>
             </b>
             <span className="sx-mono small muted">
               {formatDuration(done.stats.timeS)}, {formatGrams(done.stats.filamentG.reduce((a, b) => a + b, 0))}
