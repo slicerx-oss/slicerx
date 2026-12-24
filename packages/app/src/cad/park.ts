@@ -15,6 +15,8 @@ export type Now = ReturnType<typeof nowOf>
 
 interface Handback {
   tool: CadTool
+  /** The step the fields are for, when the tool was editing one. */
+  step?: { objectId: string; index: number }
   fields: Record<string, unknown>
   /** The part moved in Slice: world picks move with it. */
   now: Now | null
@@ -123,7 +125,11 @@ export async function resume(host: Loader): Promise<void> {
         handback = null
         return dropped(p, 'its step is gone')
       }
+      if (handback) handback.step = { objectId: e.id, index }
       await (p.historyEdit.view ? viewStep(host, e.id, index) : beginEdit(host, e.id, index))
+      // The step did not open (canceled, or another was asked for): the next tool starts with its own fields.
+      const open = get().historyEdit
+      if (open?.objectId !== e.id || open.index !== index) handback = null
       // Design closed again while the step replayed: it goes back to waiting.
       if (!inDesign(get())) {
         cancelEdit()
@@ -149,5 +155,8 @@ appStore.subscribe((s, prev) => {
     set({ parked: null })
     if (p.tool) dropped(p, 'its object is no longer on the plate')
   }
+  // Another step opened while the parked one replayed: its tool starts with its own fields.
+  const at = handback?.step
+  if (at && s.historyEdit && (s.historyEdit.objectId !== at.objectId || s.historyEdit.index !== at.index)) handback = null
   if (handback && s.objectTool !== prev.objectTool && s.objectTool !== handback.tool) handback = null
 })

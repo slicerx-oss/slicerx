@@ -4,14 +4,17 @@
 // A modeling job reads an object, waits on the engine, then writes. What the person did meanwhile stays: a move or a
 // recolor during the wait is kept, an object deleted meanwhile takes nothing, nor do others get duplicated, and a body
 // hidden for an edit of its first step comes back with the result.
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MeshHandle, MeshPart } from '@slicerx/contracts'
 import { IDENTITY, clearReplayCache, type HistoryMesh, type StepParams } from '@slicerx/cad-history'
 import { applyArray, applyExtrude } from '../src/cad/cad-ops'
 import { goneError } from '../src/cad/commit'
 import { applyEdges } from '../src/cad/edges'
-import { applyHistory, beginEdit, cancelEdit, saveEdit } from '../src/cad/history/ops'
+import { applyHistory, beginEdit, cancelEdit, saveEdit, viewStep } from '../src/cad/history/ops'
 import { applyPush } from '../src/cad/push'
+import { resume, useDraft } from '../src/cad/park'
 import { createHistory, quietly } from '../src/plate/history'
 import { applyShell } from '../src/cad/holes'
 import { setGeomProvider } from '../src/geom/client'
@@ -239,6 +242,111 @@ describe('an edit of a body’s first step', () => {
     await expect(task).rejects.toThrow()
     expect(get().plate).toEqual([])
     expect(get().historyEdit).toBeNull()
+  })
+})
+
+describe('a step opened while another is still opening', () => {
+  const engine = { call: async <T>(op: string, req: unknown) => (op === 'shape.extrude' ? { mesh: mesh(), frame: 'world', report: { touches: true, volumeChangeMm3: 1, shells: 1, watertight: true } } : { mesh: (req as { mesh: unknown }).mesh, report: {}, watertight: true }) as T }
+  const extrude = (i: number): StepParams => ({ op: 'shape.extrude', frame: { ...top, origin: [0, 0, 0] }, shape: { type: 'rectangle', widthMm: 10, heightMm: 10 }, placement: {}, spec: { distanceMm: 5 + i, operation: 'new' } })
+  const made = (id: string): PlateEntry => ({ ...entry(id), history: { version: 1, base: [], steps: [0, 1, 2].map((i) => ({ id: `${id}${i}`, part: 0, transform: [...IDENTITY], params: extrude(i) })) } })
+  const host = { loadParts: async () => handle }
+
+  it.each([
+    ['edit', beginEdit],
+    ['view', viewStep],
+  ] as const)('leaves the first body whole (%s)', async (_name, open) => {
+    setGeomProvider(engine)
+    const a = made('a')
+    const b = made('b')
+    set({ plate: [a, b] })
+    const slow = gate()
+    const first = open(slow.host, 'a', 1)
+    await slow.atLoad
+    await open(host, 'b', 1)
+    slow.finish()
+    await first
+    expect(get().historyEdit?.objectId).toBe('b')
+    expect(get().plate[0]!.parts).toBe(a.parts)
+    cancelEdit()
+    expect(get().plate.map((p) => p.parts)).toEqual([a.parts, b.parts])
+    expect(get().plate[1]!.parts).toBe(b.parts)
+  })
+
+  it.each([
+    ['edit', beginEdit],
+    ['view', viewStep],
+  ] as const)('keeps a move made while it opens (%s)', async (_name, open) => {
+    setGeomProvider(engine)
+    const a = made('a')
+    set({ plate: [a] })
+    const g = gate()
+    const task = open(g.host, 'a', 1)
+    await g.atLoad
+    set({ plate: [{ ...a, transform: moved() }] })
+    g.finish()
+    await task
+    expect(get().historyEdit?.objectId).toBe('a')
+    expect(get().plate[0]!.transform[12]).toBe(50)
+    cancelEdit()
+    expect(get().plate[0]!.transform[12]).toBe(50)
+  })
+
+  it('does not open when the steps changed meanwhile, so the change stays', async () => {
+    setGeomProvider(engine)
+    const a = made('a')
+    set({ plate: [a] })
+    const g = gate()
+    const task = beginEdit(g.host, 'a', 1)
+    await g.atLoad
+    const shorter = { ...a, history: { ...a.history!, steps: a.history!.steps.slice(0, 2) } }
+    set({ plate: [shorter] })
+    g.finish()
+    await task
+    expect(get().historyEdit).toBeNull()
+    expect(get().plate[0]!.history!.steps.map((x) => x.id)).toEqual(['a0', 'a1'])
+    expect(get().plate[0]!.parts).toBe(a.parts)
+  })
+
+  describe('with fields parked for the first', () => {
+    const parked = { tool: 'shape' as const, objectId: 'a', fields: { size: '9' }, historyEdit: { stepId: 'a1' } }
+    /** What the size field of a tool that opens now starts with. */
+    const size = () => renderToStaticMarkup(createElement(() => useDraft('size', '1')[0]))
+    const begin = async () => {
+      setGeomProvider(engine)
+      set({ workspace: 'prepare', modelMode: 'design', objectTool: null, historyEdit: null, plate: [made('a'), made('b')], parked })
+      const slow = gate()
+      const task = resume(slow.host)
+      await slow.atLoad
+      return { task, finish: slow.finish }
+    }
+    afterEach(() => set({ objectTool: null, historyEdit: null, parked: null }))
+
+    it('hands them to the step they are for', async () => {
+      const { task, finish } = await begin()
+      finish()
+      await task
+      expect(get().historyEdit?.objectId).toBe('a')
+      expect(size()).toBe('9')
+    })
+
+    it('does not hand them to a step that opens first', async () => {
+      const { task, finish } = await begin()
+      await beginEdit(host, 'b', 1)
+      expect(get()).toMatchObject({ objectTool: 'shape', historyEdit: { objectId: 'b' } })
+      const own = size()
+      finish()
+      await task
+      expect(own).toBe('1')
+    })
+
+    it('does not hand them to a tool opened after the edit was canceled', async () => {
+      const { task, finish } = await begin()
+      cancelEdit()
+      finish()
+      await task
+      set({ objectTool: 'shape' })
+      expect(size()).toBe('1')
+    })
   })
 })
 

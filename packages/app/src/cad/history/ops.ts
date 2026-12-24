@@ -204,22 +204,43 @@ function designFor(p: StepParams): Partial<AppState> {
   return tool && opensDesign(tool) && editionHasCad() ? { workspace: 'prepare', modelMode: 'design' } : {}
 }
 
-/** Rolls the object back to the result before step `index` and opens the step's tool to edit it. */
+/** Goes up when a step is asked for and when an edit is canceled, so a step still opening knows it is not wanted. */
+let opening = 0
+
+/**
+ * The object as it is now that the replay for opening one of its steps is done, since the person may have moved or
+ * recolored it meanwhile. Null when the step should not open: a newer one was asked for (only one can be put back), the
+ * object is gone, or its steps changed.
+ */
+function stillOpening(mine: number, was: PlateEntry): PlateEntry | null {
+  const now = get().plate.find((p) => p.id === was.id)
+  return mine === opening && now?.history?.steps === was.history?.steps ? (now ?? null) : null
+}
+
+/**
+ * Rolls the object back to the result before step `index` and opens the step's tool to edit it. Does nothing when
+ * another step is opened, or the edit canceled, before the replay is done.
+ */
 export async function beginEdit(host: Loader, objectId: string, index: number): Promise<void> {
   cancelEdit()
+  const mine = opening
   const e = get().plate.find((p) => p.id === objectId)
   const step = e?.history?.steps[index]
   if (!e?.history || !step) throw new Error('That step is gone.')
   const r = await runReplay({ history: e.history, before: index })
   if (!r.before || r.before.length === 0) {
     // A body made by this step has nothing before it: edit on the bed with the object hidden.
-    quietly(() => set((s) => ({ historyEdit: { objectId, index, original: e, hidden: true }, plate: s.plate.filter((p) => p.id !== objectId), objectTool: toolFor(step.params), ...designFor(step.params) })))
+    const now = stillOpening(mine, e)
+    if (!now) return
+    quietly(() => set((s) => ({ historyEdit: { objectId, index, original: now, hidden: true }, plate: s.plate.filter((p) => p.id !== objectId), objectTool: toolFor(step.params), ...designFor(step.params) })))
     return
   }
   const parts = r.before.map(toPart)
   const handle = await host.loadParts(e.name, parts)
-  const { paint: _p, ...rest } = e
-  quietly(() => set((s) => ({ historyEdit: { objectId, index, original: e }, plate: s.plate.map((p) => (p.id === objectId ? { ...rest, parts, handle } : p)), objectTool: toolFor(step.params), ...designFor(step.params) })))
+  const now = stillOpening(mine, e)
+  if (!now) return
+  const { paint: _p, ...rest } = now
+  quietly(() => set((s) => ({ historyEdit: { objectId, index, original: now }, plate: s.plate.map((p) => (p.id === objectId ? { ...rest, parts, handle } : p)), objectTool: toolFor(step.params), ...designFor(step.params) })))
 }
 
 /**
@@ -228,6 +249,7 @@ export async function beginEdit(host: Loader, objectId: string, index: number): 
  */
 export async function viewStep(host: Loader, objectId: string, index: number): Promise<void> {
   cancelEdit()
+  const mine = opening
   const e = get().plate.find((p) => p.id === objectId)
   const h = e?.history
   if (!e || !h || !h.steps[index]) throw new Error('That step is gone.')
@@ -236,8 +258,10 @@ export async function viewStep(host: Loader, objectId: string, index: number): P
   if (!r.before || r.before.length === 0) throw new Error('Nothing of this object is left after that step.')
   const parts = r.before.map(toPart)
   const handle = await host.loadParts(e.name, parts)
-  const { paint: _p, ...rest } = e
-  quietly(() => set((s) => ({ historyEdit: { objectId, index, original: e, view: true }, plate: s.plate.map((p) => (p.id === objectId ? { ...rest, parts, handle } : p)) })))
+  const now = stillOpening(mine, e)
+  if (!now) return
+  const { paint: _p, ...rest } = now
+  quietly(() => set((s) => ({ historyEdit: { objectId, index, original: now, view: true }, plate: s.plate.map((p) => (p.id === objectId ? { ...rest, parts, handle } : p)) })))
 }
 
 /**
@@ -263,8 +287,9 @@ export function moveStep(host: Loader, objectId: string, from: number, to: numbe
   return applyHistory(host, objectId, { ...h, steps: movedSteps(h.steps, from, to) })
 }
 
-/** Puts the object back as it is and closes the edit. */
+/** Puts the object back as it is and closes the edit. A step still opening does not open. */
 export function cancelEdit(): void {
+  opening++
   const open = get().historyEdit
   if (!open) return
   quietly(() =>
