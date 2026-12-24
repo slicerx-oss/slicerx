@@ -107,6 +107,26 @@ describe('camera and push on the paired channel', () => {
     expect(cam.opened.every((o) => o.closed)).toBe(true)
   })
 
+  it('closes a stream that opens after the phone disconnected', async () => {
+    const cam = fakeCamera()
+    let answer = () => {}
+    const slow = new Promise<void>((r) => (answer = r))
+    const source: PairCameraSource = { open: (id, o) => slow.then(() => cam.source.open(id, o)) }
+    const w = await world({ services: { camera: source } })
+    const phone = w.phone('Pocket')
+    await pairByLink(w, phone)
+    const conn = await phone.client.connect((await phone.client.hosts())[0]?.pairingId ?? '')
+    const opening = conn.camera.open('bay-2', { quality: 'low' })
+    opening.catch(() => {})
+    await flush()
+    conn.close()
+    await flush()
+    answer()
+    await flush()
+    await expect(opening).rejects.toMatchObject({ code: 'closed' })
+    expect(cam.opened).toMatchObject([{ printerId: 'bay-2', closed: true }])
+  })
+
   it('grabs one still', async () => {
     const { conn } = await setup()
     const still = await conn.grab('bay-2')

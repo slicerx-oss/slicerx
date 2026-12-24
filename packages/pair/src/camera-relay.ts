@@ -49,6 +49,7 @@ export interface CameraRelay {
 export function createCameraRelay(source: PairCameraSource, rpc: RpcPeer, opts: { maxStreams: number; now: () => number }): CameraRelay {
   const streams = new Map<number, Relayed>()
   let next = 1
+  let closed = false
 
   const end = (id: number, reason: 'ended' | 'codec' | 'closed', tell: boolean) => {
     const r = streams.get(id)
@@ -70,6 +71,11 @@ export function createCameraRelay(source: PairCameraSource, rpc: RpcPeer, opts: 
         if (code === 'not_supported') throw new PairError('not_supported', 'This printer has no live camera')
         if (code === 'not_found') throw new PairError('not_found', 'No such printer')
         throw new PairError('unavailable', 'The camera did not answer')
+      }
+      // The phone left while the camera was opening: nobody would close this stream later.
+      if (closed) {
+        void handle.close().catch(() => undefined)
+        throw new PairError('closed', 'The connection closed')
       }
       const id = next++
       const r: Relayed = { handle, quality: handle.quality, offs: [] }
@@ -109,6 +115,7 @@ export function createCameraRelay(source: PairCameraSource, rpc: RpcPeer, opts: 
       end(stream, 'closed', false)
     },
     closeAll() {
+      closed = true
       for (const id of [...streams.keys()]) end(id, 'closed', false)
     },
   }
