@@ -14,7 +14,7 @@ import { EditionContext, NEUTRAL } from '../src/edition'
 import { MEMORY_CARDS } from '../src/workspaces/mimir/remember-chip'
 import { HostContext } from '../src/host'
 import { MemorySection } from '../src/pilot-connect/memory-section'
-import { bindMemoryAccount, chatNotesGo, memoryFor, pilotMemory } from '../src/pilot-connect/memory'
+import { bindMemoryAccount, chatNotesGo, memoryFor, pilotMemory, syncMemoryNow } from '../src/pilot-connect/memory'
 import { get, set } from '../src/state/store'
 
 const printers = { list: async () => [], plugins: async () => [], fleets: async () => [], status: async () => { throw new Error('none') }, subscribe: () => () => undefined } as unknown as PrinterHost
@@ -307,17 +307,23 @@ describe('Settings > Memory > Sync with my account', () => {
   const OPT_IN = { ...NEUTRAL, ai: { ...NEUTRAL.ai, brain: { ...NEUTRAL.ai.brain, memory: { ...NEUTRAL.ai.brain.memory, sync: 'opt-in' as const } } } }
   const mountAs = (edition: typeof NEUTRAL) => render(createElement(HostContext.Provider, { value: HOST }, createElement(EditionContext.Provider, { value: edition }, createElement(MemorySection))))
   const calls: string[] = []
+  /** The account's rows on the server, by id; an older write changes nothing, as the table's trigger has it. */
+  const rows = new Map<string, { id: string; fact: { updatedAt: number; deleted?: true } }>()
   let token: string | null = null
   let listener: ((t: string | null) => void) | null = null
+  const keep = (body: string): void => {
+    for (const { id, fact: f } of JSON.parse(body) as { id: string; fact: MemoryFact }[]) if (f.updatedAt > (rows.get(id)?.fact.updatedAt ?? -Infinity)) rows.set(id, { id, fact: f })
+  }
   const account = {
     key: {},
     target: { url: 'https://project.example', anonKey: 'anon' },
     getAccessToken: async () => token,
     onTokenChange: (cb: (t: string | null) => void) => ((listener = cb), () => void (listener = null)),
-    fetch: (async (url: string, init?: RequestInit) => (calls.push(`${init?.method ?? 'GET'} ${url}`), init?.method === 'POST' ? new Response(null, { status: 201 }) : new Response('[]', { status: 200 }))) as unknown as typeof fetch,
+    fetch: (async (url: string, init?: RequestInit) => (calls.push(`${init?.method ?? 'GET'} ${url}`), init?.method === 'POST' ? (keep(String(init.body)), new Response(null, { status: 201 })) : new Response(JSON.stringify([...rows.values()]), { status: 200 }))) as unknown as typeof fetch,
   }
   beforeEach(() => {
     calls.length = 0
+    rows.clear()
     token = null
     set({ mimirMemorySync: false })
     bindMemoryAccount(account)
@@ -346,6 +352,25 @@ describe('Settings > Memory > Sync with my account', () => {
     token = null
     act(() => listener?.(null))
     await waitFor(() => expect(screen.queryByTestId('memory-sync')).toBeNull())
+  })
+
+  it('Undo brings a note back for good when the account already has the deletion', async () => {
+    await store.put(SEED[0]!)
+    token = 'session-token'
+    bindMemoryAccount(null)
+    bindMemoryAccount(account)
+    mountAs(OPT_IN)
+    fireEvent.click(await screen.findByTestId('memory-sync'))
+    await waitFor(() => expect(rows.get('a1')?.fact).toEqual(SEED[0]))
+    fireEvent.click(await screen.findByRole('button', { name: `Delete "${SEED[0]!.text}"` }))
+    await screen.findByText('Deleted.')
+    await act(async () => void (await syncMemoryNow()))
+    expect(rows.get('a1')?.fact.deleted).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(async () => expect(await store.list()).toHaveLength(1))
+    await act(async () => void (await syncMemoryNow()))
+    expect(await store.list()).toMatchObject([{ id: 'a1', text: SEED[0]!.text }])
+    expect(rows.get('a1')?.fact).toMatchObject({ text: SEED[0]!.text })
   })
 
   it('stays hidden, signed in, when the edition keeps notes on this computer', async () => {

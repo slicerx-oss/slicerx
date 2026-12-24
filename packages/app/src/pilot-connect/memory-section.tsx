@@ -11,7 +11,7 @@ import { useEdition } from '../edition'
 import { useHost } from '../host'
 import { Loading } from '../shell/loading'
 import { set, useApp } from '../state/store'
-import { syncMemoryNow, useMemoryAccount, useMemorySignedIn, useMemoryStore, type WatchedMemory } from './memory'
+import { memorySyncOn, syncMemoryNow, useMemoryAccount, useMemorySignedIn, useMemoryStore, type WatchedMemory } from './memory'
 import './connect.css'
 
 /** The kinds in the order Settings lists them, in plain words. */
@@ -211,7 +211,8 @@ function MemoryBody() {
     }
     const undo = (): void => {
       focusNext.current = f.id
-      store.put(f).catch((e: unknown) => {
+      // while notes sync, the account may already have the deletion, and only a newer note wins over it
+      store.put(memorySyncOn() ? { ...f, updatedAt: Date.now() } : f).catch((e: unknown) => {
         focusNext.current = null
         toast(`Could not put the note back: ${errText(e)}`, { tone: 'error' })
       })
