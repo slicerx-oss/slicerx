@@ -47,7 +47,8 @@ function loadEdition(url: string): Promise<EmbedEdition> {
 class EditionSlot {
   value: EmbedEdition | null = null
   own: EmbedEdition | null = null
-  src = ''
+  /** The URL in use, or null after a failed load: the same one can be tried again, and a removed one still clears. */
+  src: string | null = ''
   readonly host: HTMLElement
   readonly render: () => void
   constructor(host: HTMLElement, render: () => void) {
@@ -80,6 +81,8 @@ class EditionSlot {
       this.render()
       this.host.dispatchEvent(new CustomEvent('edition', { detail: edition }))
     } catch (e) {
+      if (this.src !== src) return
+      this.src = null
       this.host.dispatchEvent(new CustomEvent('error', { detail: e instanceof Error ? e.message : String(e) }))
     }
   }
@@ -249,8 +252,11 @@ class SxViewportElement extends Base {
     if (!src || src === this.#src) return
     this.#src = src
     try {
-      this.plate = await plateFrom(new URL(src, document.baseURI).href)
+      const plate = await plateFrom(new URL(src, document.baseURI).href)
+      if (this.#src === src) this.plate = plate
     } catch (e) {
+      if (this.#src !== src) return
+      this.#src = '' // the same URL can be tried again
       this.dispatchEvent(new CustomEvent('error', { detail: e instanceof Error ? e.message : String(e) }))
     }
   }
