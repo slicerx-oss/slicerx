@@ -9,6 +9,8 @@ import { describe, expect, it } from 'vitest'
 import type { PrintConfig } from '@slicerx/contracts'
 import { readProject } from '../src/export/import3mf'
 import { modifierSettings, projectSettingChanges } from '../src/export/project-settings'
+import { unzipEntries } from '../src/export/unzip'
+import { zip } from '../src/export/zip'
 
 const bytes = new Uint8Array(readFileSync(join(__dirname, '../../settings/fixtures/preset-files/prusaslicer-2.9.6.3mf')))
 const bed = { widthMm: 250, depthMm: 210 }
@@ -41,5 +43,27 @@ describe('PrusaSlicer project', () => {
     expect(values).toMatchObject({ wall_loops: 3, sparse_infill_density: 20, enable_support: true, support_type: 'tree(auto)' })
     // Printer settings stay with the person's own printer.
     expect(values['printable_height']).toBeUndefined()
+  })
+})
+
+describe('a PrusaSlicer object with two copies', () => {
+  // The second copy is an object of its own, made of one component that is the first; the settings name only the first.
+  it('gives the second copy the settings, filament, name and modifier of the first', async () => {
+    const files = await unzipEntries(bytes)
+    const text = (name: string) => new TextDecoder().decode(files.get(name))
+    const model = text('3D/3dmodel.model')
+    const id = /<item objectid="(\d+)"/.exec(model)![1]!
+    const copied = model
+      .replace('</resources>', `<object id="99" type="model"><components><component objectid="${id}"/></components></object></resources>`)
+      .replace('</build>', '<item objectid="99" transform="1 0 0 0 1 0 0 0 1 60 60 0" printable="1"/></build>')
+    const config = text('Metadata/Slic3r_PE_model.config').replace(/(<object [^>]*>)/, '$1<metadata type="object" key="extruder" value="2"/>')
+    const two = zip([...files].map(([name, data]) => ({ name, data: name === '3D/3dmodel.model' ? copied : name === 'Metadata/Slic3r_PE_model.config' ? config : Uint8Array.from(data) })))
+    const [a, b] = (await readProject(two, bed)).plates[0]!.objects
+    expect(a!.parts.map((p) => p.slot)).toEqual([2])
+    expect(b!.name).toBe(a!.name)
+    expect(b!.parts.map((p) => [p.name, p.slot, p.indices.length])).toEqual(a!.parts.map((p) => [p.name, p.slot, p.indices.length]))
+    expect(b!.volumes.map((v) => [v.name, v.role, v.rawSettings])).toEqual(a!.volumes.map((v) => [v.name, v.role, v.rawSettings]))
+    expect(b!.rawPartSettings).toEqual(a!.rawPartSettings)
+    expect(b!.rawObjectSettings).toEqual(a!.rawObjectSettings)
   })
 })

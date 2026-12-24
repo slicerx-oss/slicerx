@@ -867,15 +867,19 @@ async function assembleScanned(scanned: ScannedProject): Promise<Assembly> {
     const instance = placed.get(item.objectId) ?? 0
     placed.set(item.objectId, instance + 1)
     const plate = plateOfInstance.get(`${item.objectId}/${instance}`)
-    const obj = main.objects.get(item.objectId)
-    if (!obj) continue
+    const own = main.objects.get(item.objectId)
+    if (!own) continue
+    // PrusaSlicer writes a further copy of an object as one component that is the first, and lists only the first.
+    const only = own.components.length === 1 && !own.mesh ? own.components[0]! : undefined
+    const first = only && !only.path && !only.transform && prusa.has(only.objectId) && !prusa.has(item.objectId) ? main.objects.get(only.objectId) : undefined
+    const obj = first ?? own
     const info = meta.get(item.objectId)
     const parts: MeshPart[] = []
     const paintByPart: Record<number, PaintOfPart> = {}
     const volumes: ImportedVolume[] = []
     const rawPartSettings: Record<string, Record<string, string>> = {}
     const noSlot: string[] = []
-    const pz = prusa.get(item.objectId)
+    const pz = prusa.get(first ? only!.objectId : item.objectId)
     const sources: { obj: ScannedObject | undefined; id: string; matrix: Mat | null }[] = pz?.volumes.length && obj.mesh
       ? []
       : obj.components.length

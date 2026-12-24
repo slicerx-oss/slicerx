@@ -88,6 +88,36 @@ fn prusaslicer_modifier_and_settings() {
     );
 }
 
+/// `PrusaSlicer` writes an object's second copy as an object of its own, made of one component that is the first, and
+/// lists only the first in its settings.
+#[test]
+fn a_prusaslicer_copy_keeps_the_objects_settings() {
+    let resources = format!(
+        r#"{BOX}<object id="2" type="model"><components><component objectid="1"/></components></object>"#
+    );
+    let cfg = r#"<config><object id="1" instances_count="2"><metadata type="object" key="name" value="Clip"/><metadata type="object" key="extruder" value="2"/><metadata type="object" key="fill_density" value="100%"/><volume firstid="0" lastid="0"><metadata type="volume" key="name" value="Body"/><metadata type="volume" key="volume_type" value="ModelPart"/></volume></object></config>"#;
+    let main = model(&resources, r#"<item objectid="1"/><item objectid="2"/>"#);
+    let p = read_3mf(&zip_of(&[
+        ("3D/3dmodel.model", main.as_bytes()),
+        ("Metadata/Slic3r_PE_model.config", cfg.as_bytes()),
+    ]))
+    .expect("reads");
+    assert_eq!(p.layout, Layout::Prusa);
+    assert_eq!(p.objects.len(), 2);
+    for o in &p.objects {
+        assert_eq!(o.name, "Clip", "object {}", o.id);
+        assert_eq!(o.slot, Some(2), "object {}", o.id);
+        assert_eq!(
+            o.settings,
+            [("fill_density".to_owned(), "100%".to_owned())],
+            "object {}",
+            o.id
+        );
+        assert_eq!(o.parts.len(), 1);
+        assert_eq!(o.parts[0].name, "Body");
+    }
+}
+
 #[test]
 fn paint_from_bambu_and_prusaslicer() {
     for f in [

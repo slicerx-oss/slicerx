@@ -454,7 +454,14 @@ fn objects_of(
         let count = seen.entry(item.object).or_default();
         let instance = *count;
         *count += 1;
-        let own = meta.objects.get(&item.object);
+        let own = meta
+            .objects
+            .get(&item.object)
+            .or_else(|| match leaves.as_slice() {
+                // prusaslicer's further copies of an object: one component that is the first, the only one it lists
+                [leaf] => meta.objects.get(&leaf.id).filter(|o| !o.ranges.is_empty()),
+                _ => None,
+            });
         let (model_name, model_meta) = models
             .get(root)
             .and_then(|m| m.objects.get(&item.object))
