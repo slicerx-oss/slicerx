@@ -209,16 +209,47 @@ function crosses(p: Prim, axis: Axis, at: Vec3, r: number): boolean {
   return [0, 1, 2].filter((j) => j !== k).every((j) => (at[j] ?? 0) - r >= (b.min[j] ?? 0) - 1e-6 && (at[j] ?? 0) + r <= (b.max[j] ?? 0) + 1e-6)
 }
 
-/** Through holes: each runs from the high end of the primitives it crosses to past the low end. */
-export function planHoles(prims: Prim[], holes: HoleInput[]): PlannedThrough[] {
+/** Where the hole's center line enters and leaves a mesh along its axis, or null when it passes beside it. */
+function lineSpan(part: MeshPart, axis: Axis, at: Vec3): [number, number] | null {
+  const k = AX[axis]
+  const [i, j] = [(k + 1) % 3, (k + 2) % 3] as [number, number]
+  let lo = Infinity
+  let hi = -Infinity
+  const at3 = (t: number): Vec3 => {
+    const p = (part.indices[t] ?? 0) * 3
+    return [part.positions[p] ?? 0, part.positions[p + 1] ?? 0, part.positions[p + 2] ?? 0]
+  }
+  for (let t = 0; t + 2 < part.indices.length; t += 3) {
+    const c = [at3(t), at3(t + 1), at3(t + 2)] as const
+    // Twice the area each corner's opposite edge makes with the line, seen along the axis.
+    const w = [0, 1, 2].map((n) => {
+      const a = c[(n + 1) % 3] ?? c[0]
+      const b = c[(n + 2) % 3] ?? c[0]
+      return ((a[i] ?? 0) - (at[i] ?? 0)) * ((b[j] ?? 0) - (at[j] ?? 0)) - ((a[j] ?? 0) - (at[j] ?? 0)) * ((b[i] ?? 0) - (at[i] ?? 0))
+    }) as Vec3
+    const area = w[0] + w[1] + w[2]
+    if (Math.abs(area) < 1e-9 || w.some((x) => x / area < -1e-9)) continue
+    const z = (w[0] * (c[0][k] ?? 0) + w[1] * (c[1][k] ?? 0) + w[2] * (c[2][k] ?? 0)) / area
+    lo = Math.min(lo, z)
+    hi = Math.max(hi, z)
+  }
+  return hi > lo ? [lo, hi] : null
+}
+
+/** Through holes: each runs from the high end of the primitives and extruded profiles it crosses to past the low end. */
+export function planHoles(prims: Prim[], holes: HoleInput[], profiles: MeshPart[] = []): PlannedThrough[] {
   return holes.map((h) => {
     const at = v(h.atMm)
     const k = AX[h.axis]
     const r = h.diameterMm / 2
-    const hit = prims.filter((p) => crosses(p, h.axis, at, r))
-    if (hit.length === 0) return { hole: h, solid: null, lengthMm: 0 }
-    const lo = Math.min(...hit.map((p) => primBounds(p).min[k] ?? 0))
-    const hi = Math.max(...hit.map((p) => primBounds(p).max[k] ?? 0))
+    const spans = prims.filter((p) => crosses(p, h.axis, at, r)).map((p): [number, number] => [primBounds(p).min[k] ?? 0, primBounds(p).max[k] ?? 0])
+    for (const p of profiles) {
+      const s = lineSpan(p, h.axis, at)
+      if (s) spans.push(s)
+    }
+    if (spans.length === 0) return { hole: h, solid: null, lengthMm: 0 }
+    const lo = Math.min(...spans.map((s) => s[0]))
+    const hi = Math.max(...spans.map((s) => s[1]))
     const top: Vec3 = [at[0], at[1], at[2]]
     top[k] = hi
     const inward: Vec3 = [0, 0, 0]

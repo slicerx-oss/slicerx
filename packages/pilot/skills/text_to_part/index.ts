@@ -70,10 +70,25 @@ export function createTextToPart() {
       const prims = primitives(i.solids)
       const bad = prims.find((p) => (p.kind === 'box' ? p.max.some((x, k) => x - (p.min[k] ?? 0) <= 0) : p.r <= 0 || p.h <= 0))
       if (bad) return { ok: false, summary: 'Every solid needs a positive size' }
-      const planned = planHoles(prims, i.holes)
+      // Profiles: each outline extruded through the engine's sketch path, joined to the solids below.
+      const outlines: MeshPart[] = []
+      for (const [k, p] of i.profiles.entries()) {
+        let r: Record<string, unknown>
+        try {
+          r = await geomRun(ctx, 'shape.extrude', profileRequest(p))
+        } catch (e) {
+          return { ok: false, summary: `Profile ${k + 1}: ${(e instanceof Error ? e.message : String(e)).replace(/^sx-geom [a-z.]+: /, '')}` }
+        }
+        const m = partFromGeom(r['mesh'], i.name, 1)
+        if (!m) return { ok: false, summary: `Profile ${k + 1} made no solid` }
+        outlines.push(m)
+      }
+      const planned = planHoles(prims, i.holes, outlines)
       const solids = planned.map((p) => p.solid).filter((s): s is GeomSolid => s !== null)
       const missed = planned.filter((p) => p.solid === null)
       const notes: string[] = missed.map((m) => `The ${m.hole.diameterMm} mm hole at ${m.hole.atMm.join(', ')} along ${m.hole.axis} does not pass through any solid, so it was left out.`)
+      // A profile joined over a finished hole would fill it, so with profiles the holes are cut last.
+      const cutNow = outlines.length ? [] : solids
       let part: MeshPart | null = null
       let holesMade = false
       let method = 'meshed here'
@@ -81,10 +96,10 @@ export function createTextToPart() {
       if (ctx.host.geom && prims.length) {
         // One body through booleans when the engine has them: `build` only stacks solids, so touching
         // or overlapping ones share edges and the mesh is not manifold.
-        const built = (await unitedBody(ctx, buildSolids(prims), solids)) ?? (await geomTry(ctx, 'build', { solids: buildSolids(prims), ...(solids.length ? { subtract: solids } : {}) }))
+        const built = (await unitedBody(ctx, buildSolids(prims), cutNow)) ?? (await geomTry(ctx, 'build', { solids: buildSolids(prims), ...(cutNow.length ? { subtract: cutNow } : {}) }))
         if (built) {
           part = partFromGeom(built['mesh'], i.name, 1)
-          holesMade = part !== null && solids.length > 0
+          holesMade = part !== null && cutNow.length > 0
           method = 'geometry build'
           reportedShells = num(built['shells'], NaN)
           if (!Number.isFinite(reportedShells)) reportedShells = null
@@ -93,8 +108,8 @@ export function createTextToPart() {
       if (!part && prims.length) {
         part = primMesh(prims, i.name)
         method = 'meshed here'
-        if (solids.length && ctx.host.geom) {
-          const cut = await geomTry(ctx, 'subtract', { mesh: toGeomMesh([part]), solids })
+        if (cutNow.length && ctx.host.geom) {
+          const cut = await geomTry(ctx, 'subtract', { mesh: toGeomMesh([part]), solids: cutNow })
           const next = cut ? partFromGeom(cut['mesh'], i.name, 1) : null
           if (next) {
             part = next
@@ -102,26 +117,19 @@ export function createTextToPart() {
           }
         }
       }
-      // Profiles: each outline extruded through the engine's sketch path, then everything joined into one body.
-      if (i.profiles.length) {
-        const bodies: GeomMesh[] = []
-        for (const [k, p] of i.profiles.entries()) {
-          let r: Record<string, unknown>
-          try {
-            r = await geomRun(ctx, 'shape.extrude', profileRequest(p))
-          } catch (e) {
-            return { ok: false, summary: `Profile ${k + 1}: ${(e instanceof Error ? e.message : String(e)).replace(/^sx-geom [a-z.]+: /, '')}` }
-          }
-          const m = partFromGeom(r['mesh'], i.name, 1)
-          if (!m) return { ok: false, summary: `Profile ${k + 1} made no solid` }
-          bodies.push(toGeomMesh([m]))
-        }
+      if (outlines.length) {
+        const bodies: GeomMesh[] = outlines.map((m) => toGeomMesh([m]))
         const [first, ...rest] = part ? [toGeomMesh([part]), ...bodies] : bodies
         const joined = rest.length ? await geomRun(ctx, 'boolean', { op: 'union', a: [first], b: rest }) : { mesh: first }
         part = partFromGeom(joined['mesh'], i.name, 1)
         if (!part) return { ok: false, summary: 'Joining the profiles left no mesh' }
         method = prims.length ? `${method}, profiles joined` : 'profiles'
-        reportedShells = num(rec(joined)['shells'], NaN)
+        const cut = solids.length ? await geomTry(ctx, 'subtract', { mesh: toGeomMesh([part]), solids }) : null
+        if (cut) {
+          part = partFromGeom(cut['mesh'], i.name, 1)
+          holesMade = part !== null
+        }
+        reportedShells = num(rec(cut ?? joined)['shells'], NaN)
         if (!Number.isFinite(reportedShells)) reportedShells = null
       }
       if (!part) return { ok: false, summary: 'The part came out empty' }

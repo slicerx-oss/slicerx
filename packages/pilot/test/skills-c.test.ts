@@ -225,6 +225,23 @@ describe.skipIf(!geom)('tools with geometry', () => {
     const out = await t.run('text_to_part', { name: 'Plate', solids: [{ type: 'plate', sizeMm: [40, 20, 5] }], holes: [{ diameterMm: 4, atMm: [10, 10, 0], countersinkMm: 8 }] })
     expect(out.output).toMatchObject({ holesCut: true, watertight: true, holes: [{ cut: true, countersinkMm: 8 }] })
   })
+  it('text_to_part cuts holes through the profiles joined to the solids', async () => {
+    const outline = { loops: [{ points: [[0, 0], [60, 0], [60, 40], [0, 40]] }], heightMm: 8 }
+    const t = toolsWith(null, true)
+    const out = await t.run('text_to_part', { name: 'Plate', solids: [{ type: 'box', sizeMm: [60, 40, 5] }], profiles: [outline], holes: [{ diameterMm: 5, atMm: [30, 20, 0] }] })
+    const parts = (await t.project.objects().find((o) => o.id === 'plate')?.mesh?.()) ?? []
+    expect(60 * 40 * 8 - meshVolume(parts)).toBeGreaterThan(Math.PI * 2.5 ** 2 * 8 * 0.98)
+    expect(out.output).toMatchObject({ holesCut: true, watertight: true, holes: [{ cut: true, lengthMm: 8 }] })
+  })
+  it('text_to_part keeps a countersink on the face the hole starts from, under a profile beside it', async () => {
+    const wall = { loops: [{ points: [[0, 0], [10, 0], [10, 40], [0, 40]] }], heightMm: 30 }
+    const t = toolsWith(null, true)
+    const out = await t.run('text_to_part', { name: 'Plate', solids: [{ type: 'box', sizeMm: [60, 40, 5] }], profiles: [wall], holes: [{ diameterMm: 4, atMm: [40, 20, 0], countersinkMm: 8 }] })
+    expect(out.output).toMatchObject({ holesCut: true, holes: [{ cut: true, lengthMm: 5 }] })
+    const parts = (await t.project.objects().find((o) => o.id === 'plate')?.mesh?.()) ?? []
+    // the 2 mm deep head cone opens past the shaft
+    expect(60 * 40 * 5 + 10 * 40 * 25 - meshVolume(parts)).toBeGreaterThan(Math.PI * 4 * 5 + 30)
+  })
   it('cut goes by the object as it was turned, and the parts stay turned', async () => {
     const post = primMesh(primitives([{ type: 'box', sizeMm: [200, 40, 40] }]), 'post')
     const t = toolsWith([post], true)
