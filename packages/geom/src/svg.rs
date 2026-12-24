@@ -195,16 +195,100 @@ fn parse_color(s: &str) -> Option<Rgb> {
     named_color(&s)
 }
 
-fn style_prop<'a>(attrs: &'a str, key: &str) -> Option<&'a str> {
-    let style = attr(attrs, "style")?;
+fn declared<'a>(style: &'a str, key: &str) -> Option<&'a str> {
     style.split(';').find_map(|decl| {
         let (k, v) = decl.split_once(':')?;
         (k.trim() == key).then_some(v.trim())
     })
 }
 
-fn prop<'a>(attrs: &'a str, key: &str) -> Option<&'a str> {
-    style_prop(attrs, key).or_else(|| attr(attrs, key))
+/// the class rules of the file's `<style>` blocks: each class's declarations with their place in the file
+#[derive(Default)]
+struct Sheet(HashMap<String, Vec<(usize, Rc<str>)>>);
+
+impl Sheet {
+    /// reads `.name` selectors, alone or in a list; any other selector and all inside an at-rule are left out
+    fn read(xml: &str) -> Self {
+        let mut sheet = Self::default();
+        let mut inside = false;
+        let mut order = 0usize;
+        for ev in events(xml) {
+            match ev {
+                Ev::Start { name, empty, .. } => inside = name == "style" && !empty,
+                Ev::End(_) => inside = false,
+                Ev::Text(css) if inside => {
+                    let css = without_comments(css);
+                    let mut rest = css.as_str();
+                    while let Some((selectors, after)) = rest.split_once('{') {
+                        let (body, next) = split_block(after);
+                        rest = next;
+                        order += 1;
+                        let body: Rc<str> = body.into();
+                        for sel in selectors.rsplit(';').next().unwrap_or("").split(',') {
+                            let Some(class) = sel.trim().strip_prefix('.') else {
+                                continue;
+                            };
+                            if class
+                                .chars()
+                                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+                            {
+                                let rules = sheet.0.entry(class.to_owned()).or_default();
+                                rules.push((order, Rc::clone(&body)));
+                            }
+                        }
+                    }
+                }
+                Ev::Text(_) => {}
+            }
+        }
+        sheet
+    }
+
+    /// what the element's classes say about `key`; the rule latest in the file wins
+    fn class_prop(&self, attrs: &str, key: &str) -> Option<&str> {
+        if self.0.is_empty() {
+            return None;
+        }
+        attr(attrs, "class")?
+            .split_whitespace()
+            .filter_map(|c| self.0.get(c))
+            .flatten()
+            .filter_map(|(order, body)| Some((*order, declared(body, key)?)))
+            .max_by_key(|(order, _)| *order)
+            .map(|(_, v)| v)
+    }
+
+    /// a property from the element's own style, then its classes, then its attribute, as CSS ranks them
+    fn prop<'a>(&'a self, attrs: &'a str, key: &str) -> Option<&'a str> {
+        attr(attrs, "style")
+            .and_then(|style| declared(style, key))
+            .or_else(|| self.class_prop(attrs, key))
+            .or_else(|| attr(attrs, key))
+    }
+}
+
+/// a block's body up to the brace that closes it, and what follows
+fn split_block(css: &str) -> (&str, &str) {
+    let mut depth = 0usize;
+    for (i, c) in css.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => return (&css[..i], &css[i + 1..]),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    (css, "")
+}
+
+fn without_comments(css: &str) -> String {
+    let mut out = String::new();
+    let mut rest = css;
+    while let Some((before, after)) = rest.split_once("/*") {
+        out.push_str(before);
+        rest = after.split_once("*/").map_or("", |(_, r)| r);
+    }
+    out + rest
 }
 
 struct Scanner<'a> {
@@ -730,6 +814,7 @@ struct ClipShape {
 pub(crate) struct Defs {
     clips: HashMap<String, Vec<ClipShape>>,
     gradients: HashMap<String, Rgb>,
+    sheet: Sheet,
 }
 
 fn is_shape(tag: &str) -> bool {
@@ -739,12 +824,9 @@ fn is_shape(tag: &str) -> bool {
     )
 }
 
-fn stop_color(attrs: &str) -> Option<Rgb> {
-    prop(attrs, "stop-color").and_then(parse_color)
-}
-
 pub(crate) fn scan_defs(xml: &str) -> Defs {
     let mut defs = Defs::default();
+    let sheet = Sheet::read(xml);
     let mut clip: Option<(String, Vec<Mat>)> = None;
     let mut grad: Option<String> = None;
     let mut links: HashMap<String, String> = HashMap::new();
@@ -764,7 +846,8 @@ pub(crate) fn scan_defs(xml: &str) -> Defs {
                         grad = attr(attrs, "id").map(str::to_owned);
                     }
                     "stop" => {
-                        if let (Some(id), Some(c)) = (&grad, stop_color(attrs)) {
+                        let color = sheet.prop(attrs, "stop-color").and_then(parse_color);
+                        if let (Some(id), Some(c)) = (&grad, color) {
                             defs.gradients.entry(id.clone()).or_insert(c);
                         }
                     }
@@ -778,7 +861,7 @@ pub(crate) fn scan_defs(xml: &str) -> Defs {
                                         tag: name.to_owned(),
                                         attrs: attrs.to_owned(),
                                         m,
-                                        evenodd: prop(attrs, "clip-rule") == Some("evenodd"),
+                                        evenodd: sheet.prop(attrs, "clip-rule") == Some("evenodd"),
                                     });
                                 }
                             } else if !empty {
@@ -822,6 +905,7 @@ pub(crate) fn scan_defs(xml: &str) -> Defs {
             to = links.get(next);
         }
     }
+    defs.sheet = sheet;
     defs
 }
 
@@ -989,12 +1073,13 @@ pub(crate) fn shapes(
                 if name == "use" {
                     warn("<use> is not supported and was ignored", warnings);
                 }
+                let prop = |key: &str| defs.sheet.prop(attrs, key);
                 let parent = stack.last().unwrap_or(&root).clone();
                 let mut style = parent.clone();
                 if let Some(t) = attr(attrs, "transform") {
                     style.m = mul(&style.m, &parse_transform(t));
                 }
-                if let Some(f) = prop(attrs, "fill") {
+                if let Some(f) = prop("fill") {
                     let f = f.trim();
                     style.fill = if f == "none" || f == "transparent" {
                         None
@@ -1021,16 +1106,16 @@ pub(crate) fn shapes(
                         parent.fill
                     };
                 }
-                if let Some(r) = prop(attrs, "fill-rule") {
+                if let Some(r) = prop("fill-rule") {
                     style.evenodd = r.trim() == "evenodd";
                 }
-                if let Some(k) = prop(attrs, "stroke") {
+                if let Some(k) = prop("stroke") {
                     style.stroke = !matches!(k.trim(), "none" | "transparent");
                 }
-                let hidden = prop(attrs, "display") == Some("none")
-                    || prop(attrs, "visibility") == Some("hidden")
-                    || prop(attrs, "opacity").and_then(|o| o.parse::<f64>().ok()) == Some(0.0)
-                    || prop(attrs, "fill-opacity").and_then(|o| o.parse::<f64>().ok()) == Some(0.0);
+                let hidden = prop("display") == Some("none")
+                    || prop("visibility") == Some("hidden")
+                    || prop("opacity").and_then(|o| o.parse::<f64>().ok()) == Some(0.0)
+                    || prop("fill-opacity").and_then(|o| o.parse::<f64>().ok()) == Some(0.0);
                 if hidden {
                     if !empty {
                         skip_depth = 1;
@@ -1038,7 +1123,7 @@ pub(crate) fn shapes(
                     continue;
                 }
                 if let Some(id) =
-                    prop(attrs, "clip-path").and_then(|c| c.trim().strip_prefix("url(#")?.split(')').next())
+                    prop("clip-path").and_then(|c| c.trim().strip_prefix("url(#")?.split(')').next())
                 {
                     if let Some(shapes) = defs.clips.get(id) {
                         let mut region: Region = Vec::new();
@@ -1636,5 +1721,20 @@ mod tests {
             "{:?}",
             m.warnings
         );
+    }
+
+    #[test]
+    fn class_rules_of_a_style_block_set_fills_clips_and_visibility() {
+        let sheet = "/* art */ .cls-1{fill:none;stroke:#000} .cls-2, .cls-3 {fill:#f00;} .cls-3{fill:#00f} .off{display:none} .cut{clip-path:url(#x)} @media print{.cls-1{fill:#ff0} .cls-2{fill:#ff0}}";
+        let body = r##"<clipPath id="x"><rect x="20" y="20" width="5" height="10"/></clipPath><rect class="cls-1" width="40" height="40"/><rect class="cls-2" x="5" y="5" width="10" height="10" fill="#0f0"/><g class="cut"><rect class="cls-3" x="20" y="20" width="10" height="10"/></g><rect class="cls-2 off" width="40" height="40"/><rect class="cls-2" style="fill:#0f0" x="50" y="50" width="3" height="3"/>"##;
+        for style in [
+            format!("<style>{sheet}</style>"),
+            format!("<style type=\"text/css\"><![CDATA[{sheet}]]></style>"),
+        ] {
+            let m = extrude_svg(&wrap(&format!("<defs>{style}</defs>{body}")), &opts()).unwrap();
+            assert_eq!(m.slot_colors, vec!["#ff0000", "#0000ff", "#00ff00"]);
+            let areas: Vec<f64> = m.parts.iter().map(|p| p.area_mm2.round()).collect();
+            assert_eq!(areas, vec![100.0, 50.0, 9.0]);
+        }
     }
 }
