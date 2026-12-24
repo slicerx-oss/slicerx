@@ -88,8 +88,13 @@ function browserHardware(): Hardware {
 }
 
 export function useLocalAi(opts: UseLocalAiOptions = {}): LocalAiState {
-  const net = useMemo(() => opts.net ?? fetchNet(), [opts.net])
-  const readHardware = opts.hardware
+  // Kept in refs, as onReady is: a host may write these inline, and a new function on a render must not read the
+  // hardware again or stop a running download.
+  const ownNet = useMemo(() => fetchNet(), [])
+  const net = useRef(ownNet)
+  net.current = opts.net ?? ownNet
+  const readHardware = useRef(opts.hardware)
+  readHardware.current = opts.hardware
   const allowed = opts.allowedModels?.join(',')
   const models = useMemo(() => allowedModels(allowed ? allowed.split(',') : undefined), [allowed])
   const ready = useRef(opts.onReady)
@@ -102,12 +107,12 @@ export function useLocalAi(opts: UseLocalAiOptions = {}): LocalAiState {
 
   const detect = useCallback(async () => {
     setRunners(null)
-    setRunners(await detectRunners(net))
-  }, [net])
+    setRunners(await detectRunners(net.current))
+  }, [])
 
   useEffect(() => {
     let live = true
-    ;(readHardware ?? (async () => browserHardware()))().then(
+    ;(readHardware.current ?? (async () => browserHardware()))().then(
       (h) => live && setHardware(h),
       () => live && setHardware({ gpu: null, ramMb: null, cores: null, source: 'browser' }),
     )
@@ -116,7 +121,7 @@ export function useLocalAi(opts: UseLocalAiOptions = {}): LocalAiState {
       live = false
       ctl.current?.abort()
     }
-  }, [readHardware, detect])
+  }, [Boolean(opts.hardware), Boolean(opts.net), detect])
 
   const recommendation = hardware ? recommend(hardware, models) : null
   const model = chosen ?? (recommendation?.kind === 'model' ? recommendation.model : null)
@@ -130,11 +135,11 @@ export function useLocalAi(opts: UseLocalAiOptions = {}): LocalAiState {
     try {
       if (pull) {
         setJob({ at: 'pulling', progress: null })
-        await pullModel(net, pulled, (progress) => setJob({ at: 'pulling', progress }), c.signal)
+        await pullModel(net.current, pulled, (progress) => setJob({ at: 'pulling', progress }), c.signal)
       }
       setJob({ at: 'checking' })
-      const tag = runner.kind === 'ollama' ? await ensureContext(net, pulled, c.signal) : pulled
-      const result = await checkModel(net, runner.base, tag, { signal: c.signal })
+      const tag = runner.kind === 'ollama' ? await ensureContext(net.current, pulled, c.signal) : pulled
+      const result = await checkModel(net.current, runner.base, tag, { signal: c.signal })
       if (!result.ok) {
         setJob({ at: 'failed', message: result.message })
         return
