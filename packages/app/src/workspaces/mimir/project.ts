@@ -242,6 +242,17 @@ export function appProject(host: Pick<Host, 'slicer'>): () => PilotProject {
         const s = get()
         return { bed: s.bed, objects: await plateObjects(host.slicer, s, meta, meta.objects) }
       },
+      /** A part off the bed is placed as a landing would place it, on this copy only. */
+      async oneCopy(objectId: string): Promise<{ plate: Plate; config: PrintConfig }> {
+        await (await import('../../state/profile-sync')).profileReady()
+        const at = find(objectId)
+        if (!at) throw new Error(`No object ${objectId}`)
+        const s = get()
+        const to = placedOnBed(at.entry, s.bed) ? at.entry.transform : landOnBed(at.entry, [], s.bed, placeOptions())
+        if (!to) throw new Error(leftOffWords({ leftOff: 1 }))
+        const entry = to === at.entry.transform ? at.entry : placedLifted(at.entry, to)
+        return { plate: { bed: s.bed, objects: await plateObjects(host.slicer, s, at.meta, [entry]) }, config: plateSliceConfig(s, at.meta) }
+      },
       setRotation(objectId: string, rotate: [number, number, number]): void {
         if (!find(objectId)) throw new Error(`No object ${objectId}`)
         const plates = draft()

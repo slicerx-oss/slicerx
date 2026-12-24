@@ -34,6 +34,7 @@ async function rig(calls: { name: string; args: Record<string, unknown> }[] | { 
   const sliced: SliceRequest[] = []
   const slicer = {
     loadModel: async () => handle,
+    release: () => undefined,
     loadParts: async (name: string) => ({ ...handle, id: `h-${name}`, name }),
     slice: async (req: SliceRequest) => {
       sliced.push(req)
@@ -213,6 +214,35 @@ describe('the mimir tab works on the open project', () => {
     set({ bed: { widthMm: 256, depthMm: 256, heightMm: 256 } })
     await rig([{ name: 'arrange', args: {} }])
     expect(get().plate.find((p) => p.id === 'a')!.transform).toEqual(bracket.transform)
+  })
+
+  it('schedule times one copy on its own and leaves the plates as they were', async () => {
+    const vase: PlateEntry = { ...bracket, id: 'v', name: 'Vase' }
+    const copy: PlateEntry = { ...bracket, id: 'a2', instanceOf: 'a', transform: compose({ position: [160, 60, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }) }
+    set({
+      plate: [vase],
+      plates: [
+        { id: 'p1', name: 'Plate 1', objects: [], settings: { sequence: 'by-layer' } },
+        { id: 'p2', name: 'Brackets', objects: [bracket, copy], settings: { sequence: 'by-object' } },
+      ],
+      objectSettings: { a: { sparse_infill_density: 60 } },
+      bed: { widthMm: 256, depthMm: 256, heightMm: 256 },
+    })
+    const before = { plate: get().plate, plates: get().plates, objectSettings: get().objectSettings }
+    const { sliced } = await rig([{ name: 'schedule', args: { jobs: [{ objectId: 'a', copies: 10, material: 'PLA' }] } }])
+    expect(sliced).toHaveLength(1)
+    expect(sliced[0]!.plate.objects.map((o) => [o.name, o.settings])).toEqual([['Bracket', { sparse_infill_density: 60 }]])
+    expect({ plate: get().plate, plates: get().plates, objectSettings: get().objectSettings }).toEqual(before)
+  })
+
+  it('schedule times a part that hangs off the bed as it would land on it, and does not move it', async () => {
+    const off: PlateEntry = { ...bracket, transform: identity() }
+    set({ plate: [off], bed: { widthMm: 256, depthMm: 256, heightMm: 256 } })
+    const { sliced } = await rig([{ name: 'schedule', args: { jobs: [{ objectId: 'a', copies: 2, material: 'PLA' }] } }])
+    const b = bounds(off.parts, sliced[0]!.plate.objects[0]!.transform)!
+    expect(b.min[0]).toBeGreaterThanOrEqual(0)
+    expect(b.min[1]).toBeGreaterThanOrEqual(0)
+    expect(get().plate[0]!.transform).toEqual(off.transform)
   })
 
   it('cut parts replace the object in one undo step, and a repaired mesh keeps its place', async () => {

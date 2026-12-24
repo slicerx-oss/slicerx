@@ -210,8 +210,8 @@ const density = (kb: KnowledgeBase, name: string | undefined): number | undefine
 
 /**
  * Print time and grams for one copy. Reuses a slice of a single-object plate
- * when there is one, else slices one copy on a temporary plate and restores the
- * project's plates afterwards. Grams are scaled when the material differs from
+ * when there is one, else slices the one copy the host gives, or one on a
+ * temporary plate with the project's plates restored afterwards. Grams are scaled when the material differs from
  * the project's, by density.
  */
 export async function perCopy(ctx: ToolContext, shared: ToolShared, objectRef: string, material: string, cache?: Map<string, PerCopy | string>): Promise<PerCopy | string> {
@@ -234,19 +234,19 @@ export async function perCopy(ctx: ToolContext, shared: ToolShared, objectRef: s
     res = 'No slicer on this host. Give minutesPerCopy for each job.'
   } else {
     const saved = project.plates()
-    const left = leftOffWords(project.setPlates([{ index: 1, items: [{ objectId: obj.id, copies: 1 }] }]))
+    const left = project.oneCopy ? '' : leftOffWords(project.setPlates([{ index: 1, items: [{ objectId: obj.id, copies: 1 }] }]))
     try {
       // a part with no room on the bed cannot be sliced for its time
       if (left) throw new Error(left)
-      const plate = await project.plate(1)
-      const r = await ctx.host.slicer.slice({ plate, config: project.config(1), options: { emitGcode: false, emitPreview: false } }, { signal: ctx.signal })
+      const one = project.oneCopy ? await project.oneCopy(obj.id) : { plate: await project.plate(1), config: project.config(1) }
+      const r = await ctx.host.slicer.slice({ ...one, options: { emitGcode: false, emitPreview: false } }, { signal: ctx.signal })
       ctx.host.slicer.release(r.id)
       res = { timeS: r.stats.timeS, grams: r.stats.filamentG.reduce((a, b) => a + b, 0), layerCount: r.layerCount, source: 'sliced one copy' }
       if (r.layerTimeS.length === r.layerCount && r.layerCount > 0) res.layerTimeS = Array.from(r.layerTimeS)
     } catch (e) {
       res = `Slicing ${obj.name} failed: ${e instanceof Error ? e.message : String(e)}`
     } finally {
-      project.setPlates(saved)
+      if (!project.oneCopy) project.setPlates(saved)
     }
   }
   if (typeof res !== 'string') {

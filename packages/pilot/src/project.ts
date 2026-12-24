@@ -102,6 +102,11 @@ export interface PilotProject {
   ready?(): Promise<void>
   /** The geometry request for a plate, ready for `SlicerHost.slice`. */
   plate(plateIndex: number): Promise<Plate>
+  /**
+   * One copy of an object alone on a plate, with the settings of the plate it stands on, ready to slice for its time.
+   * The project is not changed. For a host whose `setPlates` leaves the objects it is not given where they stand.
+   */
+  oneCopy?(objectId: string): Promise<{ plate: Plate; config: PrintConfig }>
   /** Replace objects with others (cut parts). Class slice, and approved when policy asks. */
   replaceObjects?(ids: string[], replacements: ProjectObject[]): void | Promise<void>
   /** Add a generated or found object, with its geometry, on a new plate. */
