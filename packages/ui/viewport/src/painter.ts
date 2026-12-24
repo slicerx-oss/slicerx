@@ -434,8 +434,9 @@ export class Painter {
       const pp = this.get(entry.id, i, layer)
       const before = new Map<number, PaintNode | null>()
       part.mesh.updateWorldMatrix(true, false)
-      const scale = part.mesh.matrixWorld.getMaxScaleOnAxis() || 1
-      const changed = gapFill({ positions: sr.positions, indices: sr.indices }, pp.map, this.settings.gapAreaMm2 / (scale * scale), (t, prev) => {
+      // Areas are measured on the plate: a part scaled more along one axis has no single scale to divide by.
+      const positions = new BufferAttribute(sr.positions.slice(), 3).applyMatrix4(part.mesh.matrixWorld).array as Float32Array
+      const changed = gapFill({ positions, indices: sr.indices }, pp.map, this.settings.gapAreaMm2, (t, prev) => {
         if (!before.has(t)) before.set(t, prev ?? null)
       })
       if (!changed.length) return

@@ -223,4 +223,16 @@ describe('paint on a part scaled along one axis', () => {
     expect(Math.abs(b.x - 4)).toBeLessThan(0.5)
     expect(Math.abs(b.z - 4)).toBeLessThan(0.5)
   })
+
+  it('gap fill measures a patch by its size on the plate', () => {
+    // The painted corner of triangle 0 is 72 mm2 on the plate, on the face the scale leaves alone.
+    const { e, painter } = square((u, v) => [u, v, 0])
+    painter.setData('o', 0, 'color', { 0: encodeTree({ splits: 3, special: 0, kids: [leaf(0), leaf(1), leaf(0), leaf(0)] })! })
+    painter.update({ gapAreaMm2: 60 })
+    painter.performGapFill(e)
+    expect(painter.hasPaint('o', 0, 'color')).toBe(true)
+    painter.update({ gapAreaMm2: 80 })
+    painter.performGapFill(e)
+    expect(painter.hasPaint('o', 0, 'color')).toBe(false)
+  })
 })
