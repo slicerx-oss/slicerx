@@ -114,7 +114,7 @@ export function VaultBar() {
       <div className="lib-bar-tools">
         {session ? (
           <MenuAnchor>
-            <Button size="sm" icon="creator" aria-expanded={menu} data-testid="account-menu" onClick={() => setMenu(!menu)}>
+            <Button size="sm" icon="creator" aria-haspopup="menu" aria-expanded={menu} data-testid="account-menu" onClick={() => setMenu(!menu)}>
               {accountLabel(session, mine.data)}
             </Button>
             <Menu open={menu} onClose={() => setMenu(false)} label="Account" align="end">

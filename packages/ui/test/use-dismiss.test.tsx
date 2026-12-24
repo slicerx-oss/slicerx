@@ -50,3 +50,19 @@ describe('Escape in an open menu', () => {
     expect(esc.defaultPrevented).toBe(true)
   })
 })
+
+describe('the button that opened it', () => {
+  for (const kind of ['menu', 'popover'] as const)
+    it(`shuts the ${kind} on the second click`, () => {
+      act(() => root.render(createElement(Toggle, { kind })))
+      const face = host.querySelector('#face')!
+      press(face)
+      expect(box()).not.toBeNull()
+      press(face)
+      expect(box()).toBeNull()
+      // a press anywhere else still shuts it
+      press(face)
+      press(document.body)
+      expect(box()).toBeNull()
+    })
+})

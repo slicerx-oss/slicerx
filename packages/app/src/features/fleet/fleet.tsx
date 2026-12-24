@@ -451,7 +451,7 @@ function TileMenu({ r, groups, disabled = false, onView, onRepaste }: { r: Fleet
   }
   return (
     <MenuAnchor className="wall-more">
-      <Button size="sm" variant="ghost" icon="more" data-testid="printer-card-options" aria-label={`${r.name} options`} aria-expanded={menu} disabled={disabled} onClick={() => setMenu(!menu)} />
+      <Button size="sm" variant="ghost" icon="more" data-testid="printer-card-options" aria-label={`${r.name} options`} aria-haspopup="menu" aria-expanded={menu} disabled={disabled} onClick={() => setMenu(!menu)} />
       <Menu open={menu && !disabled} onClose={() => setMenu(false)} label={`${r.name} options`} align="end">
         <MenuHeading>Printer</MenuHeading>
         {exportOnly ? (
