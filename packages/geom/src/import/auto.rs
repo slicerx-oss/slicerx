@@ -245,17 +245,30 @@ fn unit_name(u: Unit) -> &'static str {
 type TriKey = [[u64; 3]; 3];
 
 fn tri_key(m: &TriMesh, t: [u32; 3]) -> TriKey {
-    let mut k = t.map(|i| m.positions[i as usize].map(|c| (c + 0.0).to_bits()));
+    facing_key(m, t).0
+}
+
+/// the triangle's corners in order, and which way round it goes through them
+fn facing_key(m: &TriMesh, t: [u32; 3]) -> (TriKey, bool) {
+    let c = t.map(|i| m.positions[i as usize].map(|c| (c + 0.0).to_bits()));
+    let mut k = c;
     k.sort_unstable();
-    k
+    (k, [k, [k[1], k[2], k[0]], [k[2], k[0], k[1]]].contains(&c))
 }
 
 fn repair_object(parts: &[Part], opts: &AutoOptions) -> Result<(Vec<TriMesh>, RepairReport)> {
     let mut merged = TriMesh::default();
-    let mut owner: FxHashMap<TriKey, usize> = FxHashMap::default();
+    let mut owner: FxHashMap<TriKey, (usize, bool)> = FxHashMap::default();
+    // how many of a part's triangles are another part's too, facing the other way
+    let mut touching = vec![0usize; parts.len()];
     for (i, p) in parts.iter().enumerate() {
         for &t in &p.mesh.triangles {
-            owner.entry(tri_key(&p.mesh, t)).or_insert(i);
+            let (key, facing) = facing_key(&p.mesh, t);
+            let (first, other) = *owner.entry(key).or_insert((i, facing));
+            if first != i && other != facing {
+                touching[first] += 1;
+                touching[i] += 1;
+            }
         }
         merged.append(&p.mesh);
     }
@@ -263,6 +276,49 @@ fn repair_object(parts: &[Part], opts: &AutoOptions) -> Result<(Vec<TriMesh>, Re
         max_hole_edges: opts.max_hole_edges,
         ..RepairOptions::default()
     };
+    // A closed part that shares a face with another keeps it: in one mesh the two sides of that face are duplicates, and
+    // only the first part would get it back. The other parts are repaired together, as patches of one surface need.
+    let mut alone = Vec::with_capacity(parts.len());
+    let mut back_faces = false;
+    for (p, touches) in parts.iter().zip(touching) {
+        let own = (touches > 0)
+            .then(|| repair::repair(&p.mesh, &ropts))
+            .transpose()?
+            .filter(|(_, r)| r.watertight && r.holes_filled == 0);
+        // Nothing but the other parts' faces turned over, and not a body that fills a cavity: the back faces of a
+        // two-sided export, which are duplicates.
+        back_faces |=
+            touches > 0 && touches >= p.mesh.triangles.len() && (own.is_none() || p.mesh.volume() <= 0.0);
+        alone.push(own);
+    }
+    if !back_faces && alone.iter().any(Option::is_some) {
+        let rest: Vec<Part> = parts
+            .iter()
+            .zip(&alone)
+            .filter(|(_, own)| own.is_none())
+            .map(|(p, _)| p.clone())
+            .collect();
+        let (rest, mut report) = if rest.is_empty() {
+            let none = RepairReport {
+                watertight: true,
+                ..RepairReport::default()
+            };
+            (Vec::new(), none)
+        } else {
+            repair_object(&rest, opts)?
+        };
+        let mut rest = rest.into_iter();
+        let mut out = Vec::with_capacity(parts.len());
+        for own in alone {
+            if let Some((mesh, r)) = own {
+                add_repair(&mut report, &r);
+                out.push(mesh);
+            } else {
+                out.extend(rest.next());
+            }
+        }
+        return Ok((out, report));
+    }
     let (fixed, report) = repair::repair(&merged, &ropts)?;
     if parts.len() == 1 {
         return Ok((vec![fixed], report));
@@ -270,7 +326,7 @@ fn repair_object(parts: &[Part], opts: &AutoOptions) -> Result<(Vec<TriMesh>, Re
     let mut which: Vec<Option<usize>> = fixed
         .triangles
         .iter()
-        .map(|&t| owner.get(&tri_key(&fixed, t)).copied())
+        .map(|&t| owner.get(&tri_key(&fixed, t)).map(|o| o.0))
         .collect();
     let mut by_edge: FxHashMap<(u32, u32), Vec<usize>> = FxHashMap::default();
     for (i, t) in fixed.triangles.iter().enumerate() {
@@ -668,7 +724,12 @@ fn trim(x: f64) -> String {
 }
 
 fn add_report(t: &mut ObjectRepair, r: &ObjectRepair) {
-    let (a, b) = (&mut t.repair, &r.repair);
+    add_repair(&mut t.repair, &r.repair);
+    t.self_intersections_fixed += r.self_intersections_fixed;
+    t.self_intersecting_left += r.self_intersecting_left;
+}
+
+fn add_repair(a: &mut RepairReport, b: &RepairReport) {
     a.vertices_merged += b.vertices_merged;
     a.degenerate_removed += b.degenerate_removed;
     a.duplicates_removed += b.duplicates_removed;
@@ -676,8 +737,10 @@ fn add_report(t: &mut ObjectRepair, r: &ObjectRepair) {
     a.holes_filled += b.holes_filled;
     a.holes_left_open += b.holes_left_open;
     a.non_manifold_edges += b.non_manifold_edges;
-    t.self_intersections_fixed += r.self_intersections_fixed;
-    t.self_intersecting_left += r.self_intersecting_left;
+    a.boundary_edges_after += b.boundary_edges_after;
+    a.components += b.components;
+    a.watertight &= b.watertight;
+    a.volume_mm3 += b.volume_mm3;
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -793,6 +856,121 @@ mod tests {
             .unwrap();
         assert!((hollow.mesh.volume() - (1000.0 - 27.0)).abs() < 1e-6);
         assert!(r.summary.iter().any(|s| s == "Split into 3 objects."));
+    }
+
+    fn two_parts(a: TriMesh, b: TriMesh) -> Vec<InObject> {
+        let part = |name: &str, slot, mut mesh: TriMesh| {
+            mesh.faces = None;
+            Part {
+                name: name.into(),
+                slot,
+                color: None,
+                mesh,
+            }
+        };
+        vec![InObject {
+            name: "m".into(),
+            parts: vec![part("a", 1, a), part("b", 2, b)],
+        }]
+    }
+
+    #[test]
+    fn parts_that_touch_face_to_face_each_stay_closed() {
+        let low = build::box_mesh([0.0; 3], [10.0, 10.0, 10.0]);
+        let high = build::box_mesh([0.0, 0.0, 10.0], [10.0, 10.0, 20.0]);
+        let r = auto_import(two_parts(low, high), &mm(), &AutoOptions::default()).unwrap();
+        assert_eq!(r.objects.len(), 1);
+        for p in &r.objects[0].parts {
+            assert_eq!(p.mesh.triangles.len(), 12, "{}", p.name);
+            assert!(p.mesh.edge_report().is_watertight(), "{}", p.name);
+            assert!((p.mesh.volume() - 1000.0).abs() < 1e-9, "{}", p.name);
+        }
+        let rep = &r.objects[0].repair.repair;
+        assert!(rep.watertight && rep.duplicates_removed == 0, "{rep:?}");
+        assert_eq!(r.summary, ["Loaded as one object with 2 parts."]);
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    }
+
+    #[test]
+    fn an_insert_keeps_the_walls_it_shares_with_its_pocket() {
+        // a 20 x 20 x 2 plate with a 10 x 10 x 1 pocket in its top, its walls and floor the insert's own turned over
+        let insert = build::box_mesh([5.0, 5.0, 1.0], [15.0, 15.0, 2.0]);
+        let mut plate = build::box_mesh([0.0; 3], [20.0, 20.0, 2.0]);
+        plate.triangles.retain(|t| *t != [4, 5, 6] && *t != [4, 6, 7]);
+        let mut pocket = insert.clone();
+        pocket.triangles.retain(|t| *t != [4, 5, 6] && *t != [4, 6, 7]);
+        pocket.flip();
+        plate.faces = None;
+        pocket.faces = None;
+        plate.append(&pocket);
+        // the ring of the top round the pocket: the plate's corners 4 to 7, the pocket's 12 to 15
+        for k in 0..4u32 {
+            let n = (k + 1) % 4;
+            plate.triangles.push([4 + k, 4 + n, 12 + n]);
+            plate.triangles.push([4 + k, 12 + n, 12 + k]);
+        }
+        assert!(plate.edge_report().is_watertight());
+        let r = auto_import(two_parts(plate, insert), &mm(), &AutoOptions::default()).unwrap();
+        let [plate, insert] = r.objects[0].parts.as_slice() else {
+            panic!("two parts")
+        };
+        assert!((plate.mesh.volume() - 700.0).abs() < 1e-9);
+        assert_eq!(insert.mesh.triangles.len(), 12);
+        assert!(insert.mesh.edge_report().is_watertight());
+        assert!((insert.mesh.volume() - 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_back_faces_of_a_two_sided_export_are_no_second_solid() {
+        let front = build::box_mesh([0.0; 3], [10.0, 10.0, 10.0]);
+        let mut back = front.clone();
+        back.flip();
+        for (a, b) in [(front.clone(), back.clone()), (back, front)] {
+            let r = auto_import(two_parts(a, b), &mm(), &AutoOptions::default()).unwrap();
+            let parts = &r.objects[0].parts;
+            assert_eq!(parts[0].mesh.triangles.len(), 12);
+            assert!((parts[0].mesh.volume() - 1000.0).abs() < 1e-9);
+            assert!(parts[1].mesh.triangles.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_body_that_fills_a_cavity_stays_closed() {
+        let insert = build::box_mesh([5.0; 3], [15.0; 3]);
+        let mut cavity = insert.clone();
+        cavity.flip();
+        cavity.faces = None;
+        let mut block = build::box_mesh([0.0; 3], [20.0; 3]);
+        block.faces = None;
+        block.append(&cavity);
+        let r = auto_import(two_parts(block, insert), &mm(), &AutoOptions::default()).unwrap();
+        let volumes: Vec<f64> = r.objects[0].parts.iter().map(|p| p.mesh.volume()).collect();
+        assert!((volumes[0] - 7000.0).abs() < 1e-6 && (volumes[1] - 1000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn color_patches_beside_a_closed_part_are_still_repaired_together() {
+        let whole = build::box_mesh([0.0; 3], [10.0, 10.0, 10.0]);
+        let (mut top, mut rest) = (whole.clone(), whole);
+        top.triangles.truncate(4);
+        rest.triangles.drain(..4);
+        let mut objs = two_parts(top, rest);
+        let mut on = build::box_mesh([0.0, 0.0, 10.0], [10.0, 10.0, 20.0]);
+        on.faces = None;
+        objs[0].parts.push(Part {
+            name: "c".into(),
+            slot: 3,
+            color: None,
+            mesh: on,
+        });
+        let r = auto_import(objs, &mm(), &AutoOptions::default()).unwrap();
+        let parts: Vec<usize> = r.objects[0]
+            .parts
+            .iter()
+            .map(|p| p.mesh.triangles.len())
+            .collect();
+        assert_eq!(parts, [4, 8, 12]);
+        assert_eq!(r.objects[0].repair.repair.holes_filled, 0);
     }
 
     #[test]
