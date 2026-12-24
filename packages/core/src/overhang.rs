@@ -281,6 +281,50 @@ impl Support {
     /// sorted along the segment.
     pub(crate) fn crossings(&self, a: Pt, b: Pt, out: &mut Vec<(f64, Pt)>) {
         out.clear();
+        self.each_near(a, b, |c, d| out.extend(cross(a, b, c, d)));
+        if out.len() > 1 {
+            crate::sorting::sort_by(out, |x, y| x.0.total_cmp(&y.0));
+        }
+    }
+
+    /// Every place segment `ab` meets the boundary, sorted along the segment: the proper crossings of
+    /// [`Support::crossings`] and the points where an end of `ab` or of an edge only touches the other. `along`
+    /// takes the stretches of `ab` that run on an edge, as shares of the segment.
+    fn meets(&self, a: Pt, b: Pt, out: &mut Vec<Meet>, along: &mut Vec<(f64, f64)>) {
+        out.clear();
+        along.clear();
+        self.each_near(a, b, |c, d| {
+            if let Some((t, at)) = cross(a, b, c, d) {
+                out.push(Meet { t, at, crosses: true });
+                return;
+            }
+            let mut on = [(c, a, b), (d, a, b), (a, c, d), (b, c, d)]
+                .into_iter()
+                .filter(|&(p, u, v)| on_segment(p, u, v))
+                .map(|(at, ..)| Meet {
+                    t: share(at, a, b),
+                    at,
+                    crosses: false,
+                });
+            let Some(first) = on.next() else { return };
+            let (mut lo, mut hi) = (first.t, first.t);
+            out.push(first);
+            for m in on {
+                (lo, hi) = (lo.min(m.t), hi.max(m.t));
+                out.push(m);
+            }
+            if lo < hi {
+                along.push((lo, hi));
+            }
+        });
+        if out.len() > 1 {
+            crate::sorting::sort_by(out, |x, y| x.t.total_cmp(&y.t));
+            out.dedup_by(|x, y| !x.crosses && !y.crosses && x.at == y.at);
+        }
+    }
+
+    /// Calls `f` once with each edge whose bounds meet those of segment `ab`.
+    fn each_near(&self, a: Pt, b: Pt, mut f: impl FnMut(Pt, Pt)) {
         if self.edges.is_empty() {
             return;
         }
@@ -306,16 +350,19 @@ impl Support {
                     if (cx, cy) != (sx0.max(ex), sy0.max(ey)) {
                         continue;
                     }
-                    if let Some(hit) = cross(a, b, *c, *d) {
-                        out.push(hit);
-                    }
+                    f(*c, *d);
                 }
             }
         }
-        if out.len() > 1 {
-            crate::sorting::sort_by(out, |x, y| x.0.total_cmp(&y.0));
-        }
     }
+}
+
+/// A place where a segment meets the boundary of a [`Support`]: its share of the segment, the point, and whether the
+/// segment properly crosses an edge there or only touches one.
+struct Meet {
+    t: f64,
+    at: Pt,
+    crosses: bool,
 }
 
 /// Squared distance from `p` to segment `e`, in internal units.
@@ -361,8 +408,29 @@ fn cross(a: Pt, b: Pt, c: Pt, d: Pt) -> Option<(f64, Pt)> {
     ))
 }
 
+/// True when `p` lies exactly on segment `ab`.
+fn on_segment(p: Pt, a: Pt, b: Pt) -> bool {
+    p.x >= a.x.min(b.x)
+        && p.x <= a.x.max(b.x)
+        && p.y >= a.y.min(b.y)
+        && p.y <= a.y.max(b.y)
+        && orient(a, b, p) == 0
+}
+
+/// How far along `ab` its point `p` is, 0 at `a` to 1 at `b`.
+fn share(p: Pt, a: Pt, b: Pt) -> f64 {
+    let (dx, dy) = (f64::from(b.x) - f64::from(a.x), f64::from(b.y) - f64::from(a.y));
+    if dx.abs() >= dy.abs() {
+        (f64::from(p.x) - f64::from(a.x)) / dx
+    } else {
+        (f64::from(p.y) - f64::from(a.y)) / dy
+    }
+}
+
 /// Cuts a path where it crosses `support`, returning the pieces in order
 /// with whether each lies outside. The path's first point decides the start.
+/// Where the path only touches the boundary (a point of it on an edge, or a corner of the boundary on the path) the
+/// side it goes on to decides; a stretch along an edge stays with the piece before it.
 pub(crate) fn split_polyline(path: &[Pt], support: &Support) -> Vec<(Vec<Pt>, bool)> {
     let Some(&first) = path.first() else {
         return Vec::new();
@@ -370,19 +438,43 @@ pub(crate) fn split_polyline(path: &[Pt], support: &Support) -> Vec<(Vec<Pt>, bo
     let mut inside = support.inside(first);
     let mut pieces: Vec<(Vec<Pt>, bool)> = Vec::new();
     let mut cur: Vec<Pt> = vec![first];
-    let mut hits: Vec<(f64, Pt)> = Vec::new();
+    let (mut meets, mut along) = (Vec::new(), Vec::new());
     for w in path.windows(2) {
         let [a, b] = w else { continue };
-        support.crossings(*a, *b, &mut hits);
-        for &(_, x) in &hits {
-            if cur.last() != Some(&x) {
-                cur.push(x);
+        if a == b {
+            continue;
+        }
+        support.meets(*a, *b, &mut meets, &mut along);
+        let touched = meets.iter().any(|m| !m.crosses);
+        for (i, m) in meets.iter().enumerate() {
+            let next = match meets.get(i + 1) {
+                // The end point is on the boundary: the next segment decides.
+                None if m.at == *b && !m.crosses => continue,
+                // The rest of the segment is on the side of its end point.
+                None if touched => support.inside(*b),
+                Some(n) if !m.crosses => {
+                    if along.iter().any(|&(lo, hi)| lo <= m.t && n.t <= hi) {
+                        inside
+                    } else {
+                        support.inside(Pt::new(
+                            i32::midpoint(m.at.x, n.at.x),
+                            i32::midpoint(m.at.y, n.at.y),
+                        ))
+                    }
+                }
+                _ => !inside,
+            };
+            if next == inside {
+                continue;
+            }
+            if cur.last() != Some(&m.at) {
+                cur.push(m.at);
             }
             if cur.len() >= 2 {
                 pieces.push((std::mem::take(&mut cur), !inside));
             }
-            cur = vec![x];
-            inside = !inside;
+            cur = vec![m.at];
+            inside = next;
         }
         if cur.last() != Some(b) {
             cur.push(*b);
@@ -1334,5 +1426,72 @@ mod tests {
         }
         assert_eq!(pieces[0].0.first(), Some(&ring[0]));
         assert_eq!(pieces.last().and_then(|p| p.0.last()), Some(&ring[0]));
+    }
+
+    /// Every segment of a split path, with whether it is outside.
+    fn segments(path: &[Pt], s: &Support) -> Vec<(Pt, Pt, bool)> {
+        split_polyline(path, s)
+            .iter()
+            .flat_map(|(p, out)| p.windows(2).map(|w| (w[0], w[1], *out)))
+            .collect()
+    }
+
+    #[test]
+    fn a_wall_that_leaves_from_the_edge_of_the_support_hangs_from_there() {
+        // The wall runs along the support's right edge, then out over air and back.
+        let p = Pt::new;
+        let s = Support::new(&square(0, 0, 502_000, 502_000));
+        let path = [
+            p(2_000, 2_000),
+            p(502_000, 2_000),
+            p(502_000, 252_000),
+            p(598_000, 252_000),
+            p(598_000, 498_000),
+            p(2_000, 498_000),
+            p(2_000, 2_000),
+        ];
+        let pieces = split_polyline(&path, &s);
+        assert_eq!(
+            pieces,
+            [
+                (path[..3].to_vec(), false),
+                (vec![path[2], path[3], path[4], p(502_000, 498_000)], true),
+                (vec![p(502_000, 498_000), path[5], path[6]], false),
+            ]
+        );
+        // The other way round the pieces are the same ones.
+        let back: Vec<Pt> = path.iter().rev().copied().collect();
+        let outside: Vec<bool> = split_polyline(&back, &s).iter().map(|p| p.1).collect();
+        assert_eq!(outside, [false, true, false]);
+    }
+
+    #[test]
+    fn a_wall_through_a_corner_of_the_support_changes_there() {
+        let p = Pt::new;
+        let s = Support::new(&square(0, 0, 100_000, 100_000));
+        // Straight through two corners, with no point of its own on either.
+        let (a, b) = (p(-50_000, -50_000), p(150_000, 150_000));
+        let (c, d) = (p(0, 0), p(100_000, 100_000));
+        assert_eq!(segments(&[a, b], &s), [(a, c, true), (c, d, false), (d, b, true)]);
+        // From a point of the edge across to another, and on.
+        let (e, f, g) = (p(100_000, 50_000), p(0, 50_000), p(-50_000, 50_000));
+        assert_eq!(segments(&[e, f, g], &s), [(e, f, false), (f, g, true)]);
+    }
+
+    #[test]
+    fn a_wall_that_only_touches_the_edge_of_the_support_is_not_cut() {
+        let p = Pt::new;
+        let s = Support::new(&square(0, 0, 100_000, 100_000));
+        // From inside against each side, and from outside against a side and a corner.
+        for (path, out) in [
+            ([p(50_000, 20_000), p(100_000, 50_000), p(50_000, 80_000)], false),
+            ([p(50_000, 20_000), p(0, 50_000), p(50_000, 80_000)], false),
+            ([p(20_000, 50_000), p(50_000, 0), p(80_000, 50_000)], false),
+            ([p(20_000, 50_000), p(50_000, 100_000), p(80_000, 50_000)], false),
+            ([p(150_000, 20_000), p(100_000, 50_000), p(150_000, 80_000)], true),
+            ([p(-50_000, 50_000), p(0, 0), p(50_000, -50_000)], true),
+        ] {
+            assert_eq!(split_polyline(&path, &s), [(path.to_vec(), out)]);
+        }
     }
 }
