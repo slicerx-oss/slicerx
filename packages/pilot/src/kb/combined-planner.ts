@@ -6,7 +6,7 @@
 // caps, chamber and printer baseline speeds). Keys planSettings decides keep
 // its value and reason, and a key past the printer's limit stays out.
 import type { PilotMachine, SettingValue } from '@slicerx/contracts'
-import { planSettings } from '@slicerx/settings'
+import { planSettings, sameValue } from '@slicerx/settings'
 import type { PlannedChange, PlanOptions, PlanResult, SettingsPlanner } from '../planner'
 import type { KnowledgeBase } from './kb'
 import { createKbPlanner } from './planner'
@@ -23,6 +23,7 @@ export function createCombinedPlanner(kb: KnowledgeBase): SettingsPlanner {
       const fallback = kbPlanner.plan(f, t, current)
       let sp: ReturnType<typeof planSettings>
       let refused: typeof sp.refused
+      const met = new Set<string>()
       try {
         const planOpts: Parameters<typeof planSettings>[3] = {}
         if (current && Object.keys(current).length) planOpts.keep = new Set(Object.keys(current))
@@ -31,19 +32,27 @@ export function createCombinedPlanner(kb: KnowledgeBase): SettingsPlanner {
         sp = planSettings(a, b, opts.base, planOpts)
         // planSettings skips the overridden keys, limits included, and the knowledge planner fills them: check them here.
         const { keep, ...rest } = planOpts
-        refused = keep ? planSettings(a, b, opts.base, rest).refused : sp.refused
+        const fresh = keep ? planSettings(a, b, opts.base, rest) : sp
+        refused = fresh.refused
+        // A goal such as "5 percent more flow" works on the value in use. When the project already holds what the goal makes
+        // of the filament's own value, an earlier plan put it there, so it is not raised again.
+        if (keep && rest.intent) {
+          const open = new Set([...fresh.changes.filter((c) => !sameValue(unwrap(c.before) ?? undefined, unwrap(c.after) ?? undefined)), ...fresh.refused].map((c) => c.key))
+          for (const c of sp.changes) if (c.origin === 'intent' && !open.has(c.key)) met.add(c.key)
+        }
       } catch {
         return fallback
       }
       const changes = new Map<string, PlannedChange>()
       for (const c of sp.changes) {
         if (c.klass === 'read') continue
+        if (met.has(c.key)) continue
         const change: PlannedChange = { key: c.key, label: c.label, section: c.section, before: unwrap(c.before), after: unwrap(c.after) ?? c.after, reason: c.reason, sources: c.sources, approval: c.approval, origin: c.origin }
         if (c.unit) change.unit = c.unit
         if (c.goal) change.goal = c.goal
         changes.set(c.key, change)
       }
-      const settled = new Set([...changes.keys(), ...refused.map((r) => r.key)])
+      const settled = new Set([...changes.keys(), ...met, ...refused.map((r) => r.key)])
       // A blocked setup (abrasive filament on a soft nozzle) gets no settings, only the reasons.
       if (sp.blockers.length === 0) for (const c of fallback.changes) if (!settled.has(c.key)) changes.set(c.key, c)
       const warnings = [...new Set([...sp.warnings, ...fallback.warnings])]
