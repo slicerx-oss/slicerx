@@ -2,8 +2,11 @@
 // Copyright (C) 2026 The SlicerX contributors
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { SliceWarning } from '@slicerx/contracts'
+import { resolveConfig } from '../src/adapters/config'
 import { fixApplies, jumpToWarning, runWarningFix, warningFix, warningScheme } from '../src/lib/warning-actions'
+import { applyRiskFix } from '../src/plate/risk-fixes'
 import { get, set } from '../src/state/store'
+import { appProject } from '../src/workspaces/mimir/project'
 
 const w = (code: SliceWarning['code'], over: Partial<SliceWarning> = {}): SliceWarning => ({ code, message: 'm', ...over })
 
@@ -37,6 +40,32 @@ describe('slice warning rows', () => {
     await runWarningFix(w('floating_region'), async () => {})
     expect(get().easy.supports).toBe('auto')
     expect(fixApplies(w('floating_region'))).toBe(false)
+  })
+})
+
+describe('the supports fix', () => {
+  const off = () => set({ overrides: { enable_support: false, support_type: 'normal(auto)' } })
+  const prints = () => resolveConfig(get().easy, get().overrides)
+
+  it("turns supports on over an opened project's own value, and keeps its support type", async () => {
+    const before = get().overrides
+    off()
+    await runWarningFix(w('floating_region'), async () => {})
+    expect(prints()).toMatchObject({ enable_support: true, support_type: 'normal(auto)' })
+    set({ overrides: before })
+  })
+
+  it("does the same from a plate check's button and from mimir", async () => {
+    const before = get().overrides
+    off()
+    await applyRiskFix({ risk: 'long_bridge', objectId: '', object: 'the plate', label: '', objectSettings: {}, plateSettings: { enable_support: true }, repair: false }, async () => {})
+    expect(prints()).toMatchObject({ enable_support: true, support_type: 'normal(auto)' })
+    // The Supports control counts as moved, or a maker's preset without supports would keep them off.
+    expect(get().easyTouched).toContain('supports')
+    off()
+    appProject({ slicer: {} } as never)().setOverrides!({ enable_support: true })
+    expect(prints()).toMatchObject({ enable_support: true, support_type: 'normal(auto)' })
+    set({ overrides: before })
   })
 })
 

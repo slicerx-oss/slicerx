@@ -5,6 +5,7 @@
 // one store update inside one undo step per tool call, and marks the slice stale like the panels do.
 import type { Bed, Host, MeshPart, PilotMachine, Plate, PrintConfig, SettingValue, SliceWarning, SlicerHost } from '@slicerx/contracts'
 import { leftOffWords, type PilotProject, type ProjectObject, type ProjectPlate, type ProjectVolume, type VolumeSpec } from '@slicerx/pilot'
+import { withoutKeys } from '../../adapters/config'
 import { resolveSlots } from '../../filament/slots'
 import { arrange, landOnBed, placedOnBed } from '../../plate/arrange'
 import { getArrangeOptions, sourceOf } from '../../plate/edit'
@@ -229,7 +230,7 @@ export function appProject(host: Pick<Host, 'slicer'>): () => PilotProject {
         // Supports for the whole plate are the Supports control, so it shows what mimir set.
         const { enable_support: supports, ...rest } = changes
         edit(() => {
-          if (typeof supports === 'boolean') set((s) => ({ easy: { ...s.easy, supports: supports ? 'auto' : 'off' }, easyTouched: [...new Set([...s.easyTouched, 'supports'])] }))
+          if (typeof supports === 'boolean') set((s) => ({ easy: { ...s.easy, supports: supports ? 'auto' : 'off' }, overrides: withoutKeys(s.overrides, ['enable_support']), easyTouched: [...new Set([...s.easyTouched, 'supports'])] }))
           if (Object.keys(rest).length) set((s) => ({ overrides: { ...s.overrides, ...rest }, goal: 'custom' as const }))
           markStale()
         })

@@ -140,6 +140,118 @@ describe('the Goal tiles', () => {
   })
 })
 
+describe('a Simple control over a value the plate already has', () => {
+  const press = (group: string, name: string) => flushSync(() => [...el.querySelectorAll<HTMLElement>(`[aria-label="${group}"] [role="radio"]`)].find((r) => r.textContent?.trim() === name)!.click())
+  const picked = (group: string) => el.querySelector(`[aria-label="${group}"] [role="radio"][aria-checked="true"]`)?.textContent?.trim()
+  const pickLayer = (label: string) => {
+    flushSync(() => el.querySelector<HTMLElement>('#easy-layer')!.click())
+    flushSync(() => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((i) => i.textContent?.trim().startsWith(label))!.click())
+  }
+  const prints = () => resolveConfig(get().easy, get().overrides)
+
+  it('a picked layer height is the one that prints, and other values stay', () => {
+    set({ goal: 'custom', overrides: { layer_height: 0.12, smart_layer: 'quality', seam_position: 'back' } })
+    mount()
+    pickLayer('0.28 mm')
+    expect(prints()).toMatchObject({ layer_height: 0.28, smart_layer: 'off' })
+    expect(get().overrides).toEqual({ seam_position: 'back' })
+    expect(el.querySelector('#easy-layer')?.textContent).toBe('0.28 mm')
+  })
+
+  it("sleipnir turned on keeps the plate's layer height", () => {
+    set({ goal: 'custom', overrides: { layer_height: 0.12, smart_layer: 'off' } })
+    mount()
+    expect(el.querySelector('#easy-layer')?.textContent).toBe('0.12 mm')
+    pickLayer('sleipnir')
+    expect(prints()['smart_layer']).not.toBe('off')
+    expect(prints()['layer_height']).toBe(0.12)
+  })
+
+  it('Supports shows what an opened project prints with, and Off turns it off', () => {
+    set({ goal: 'custom', overrides: { enable_support: true } })
+    mount()
+    expect(picked('Supports')).toBe('Auto')
+    press('Supports', 'Off')
+    expect(prints()['enable_support']).toBe(false)
+    expect(picked('Supports')).toBe('Off')
+  })
+
+  it('Strength, Speed and Brim take over from the values they decide', () => {
+    set({ settingsMode: 'advanced', goal: 'custom', overrides: { wall_loops: 7, outer_wall_speed: 11, brim_type: 'outer_only' } })
+    mount()
+    const slide = (id: string, value: string) => {
+      const input = el.querySelector<HTMLInputElement>(id)!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      flushSync(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    }
+    slide('#easy-strength', '100')
+    expect(prints()['wall_loops']).toBe(6)
+    slide('#easy-speed', '3')
+    expect(prints()['outer_wall_speed']).not.toBe(11)
+    flushSync(() => el.querySelector<HTMLElement>('#easy-brim')!.click())
+    expect(prints()['brim_type']).toBe('no_brim')
+    expect(get().overrides).toEqual({})
+  })
+
+  it("the palette's Supports and Goal commands take over too", () => {
+    const run = (id: string) => void builtinCommands({} as Host, []).find((c) => c.id === id)!.run()
+    set({ goal: 'custom', overrides: { enable_support: true, wall_loops: 7, seam_position: 'back' } })
+    run('supports-off')
+    expect(prints()['enable_support']).toBe(false)
+    expect(get().overrides).toEqual({ wall_loops: 7, seam_position: 'back' })
+    run('goal-strong')
+    expect(prints()['wall_loops']).toBe(goalConfig('strong')['wall_loops'])
+  })
+
+  it("a goal pick keeps a project's own supports and brim, which no goal decides", () => {
+    const own = { enable_support: true, support_type: 'normal(auto)', brim_type: 'outer_only' }
+    setProfileLayer({ enable_support: false, brim_type: 'no_brim' }, [])
+    set({ goal: 'custom', overrides: { ...own, layer_height: 0.3 } })
+    mount()
+    flushSync(() => tile('fine')?.click())
+    expect(get().overrides).toEqual(own)
+    set({ overrides: { ...own, layer_height: 0.3 } })
+    void builtinCommands({} as Host, []).find((c) => c.id === 'goal-draft')!.run()
+    expect(get().overrides).toEqual(own)
+  })
+
+  it("the palette's Supports: auto keeps supports on over a maker's preset without them", () => {
+    const layer = { enable_support: false }
+    setProfileLayer(layer, [])
+    set({ goal: 'custom', overrides: { enable_support: true } })
+    void builtinCommands({} as Host, []).find((c) => c.id === 'supports-auto')!.run()
+    // as profile sync does after the change
+    setProfileLayer(layer, get().easyTouched)
+    expect(prints()['enable_support']).toBe(true)
+  })
+
+  it("the palette's brim and sleipnir switches turn over what the plate prints with", () => {
+    const run = (id: string) => void builtinCommands({} as Host, []).find((c) => c.id === id)!.run()
+    set({ goal: 'custom', overrides: { brim_type: 'no_brim', smart_layer: 'off' } })
+    run('brim-toggle')
+    expect(prints()['brim_type']).toBe('auto_brim')
+    run('vary-layer-height')
+    expect(prints()['smart_layer']).toBe('quality')
+    run('brim-toggle')
+    run('vary-layer-height')
+    expect(prints()).toMatchObject({ brim_type: 'no_brim', smart_layer: 'off' })
+  })
+
+  it("a layer height picked for an object is its own when only an override makes the plate's differ", () => {
+    const entry = { id: 'a', name: 'a', handle: { id: 'a', hash: 'a', name: 'a', triangles: 12, bboxMm: [10, 10, 10], openEdges: 0, parts: [] }, parts: [], colors: [], transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] } as unknown as AppState['plate'][number]
+    const before = { plate: get().plate, selection: get().selection, selectedIds: get().selectedIds, settingsScope: get().settingsScope, objectSettings: get().objectSettings }
+    set({ goal: 'custom', overrides: { layer_height: 0.12 }, plate: [entry], selection: 'a', selectedIds: ['a'], settingsScope: 'objects', objectSettings: {} })
+    try {
+      mount()
+      pickLayer('0.20 mm')
+      expect(get().objectSettings['a']?.['layer_height']).toBe(0.2)
+      expect(get().overrides).toEqual({ layer_height: 0.12 })
+    } finally {
+      flushSync(() => set(before))
+    }
+  })
+})
+
 describe('Strong shows one number of walls everywhere', () => {
   // The printer's Strong tier is the only source: the Goal tile, the palette's Goal command, the Strength row and the
   // walls a Strong slice gets all read it, so none can say 5 while another says 6.

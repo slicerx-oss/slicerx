@@ -3,7 +3,7 @@
 // Commands from every workspace, registered at launch so Cmd+K and Pilot see
 // them before a workspace has loaded. Workspace modules stay lazy.
 import type { CommandSpec, EasySettings, Host, SmartLayerMode, SpeedPreset, SupportMode } from '@slicerx/contracts'
-import { goalEasy, goalShows } from '../adapters/config'
+import { goalEasy, goalShows, overridesAfter, resolveConfig } from '../adapters/config'
 import { goalSubtitle } from '../lib/estimate-line'
 import { confirmDiscard } from '../project/unsaved'
 import { gcodeView, pickGcodeFile, setGcodePanel } from '../workspaces/preview/gcode-file'
@@ -33,7 +33,9 @@ export function focusWhenReady(id: string, tries = 30): void {
 }
 
 function setEasy(patch: Partial<EasySettings>, goal: Goal = 'custom'): void {
-  set((s) => ({ easy: { ...s.easy, ...patch }, goal }))
+  const picked = goal !== 'custom'
+  // The moved controls count as the person's choice also when they already stood there: over a maker's preset only those print.
+  set((s) => ({ easy: { ...s.easy, ...patch }, overrides: overridesAfter(s.overrides, patch, picked), goal, easyTouched: picked ? [] : [...new Set([...s.easyTouched, ...Object.keys(patch)])] }))
   markStale()
 }
 
@@ -126,11 +128,11 @@ export function builtinCommands(host: Host, workspaces: readonly { id: string; l
   }
   out.push({ id: 'vary-layer-height', title: 'Turn sleipnir on or off', section: 'settings', keywords: ['sleipnir', 'smart layer', 'variable layer height', 'adaptive', 'detail', 'curves'], workspace: 'prepare', tool: { permission: 'slice' }, run: () => {
       // A choice made here is the person's, so a fresh plate keeps it (lib/sleipnir-default.ts).
-      set((s) => ({ easyTouched: s.easyTouched.includes('varyLayerHeight') ? s.easyTouched : [...s.easyTouched, 'varyLayerHeight'] }))
-      setEasy({ varyLayerHeight: !(get().easy.varyLayerHeight ?? true) })
+      const mode = [resolveConfig(get().easy, get().overrides)['smart_layer']].flat()[0]
+      setEasy({ varyLayerHeight: mode !== 'quality' && mode !== 'strength' })
     } })
   out.push(
-    { id: 'brim-toggle', title: 'Turn brim on or off', section: 'settings', keywords: ['adhesion', 'brim'], workspace: 'prepare', tool: { permission: 'slice' }, run: () => setEasy({ brim: !get().easy.brim }) },
+    { id: 'brim-toggle', title: 'Turn brim on or off', section: 'settings', keywords: ['adhesion', 'brim'], workspace: 'prepare', tool: { permission: 'slice' }, run: () => setEasy({ brim: String(resolveConfig(get().easy, get().overrides)['brim_type'] ?? 'no_brim') === 'no_brim' }) },
     { id: 'expert-open', title: 'Show expert settings', section: 'settings', keywords: ['advanced', 'all settings', 'orca'], workspace: 'prepare', run: () => { setWorkspace('prepare'); setRail('prepare', 'left', true); set({ expertOpen: true }); focusWhenReady('expert-search') } },
     { id: 'expert-reset', title: 'Reset expert overrides', section: 'settings', keywords: ['defaults', 'revert'], workspace: 'prepare', enabled: () => Object.keys(get().overrides).length > 0, run: () => { set({ overrides: {} }); markStale() } },
   )

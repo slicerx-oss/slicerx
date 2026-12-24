@@ -7,7 +7,7 @@
 // bed (thin walls, floating islands, long bridges) goes to the object under that place, or to the plate
 // when none is; supports for the plate turn on the plate's Supports control. Nothing here slices or prints.
 import type { SettingValue } from '@slicerx/contracts'
-import { resolveConfig } from '../adapters/config'
+import { resolveConfig, withoutKeys } from '../adapters/config'
 import { get, markStale, set, type AppState } from '../state/store'
 import { objectOverrides, setObjectSetting } from './object-settings'
 import { bounds } from './transform'
@@ -140,7 +140,7 @@ export async function applyRiskFix(fix: RiskFix, repair: () => Promise<unknown>)
   for (const [k, v] of Object.entries(object)) setObjectSetting(fix.objectId, k, v)
   // Supports for the whole plate are the Supports control, so it shows them on.
   const { enable_support: supports, ...rest } = plate
-  if (supports === true) set((s) => ({ easy: { ...s.easy, supports: 'auto' } }))
+  if (supports === true) set((s) => ({ easy: { ...s.easy, supports: 'auto' }, overrides: withoutKeys(s.overrides, ['enable_support']), easyTouched: [...new Set([...s.easyTouched, 'supports'])] }))
   if (Object.keys(rest).length) set((s) => ({ overrides: { ...s.overrides, ...rest } }))
   markStale()
 }

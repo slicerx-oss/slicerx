@@ -153,6 +153,42 @@ export function goalKeys(): readonly string[] {
   return goalKeyList
 }
 
+/** Positions of each Easy control that between them write every key it decides. */
+const CONTROL_VALUES: { [K in keyof EasySettings]?: readonly EasySettings[K][] } = {
+  detail: [0, 50, 100],
+  strength: [0, 50, 100],
+  speed: ['quality', 'balanced', 'fast', 'fastest'],
+  supports: ['off', 'auto', 'painted'],
+  brim: [true, false],
+  varyLayerHeight: [true, false],
+}
+const choiceKeyLists = new Map<string, readonly string[]>()
+
+/** The keys an Easy control decides: those its positions set differently. */
+function choiceKeys(control: string): readonly string[] {
+  const hit = choiceKeyLists.get(control)
+  if (hit) return hit
+  const cfgs = (CONTROL_VALUES[control as keyof EasySettings] ?? []).map((v) => applyEasy({ ...goalEasy('standard'), [control]: v }, baseConfig(), new Set([control])))
+  const text = (v: SettingValue | undefined) => JSON.stringify(v)
+  const keys = Object.keys(cfgs[0] ?? {}).filter((k) => cfgs.some((c) => text(c[k]) !== text(cfgs[0]![k])))
+  choiceKeyLists.set(control, keys)
+  return keys
+}
+
+/** `overrides` without `keys`: the same object when it has none of them. */
+export function withoutKeys(overrides: Record<string, SettingValue>, keys: readonly string[]): Record<string, SettingValue> {
+  return keys.some((k) => k in overrides) ? Object.fromEntries(Object.entries(overrides).filter(([k]) => !keys.includes(k))) : overrides
+}
+
+/**
+ * The overrides that stay when the person moves the Easy controls in `patch`. An override goes over the Easy values, so
+ * one of a key those controls decide would keep the choice from printing. A goal pick (`goal`) sets every control but
+ * decides only goalKeys: supports and a brim are the same in every goal, so a project's own stay.
+ */
+export function overridesAfter(overrides: Record<string, SettingValue>, patch: Partial<EasySettings>, goal = false): Record<string, SettingValue> {
+  return withoutKeys(overrides, goal ? goalKeys() : Object.keys(patch).flatMap(choiceKeys))
+}
+
 export function isGoal(v: string): v is EasyGoal {
   return (GOALS as readonly string[]).includes(v)
 }

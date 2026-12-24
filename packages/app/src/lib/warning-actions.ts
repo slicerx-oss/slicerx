@@ -4,6 +4,7 @@
 // the one-step fix when there is one.
 import type { SliceWarning } from '@slicerx/contracts'
 import type { ColorMode } from '../state/store'
+import { withoutKeys } from '../adapters/config'
 import { cameraBus } from '../plate/tools'
 import { get, markStale, set, toast } from '../state/store'
 import { pickParts } from '../plate/pick-parts'
@@ -74,7 +75,7 @@ export async function runWarningFix(w: SliceWarning, repair: () => Promise<unkno
   const f = warningFix(w)
   if (!f) return
   if (f.id === 'supports') {
-    set((s) => ({ easy: { ...s.easy, supports: 'auto' } }))
+    set((s) => ({ easy: { ...s.easy, supports: 'auto' }, overrides: withoutKeys(s.overrides, ['enable_support']), easyTouched: [...new Set([...s.easyTouched, 'supports'])] }))
     markStale()
     toast('Supports are on. Slice again to see them.', 'ok')
   } else if (f.id === 'arrange') {

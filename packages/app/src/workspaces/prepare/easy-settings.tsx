@@ -4,8 +4,9 @@
 import type { EasyGoal, EasySettings, PrintConfig, SettingValue, SpeedPreset, SupportMode } from '@slicerx/contracts'
 import { Button, Chip, Icon, Menu, MenuAnchor, MenuItem, MenuSeparator, Range, Seg, SwitchRow, tipAttrs, type IconName } from '@slicerx/ui'
 import { lazy, Suspense, useMemo, useState } from 'react'
+import { isSmartLayerOn } from '@slicerx/settings'
 import { strengthOutcome } from '@slicerx/settings/easy'
-import { easyConfig, easyConfigFor, goalEasy, goalKeys, GOALS, goalShows, inferEasy, matchGoal, resolveConfig } from '../../adapters/config'
+import { easyConfigFor, goalEasy, GOALS, goalShows, inferEasy, matchGoal, overridesAfter, resolveConfig } from '../../adapters/config'
 import { goalEstimate, goalSubtitle } from '../../lib/estimate-line'
 import { goalEdits, goalEditsTip } from '../../lib/goal-edits'
 import { choicePatch, chosenFrom, FIXED_HEIGHTS, SLEIPNIR, SLEIPNIR_LINE, type LayerChoice } from '../../lib/layer-choice'
@@ -55,16 +56,13 @@ function update(patch: Partial<EasySettings>, goal?: EasyGoal): void {
     const easy = { ...s.easy, ...patch }
     // Clicking the control a preset already shows still counts as the person's choice; picking a tier starts over.
     const touched = goal ? [] : [...new Set([...s.easyTouched, ...Object.keys(patch)])]
-    return { easy, goal: goal ?? matchGoal(easy) ?? 'custom', easyTouched: touched, ...(goal ? { goalBase: goal } : {}) }
+    return { easy, overrides: overridesAfter(s.overrides, patch, goal !== undefined), goal: goal ?? matchGoal(easy) ?? 'custom', easyTouched: touched, ...(goal ? { goalBase: goal } : {}) }
   })
   markStale()
 }
 
 /** Picks a goal, or presses the edited one: its stock values, with the overrides of what a goal decides dropped. */
 function pickGoal(goal: EasyGoal): void {
-  const keys = new Set(goalKeys())
-  const overrides = get().overrides
-  if (Object.keys(overrides).some((k) => keys.has(k))) set({ overrides: Object.fromEntries(Object.entries(overrides).filter(([k]) => !keys.has(k))) })
   update(goalEasy(goal), goal)
 }
 
@@ -74,8 +72,7 @@ const same = (a: SettingValue | undefined, b: SettingValue | undefined) => JSON.
  * An Easy choice made for the selection: each key the control decides takes the value the choice gives, as the
  * selection's own, or goes back to the plate's where the two agree.
  */
-function updateScoped(scope: SettingsScope, easy: EasySettings, patch: Partial<EasySettings>, keys: readonly string[]): void {
-  const plate = easyConfig(easy)
+function updateScoped(scope: SettingsScope, easy: EasySettings, plate: PrintConfig, patch: Partial<EasySettings>, keys: readonly string[]): void {
   const next = easyConfigFor({ ...easy, ...patch }, Object.keys(patch))
   setScopedMany(get(), scope, keys.map((k) => [k, same(next[k], plate[k]) ? undefined : next[k]] as const))
 }
@@ -91,7 +88,7 @@ export function EasySettingsPanel() {
   const profile = useApp((s) => s.profile)
   const overrides = useApp((s) => s.overrides)
   // With a printer's presets under it, the readouts show the resolved configuration, not the Easy controls alone.
-  const plateCfg = useMemo(() => easyConfig(easy), [easy, profile, overrides])
+  const plateCfg = useMemo(() => resolveConfig(easy, overrides), [easy, profile, overrides])
   // In the selection's scope the controls read the selection's own values over the plate's, and write them.
   const { scope } = useScope()
   const scoped = scope.kind !== 'plate'
@@ -113,11 +110,10 @@ export function EasySettingsPanel() {
   }, [scoped, plateCfg, keys, plateEntries, objectSettings, scope])
   const cfg = view.cfg
   const mixedIn = (ks: readonly string[]) => ks.some((k) => view.mixed.has(k))
-  const pick = (patch: Partial<EasySettings>, ks: readonly string[]) => (scoped ? updateScoped(scope, easy, patch, ks) : update(patch))
+  const pick = (patch: Partial<EasySettings>, ks: readonly string[]) => (scoped ? updateScoped(scope, easy, plateCfg, patch, ks) : update(patch))
   const activeMeta = useApp((s) => s.plates.find((p) => p.id === s.activePlate))
   // The plate's sequence and layer height as the slice resolves them: an opened project's print sequence is an override.
-  const resolved = useMemo(() => resolveConfig(easy, overrides), [easy, profile, overrides])
-  const conflict = useApp((s) => (scoped ? plateLayerHeightConflict(s, activeMeta, resolved) : null))
+  const conflict = useApp((s) => (scoped ? plateLayerHeightConflict(s, activeMeta, plateCfg) : null))
   const inferred = useMemo(() => (profile ? inferEasy(cfg, easy) : null), [cfg, easy, profile])
   const strengthAt = scoped ? inferEasy(cfg, easy).strength : !inferred || touched.includes('strength') ? easy.strength : inferred.strength
   const speedIndex = Math.max(0, SPEEDS.findIndex((s) => s.value === easy.speed))
@@ -126,7 +122,7 @@ export function EasySettingsPanel() {
   const walls = Number(cfg.wall_loops)
   const infill = Number(cfg.sparse_infill_density)
   const angle = Number(cfg['support_threshold_angle'] ?? 25) || 25
-  const vary = easy.varyLayerHeight ?? true
+  const vary = 'smart_layer' in overrides ? isSmartLayerOn([overrides['smart_layer']].flat()[0]) : (easy.varyLayerHeight ?? true)
   const [pickerOpen, setPickerOpen] = useState(false)
   // The selection's own layer height is a fixed one: sleipnir plans the plate's layers. Until it has one, it prints
   // on the plate's layers, sleipnir's included.
@@ -147,10 +143,11 @@ export function EasySettingsPanel() {
   // On a multi-color plate, varying the layer height can add filament changes. The engine reports the cost of the last slice (negative when it saves).
   const cost = useApp((s) => (s.slice.status === 'done' && !s.slice.stale ? s.slice.result.varyLayerCost : undefined))
   const costNote = (vary || ownProfile) && cost && (cost.extraToolChanges > 0 || cost.extraPurgeG > 0) ? `Adds ${cost.extraToolChanges} filament changes and ${cost.extraPurgeG.toFixed(1)} g of purge.` : null
-  // A control the person has not moved shows what the maker's preset does.
+  // A control the person has not moved shows what the maker's preset does, and one whose key the plate overrides (an
+  // opened project, an Expert value) shows that.
   const fromCfg: SupportMode = cfg['enable_support'] ? (String(cfg['support_type']) === 'tree(manual)' ? 'painted' : 'auto') : 'off'
-  const supports: SupportMode = scoped ? fromCfg : !profile || touched.includes('supports') ? (easy.supports === 'everywhere' ? 'auto' : easy.supports) : fromCfg
-  const brim: boolean = !scoped && (!profile || touched.includes('brim')) ? easy.brim : String(cfg['brim_type'] ?? 'no_brim') !== 'no_brim'
+  const supports: SupportMode = scoped || 'enable_support' in overrides ? fromCfg : !profile || touched.includes('supports') ? (easy.supports === 'everywhere' ? 'auto' : easy.supports) : fromCfg
+  const brim: boolean = !scoped && !('brim_type' in overrides) && (!profile || touched.includes('brim')) ? easy.brim : String(cfg['brim_type'] ?? 'no_brim') !== 'no_brim'
   // Simple shows Goal, Layer height and Supports, so the sidebar never scrolls; Advanced and up add the rest.
   const more = useMore('print')
   const phone = usePhoneLayout()
