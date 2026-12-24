@@ -47,10 +47,12 @@ export function pressStays(from: MenuPoint, now: MenuPoint): boolean {
   return Math.hypot(now.x - from.x, now.y - from.y) <= LONG_PRESS_SLOP
 }
 
-/** Whether an event started inside the element that handles it in the page itself, not in a portal it renders. */
+/** Whether an event started inside the element that handles it in the page itself, not in a portal or a dialog it renders. */
 export function inOwnTree(e: { currentTarget: EventTarget | null; target: EventTarget | null }): boolean {
   const own = e.currentTarget as Node | null
-  return !own || typeof own.contains !== 'function' || !(e.target instanceof Node) || own.contains(e.target)
+  if (!own || typeof own.contains !== 'function' || !(e.target instanceof Node)) return true
+  const dialog = e.target instanceof Element ? e.target.closest('dialog') : null
+  return own.contains(e.target) && (!dialog || dialog.contains(own))
 }
 
 export interface LongPressBind {

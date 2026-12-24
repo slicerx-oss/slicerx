@@ -482,6 +482,8 @@ export function LayerTrack({ id, n, top, layerZ, onChange, onJump, onKeyDown }: 
       className="layer-track"
       {...press.bind}
       onContextMenu={(e) => {
+        // one in the custom G-code dialog is the browser's: its text menu has Paste
+        if ((e.target as HTMLElement).closest('dialog')) return
         e.preventDefault()
         // a right click inside the marks menu, which sits in a portal, is not one on the track
         if (!inOwnTree(e)) return
