@@ -7,7 +7,7 @@
 //!
 //! The extras are appended to the SXPV buffer behind the `extras` flag; see `preview.rs`.
 
-use crate::config::PrintConfig;
+use crate::config::{GcodeFlavor, PrintConfig};
 use crate::geom::Point;
 use crate::output::{Feature, LayerPaths, SliceOutput};
 
@@ -52,14 +52,53 @@ fn word<'a>(words: &[&'a str], letter: char) -> Option<&'a str> {
     words.iter().find_map(|w| w.strip_prefix(letter))
 }
 
-/// The extruding moves of a layer in order, each with what happened since the one before.
+/// The speed a line of G-code sets the part fan to, 0 to 255; None when it does not work the part fan.
+fn part_fan(line: &str, flavor: GcodeFlavor) -> Option<u8> {
+    let text = line.split(';').next().unwrap_or("");
+    if !crate::fanlead::part_fan(text, flavor) {
+        return None;
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let speed = match flavor {
+        GcodeFlavor::Mach3 | GcodeFlavor::Machinekit => 'P',
+        _ => 'S',
+    };
+    Some(match words.first() {
+        Some(&"M107" | &"M127") => 0,
+        _ => word(&words, speed)
+            .and_then(|v| v.parse::<f64>().ok())
+            .map_or(255, |v| {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a fan value is 0 to 255"
+                )]
+                {
+                    v.clamp(0.0, 255.0).round() as u8
+                }
+            }),
+    })
+}
+
+/// [`moves_from`] of a layer that starts with the fan off.
+#[cfg(test)]
 fn moves(layer: &str, z: f64) -> Vec<Move> {
+    moves_from(layer, z, GcodeFlavor::Marlin2, 0)
+}
+
+/// The extruding moves of a layer in order, each with what happened since the one before. `fan` is the part fan's
+/// speed where the layer starts.
+fn moves_from(layer: &str, z: f64, flavor: GcodeFlavor, mut fan: u8) -> Vec<Move> {
     let mut out: Vec<Move> = Vec::new();
-    let (mut fan, mut e_last, mut relative) = (0u8, 0.0f64, true);
+    let (mut e_last, mut relative) = (0.0f64, true);
     let (mut retract, mut lift) = (false, false);
     for (line_no, raw) in layer.lines().enumerate() {
         let text = raw.split(';').next().unwrap_or("").trim();
         if text.is_empty() {
+            continue;
+        }
+        if let Some(v) = part_fan(text, flavor) {
+            fan = v;
             continue;
         }
         let words: Vec<&str> = text.split_whitespace().collect();
@@ -67,21 +106,6 @@ fn moves(layer: &str, z: f64) -> Vec<Move> {
         let args = words.get(1..).unwrap_or(&[]);
         let line = u32::try_from(line_no).unwrap_or(u32::MAX);
         match cmd {
-            "M106" => {
-                fan = word(args, 'S')
-                    .and_then(|v| v.parse::<f64>().ok())
-                    .map_or(255, |v| {
-                        #[allow(
-                            clippy::cast_possible_truncation,
-                            clippy::cast_sign_loss,
-                            reason = "a fan value is 0 to 255"
-                        )]
-                        {
-                            v.clamp(0.0, 255.0).round() as u8
-                        }
-                    });
-            }
-            "M107" => fan = 0,
             "M82" => relative = false,
             "M83" => relative = true,
             "G92" => {
@@ -139,11 +163,19 @@ fn near(p: Point, off: Point, end: (f64, f64)) -> bool {
 /// Extras for the layers of `out`, read from the G-code text `gcode` of those layers (from the first
 /// `;LAYER_CHANGE` on). Layers below `first_emitted` have no G-code (a resume) and get none.
 pub fn parse(out: &SliceOutput, base: &PrintConfig, first_emitted: u32, gcode: &str) -> Vec<LayerExtras> {
-    let mut chunks = gcode.split(";LAYER_CHANGE");
-    chunks.next();
-    let mut texts = chunks;
+    // On most flavors a layer's fan line comes before its marker, so each layer starts with the fan as the text before
+    // its marker left it.
+    let mut fan = 0u8;
+    let mut before = "";
+    let mut texts = gcode.split(";LAYER_CHANGE").map(|text| {
+        let last = before.lines().rev().find_map(|l| part_fan(l, base.gcode_flavor));
+        fan = last.unwrap_or(fan);
+        before = text;
+        (text, fan)
+    });
+    texts.next();
     // Each layer's text is found in order, then the layers are read in parallel.
-    let pairs: Vec<(&LayerPaths, Option<&str>)> = out
+    let pairs: Vec<(&LayerPaths, Option<(&str, u8)>)> = out
         .layers
         .iter()
         .map(|l| {
@@ -158,7 +190,7 @@ pub fn parse(out: &SliceOutput, base: &PrintConfig, first_emitted: u32, gcode: &
         })
         .collect();
     crate::par::map(&pairs, |&(l, text)| match text {
-        Some(text) => layer_extras(l, out, base, text),
+        Some((text, fan)) => layer_extras(l, out, base, text, fan),
         None => blank(l),
     })
 }
@@ -176,9 +208,9 @@ fn blank(l: &LayerPaths) -> LayerExtras {
     }
 }
 
-fn layer_extras(l: &LayerPaths, out: &SliceOutput, base: &PrintConfig, text: &str) -> LayerExtras {
+fn layer_extras(l: &LayerPaths, out: &SliceOutput, base: &PrintConfig, text: &str, fan: u8) -> LayerExtras {
     let c = out.config_at(base, l.cfg);
-    let found = moves(text, f64::from(l.z));
+    let found = moves_from(text, f64::from(l.z), base.gcode_flavor, fan);
     let mut res = LayerExtras::default();
     let mut at = 0usize; // next move to place
     let mut matched_paths = 0usize;
@@ -457,5 +489,14 @@ mod tests {
         let m = moves(layer, 0.2);
         assert_eq!(m.len(), 3);
         assert!(m[2].retract);
+    }
+
+    #[test]
+    fn the_auxiliary_fan_is_not_the_part_fan() {
+        let m = moves(
+            "\nM106 S255\nM106 P2 S178\nG1 X1 Y1 E.5\nM106 P1 S51\nG1 X2 Y1 E.5\n",
+            0.2,
+        );
+        assert_eq!((m[0].fan, m[1].fan), (255, 51));
     }
 }

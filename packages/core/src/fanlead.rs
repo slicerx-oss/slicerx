@@ -102,7 +102,7 @@ fn word(code: &str, axis: u8) -> Option<f64> {
 
 /// Whether a fan command drives the part fan. `M106 P2` and `P3` are the auxiliary and chamber fans; `P0` and `P1`
 /// are the part fan on printers with numbered fans. Mach3 and Machinekit write the speed in `P`.
-fn part_fan(code: &str, flavor: GcodeFlavor) -> bool {
+pub(crate) fn part_fan(code: &str, flavor: GcodeFlavor) -> bool {
     let mut words = code.split_ascii_whitespace();
     match words.next() {
         Some("M107" | "M126" | "M127") => true,

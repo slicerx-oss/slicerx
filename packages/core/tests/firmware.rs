@@ -1651,6 +1651,41 @@ fn absolute_extruder_distances_cool_a_small_layer_as_relative_ones_do() {
     assert_eq!(absolute, relative);
 }
 
+/// The extras of every preview segment: its fan byte, its flags and its layer.
+fn segment_extras(b: &[u8]) -> Vec<(u8, u8, usize)> {
+    let info = sx_core::preview::read_info(b).unwrap();
+    let u32at = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap()) as usize;
+    let (segs, layers) = (u32at(8), u32at(12));
+    let at = info.extras_at.expect("extras");
+    (0..segs)
+        .map(|s| {
+            let layer = (0..layers).rfind(|l| u32at(32 + l * 4) <= s).unwrap();
+            (b[at + s * 8], b[at + s * 8 + 1], layer)
+        })
+        .collect()
+}
+
+/// The layer's fan line comes before its layer change marker; the preview gives it to the layer it was written for.
+#[test]
+fn the_preview_carries_the_layers_own_fan_speed() {
+    let mut c = base_config();
+    c["fan_min_speed"] = json!(100);
+    c["fan_max_speed"] = json!(100);
+    c["close_fan_the_first_x_layers"] = json!(1);
+    c["full_fan_speed_layer"] = json!(0);
+    let r = four_posts(c);
+    assert!(text(&r).contains("\nM106 S255\n"));
+    let fans = |layer: usize| -> std::collections::BTreeSet<u8> {
+        segment_extras(&r.preview)
+            .iter()
+            .filter(|s| s.2 == layer)
+            .map(|s| s.0)
+            .collect()
+    };
+    assert_eq!(fans(0), [0].into());
+    assert_eq!(fans(10), [255].into());
+}
+
 /// Filament (mm, relative extrusion) under each `;TYPE:` label.
 fn feature_mm(g: &str, label: &str) -> f64 {
     let mut on = false;
