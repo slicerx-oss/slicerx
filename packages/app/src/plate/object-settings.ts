@@ -36,18 +36,29 @@ export function partOverridesOf(plate: readonly PlateEntry[], p: Pick<PlateEntry
   return (src ?? p).partSettings ?? {}
 }
 
+/**
+ * Sets or clears (undefined) one setting of a part, on the object and on every copy of it on any plate, as an object's own
+ * settings hold for its copies: a copy reads its own record once it is on another plate than its source.
+ */
 export function setPartSetting(objectId: string, part: string, key: string, value: SettingValue | undefined): void {
   const s = get()
   const entry = s.plate.find((p) => p.id === objectId)
   if (!entry) return
-  const all = { ...(entry.partSettings ?? {}) }
-  const cur = { ...(all[part] ?? {}) }
-  if (value === undefined) delete cur[key]
-  else cur[key] = value
-  if (Object.keys(cur).length) all[part] = cur
-  else delete all[part]
-  const { partSettings: _old, ...rest } = entry
-  set({ plate: s.plate.map((p) => (p.id === objectId ? ({ ...rest, ...(Object.keys(all).length ? { partSettings: all } : {}) } as PlateEntry) : p)) })
+  const id = sourceId(entry)
+  const edited = (plate: readonly PlateEntry[]) =>
+    plate.map((p) => {
+      if (sourceId(p) !== id) return p
+      const all = { ...partOverridesOf(plate, p) }
+      const cur = { ...(all[part] ?? {}) }
+      if (value === undefined) delete cur[key]
+      else cur[key] = value
+      if (Object.keys(cur).length) all[part] = cur
+      else delete all[part]
+      const { partSettings: _old, ...rest } = p
+      return { ...rest, ...(Object.keys(all).length ? { partSettings: all } : {}) } as PlateEntry
+    })
+  const elsewhere = s.plates.some((p) => p.objects.some((o) => sourceId(o) === id))
+  set({ plate: edited(s.plate), ...(elsewhere ? { plates: s.plates.map((p) => ({ ...p, objects: edited(p.objects) })) } : {}) })
   markStale()
 }
 

@@ -4,8 +4,11 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { SETTINGS } from '../src/adapters/settings'
+import { boxMesh } from '../src/plate/mesh-ops'
 import { PLATE_WIDE, variesPerObject } from '../src/plate/plate-wide'
 import { history } from '../src/plate/history'
+import { moveObjectsToPlate } from '../src/plate/move-to-plate'
+import { partOverridesOf } from '../src/plate/object-settings'
 import { overrideCount, scopeOf, scopeValue, setScoped, setScopedMany } from '../src/plate/scope'
 import { get, set } from '../src/state/store'
 
@@ -45,6 +48,26 @@ describe('reading and writing a setting through a scope', () => {
     setScoped(get(), { kind: 'objects', ids: ['d'] }, 'wall_loops', 5)
     expect(get().objectSettings['a']).toEqual({ wall_loops: 5 })
     expect(scopeValue(get(), PLATE, 'wall_loops', { kind: 'objects', ids: ['a', 'd'] })).toMatchObject({ value: 5, source: 'own' })
+  })
+
+  it('sets a part of an instance on its source, so the value holds for both', () => {
+    const part = { kind: 'part', id: 'd', part: 'body' } as const
+    setScoped(get(), part, 'wall_loops', 6)
+    expect(scopeValue(get(), PLATE, 'wall_loops', part)).toMatchObject({ value: 6, source: 'own' })
+    expect(scopeValue(get(), PLATE, 'wall_loops', { ...part, id: 'a' })).toMatchObject({ value: 6, source: 'own' })
+    setScoped(get(), part, 'wall_loops', undefined)
+    expect(scopeValue(get(), PLATE, 'wall_loops', part)).toMatchObject({ value: 2, source: 'plate' })
+  })
+
+  it('an instance on another plate keeps its source\'s part settings, set before the move or after it', () => {
+    const at = { transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], parts: [{ ...boxMesh(10, 10, 10), name: 'body' }] }
+    set({ plate: [obj('a', at), obj('d', { ...at, instanceOf: 'a' })], plates: [{ id: 'p1', name: 'Plate 1', objects: [], settings: {} }, { id: 'p2', name: 'Plate 2', objects: [], settings: {} }], activePlate: 'p1' })
+    const onP2 = () => partOverridesOf(get().plates[1]!.objects, get().plates[1]!.objects[0]!)
+    setScoped(get(), { kind: 'part', id: 'a', part: 'body' }, 'sparse_infill_density', '60%')
+    moveObjectsToPlate('p2', ['d'])
+    expect(onP2()).toEqual({ body: { sparse_infill_density: '60%' } })
+    setScoped(get(), { kind: 'part', id: 'a', part: 'body' }, 'wall_loops', 4)
+    expect(onP2()).toEqual({ body: { sparse_infill_density: '60%', wall_loops: 4 } })
   })
 
   it('resets one object without touching the others', () => {
