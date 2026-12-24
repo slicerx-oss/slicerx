@@ -5,6 +5,8 @@
 // and picks follows the plate, the preview's origin and the sketch section.
 import { Matrix4, Vector3, type Box3, type Material, type Object3D } from 'three'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FEATURE } from '@slicerx/contracts'
+import { buildPreview } from './sxpv-fixture'
 
 /** Stands in for any WebGL object: every property is another stand-in, every call returns one, and it reads as 0. */
 function standIn(): unknown {
@@ -129,6 +131,50 @@ describe('a second finger while painting', () => {
     for (const id of ['between', 'b']) expect(vp.getPaintData!(id, 0, 'color'), id).toEqual({})
     expect(strokes.map((s) => s.objectId)).toEqual(['a'])
     expect(Object.fromEntries(strokes[0]!.edits.map((e) => [e.triangle, e.after]))).toEqual(vp.getPaintData!('a', 0, 'color'))
+    vp.dispose()
+  })
+})
+
+describe('toolpaths of a printer whose bed does not start at 0,0', () => {
+  // machine (0, 0) is the middle of a 300 mm bed
+  const machine = () => {
+    const v = view()
+    v.vp.setPreview(buildPreview([[{ a: [0, 0], b: [10, 0], feature: FEATURE.outerWall }], [{ a: [10, 0], b: [0, 0], feature: FEATURE.outerWall }]]))
+    v.vp.setPreviewOrigin!(-150, -150)
+    v.vp.setMode('preview')
+    return v
+  }
+
+  it('picks the path under the click, and says where on the bed', () => {
+    const { vp, send } = machine()
+    const picks: ({ segment: number; layer: number; point: number[] } | null)[] = []
+    vp.on('pathpick', (e) => picks.push(e))
+    const at = vp.screenOf!([155, 150, 0.4])!
+    send('down', 1, at, 'mouse')
+    send('up', 1, at, 'mouse')
+    expect(picks).toHaveLength(1)
+    expect(picks[0]).toMatchObject({ segment: 1, layer: 1 })
+    expect(picks[0]!.point[0]).toBeCloseTo(155, 0)
+    expect(picks[0]!.point[1]).toBeCloseTo(150, 0)
+    vp.dispose()
+  })
+
+  it('frames the paths where they are drawn', () => {
+    const { vp, inner } = machine()
+    const c = inner.framingBox().getCenter(new Vector3()).applyMatrix4(inner.stage.bedMatrix().invert())
+    expect(c.x).toBeCloseTo(155)
+    expect(c.y).toBeCloseTo(150)
+    vp.dispose()
+  })
+
+  it('lights the beads from the camera in their own coordinates', () => {
+    const { vp, inner } = machine()
+    inner.renderFrame(0, false)
+    const cam = inner.camera.position.clone().applyMatrix4(inner.stage.bedMatrix().invert())
+    const seen = inner.toolpaths.uniforms.uCamObj.value
+    expect(seen.x).toBeCloseTo(cam.x - 150)
+    expect(seen.y).toBeCloseTo(cam.y - 150)
+    expect(seen.z).toBeCloseTo(cam.z)
     vp.dispose()
   })
 })

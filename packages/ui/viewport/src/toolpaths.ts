@@ -1126,8 +1126,9 @@ export class Toolpaths {
   }
 
   /**
-   * The drawn toolpath a ray hits first, for a click in Preview. The ray is in bed coordinates; `pxAngle` is the
-   * angle one screen pixel covers, so thin paths far away can still be hit. Hidden features and layers are skipped.
+   * The drawn toolpath a ray hits first, for a click in Preview. The ray and the point are in the paths' own
+   * (machine) coordinates; `pxAngle` is the angle one screen pixel covers, so thin paths far away can still be
+   * hit. Hidden features and layers are skipped.
    */
   pick(origin: Vector3, dir: Vector3, pxAngle: number): { segment: number; layer: number; feature: number; tool: number; gcodeLine: number; object: number; point: [number, number, number] } | null {
     const b = this.buf

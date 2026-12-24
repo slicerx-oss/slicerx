@@ -1113,9 +1113,10 @@ class ViewportImpl implements Viewport {
       }
     }
     if (this.pathsShown()) {
-      const camBed = this.camera.position.clone().applyMatrix4(this.stage.bedRoot.matrixWorld.clone().invert())
-      this.toolpaths.setView(camBed, this.pipeline.size.height)
-      this.ghost?.setView(camBed, this.pipeline.size.height)
+      // the paths are in machine coordinates, which setPreviewOrigin shifts onto the bed
+      const cam = this.camera.position.clone().applyMatrix4(this.stage.bedRoot.matrixWorld.clone().invert()).sub(this.stage.previewRoot.position)
+      this.toolpaths.setView(cam, this.pipeline.size.height)
+      this.ghost?.setView(cam, this.pipeline.size.height)
     }
     this.stage.updateZoneLabels(this.camera, this.pipeline.size.height / this.pipeline.size.pixelRatio)
     this.painter.sync()
@@ -3417,7 +3418,7 @@ class ViewportImpl implements Viewport {
     if (this.mode === 'preview') {
       const b = this.toolpaths.bounds()
       if (b) {
-        const m = this.stage.bedRoot.matrixWorld
+        const m = this.stage.previewRoot.matrixWorld
         box.expandByPoint(new Vector3(...b.min).applyMatrix4(m))
         box.expandByPoint(new Vector3(...b.max).applyMatrix4(m))
       }
@@ -4612,11 +4613,13 @@ class ViewportImpl implements Viewport {
         // A click on a toolpath: which path it is, so the app can show the setting that made it.
         setRay(e)
         const toBed = this.stage.bedRoot.matrixWorld.clone().invert()
-        const o = ray.ray.origin.clone().applyMatrix4(toBed)
+        // the paths are in machine coordinates, which setPreviewOrigin shifts onto the bed
+        const shift = this.stage.previewRoot.position
+        const o = ray.ray.origin.clone().applyMatrix4(toBed).sub(shift)
         const d = ray.ray.direction.clone().transformDirection(toBed)
         const r = el.getBoundingClientRect()
         const hitPath = this.toolpaths.pick(o, d, (2 * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, r.height))
-        this.emit('pathpick', hitPath ? { ...hitPath, screen: [e.clientX - r.left, e.clientY - r.top] } : null)
+        this.emit('pathpick', hitPath ? { ...hitPath, point: new Vector3(...hitPath.point).add(shift).toArray(), screen: [e.clientX - r.left, e.clientY - r.top] } : null)
         return
       }
       // The probe tool only reports: the selection stays as it is.
