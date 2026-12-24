@@ -742,4 +742,17 @@ mod tests {
         let poly = sketch_svg(&wrap(r#"<polyline points="0 0 10 0 10 10" fill="red"/>"#), &none).unwrap();
         assert_eq!(kinds(&poly.loops[0]), ["line", "line", "line"]);
     }
+
+    #[test]
+    fn a_group_hidden_in_its_style_draws_no_loop() {
+        let r = sketch_svg(
+            &wrap(
+                r#"<g style="display:none"><rect width="50" height="50"/></g><rect width="9" height="9"/>"#,
+            ),
+            &SvgSketchOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(r.loops.len(), 1);
+        assert_eq!(r.size_mm, [9.0, 9.0]);
+    }
 }

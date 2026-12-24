@@ -1007,7 +1007,7 @@ pub(crate) fn shapes(
                 if let Some(k) = prop(attrs, "stroke") {
                     style.stroke = !matches!(k.trim(), "none" | "transparent");
                 }
-                let hidden = attr(attrs, "display") == Some("none")
+                let hidden = prop(attrs, "display") == Some("none")
                     || prop(attrs, "visibility") == Some("hidden")
                     || prop(attrs, "opacity").and_then(|o| o.parse::<f64>().ok()) == Some(0.0)
                     || prop(attrs, "fill-opacity").and_then(|o| o.parse::<f64>().ok()) == Some(0.0);
@@ -1580,5 +1580,23 @@ mod tests {
         )
         .unwrap();
         solid(&fine.parts[0]);
+    }
+
+    #[test]
+    fn a_group_hidden_in_its_style_is_left_out() {
+        let m = extrude_svg(
+            &wrap(
+                r#"<g style="display:none"><rect width="50" height="50"/></g><rect width="9" height="9"/>"#,
+            ),
+            &opts(),
+        )
+        .unwrap();
+        assert_eq!(m.parts.len(), 1);
+        assert!(
+            (m.parts[0].area_mm2 - 81.0).abs() < 1e-9,
+            "{}",
+            m.parts[0].area_mm2
+        );
+        assert_eq!(m.size_mm, [9.0, 9.0, 2.0]);
     }
 }
