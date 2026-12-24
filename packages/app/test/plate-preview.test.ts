@@ -6,6 +6,7 @@ import { boxMesh } from '../src/plate/mesh-ops'
 import { removePlate, switchPlate } from '../src/plate/plates'
 import { createHistory } from '../src/plate/history'
 import { compose } from '../src/plate/transform'
+import { clearProject } from '../src/project/new'
 import { get, set, type PlateEntry } from '../src/state/store'
 import { forgetPlateSlices, keptSlice, trackPlateSlices } from '../src/workspaces/preview/plate-slices'
 import { footprint, hull } from '../src/workspaces/preview/plate-thumb'
@@ -86,6 +87,12 @@ describe('switching plates in Preview', () => {
     set({ norn: { pick: null, ghost: true, before: { timeS: 1, grams: 1, preview, overrides: {}, objectSettings: {} } } })
     switchPlate('p2')
     expect(get().norn).toMatchObject({ before: null, ghost: false })
+  })
+
+  it('ends a norn comparison with the project it was made on', () => {
+    set({ norn: { pick: { feature: 1, layer: 0, gcodeLine: 0, screen: [0, 0], objectId: 'a' }, ghost: true, before: { timeS: 1, grams: 1, preview, overrides: { wall_loops: 2 }, objectSettings: {} } } })
+    clearProject()
+    expect(get().norn).toEqual({ pick: null, before: null, ghost: false })
   })
 
   it('lets go of a deleted plate', () => {

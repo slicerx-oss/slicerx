@@ -54,6 +54,8 @@ export function clearProject(): void {
     sliceHeld: false,
     heldByOpenedProject: false,
     preview: null,
+    // A norn comparison belongs to the project it was made on: its Undo would put that project's settings into the next.
+    norn: { pick: null, before: null, ghost: false },
     projectFile: null,
     // A project's G-code waiting for a choice goes with the project; G-code already chosen is a print setting and stays.
     projectGcode: null,
