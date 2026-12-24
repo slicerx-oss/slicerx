@@ -179,6 +179,28 @@ impl Plate {
         )
     }
 
+    /// A block leaning over by 0.18 mm a layer, whose edges curl up, with the overhang speeds off.
+    fn leaning() -> Self {
+        let mut p = Self::new(
+            block(20.0, 20.0, 8.0),
+            &[(110.0, 118.0, 0.0)],
+            &json!({
+                "layer_height": 0.2,
+                "outer_wall_speed": 100,
+                "slowdown_for_curled_perimeters": true,
+                "enable_overhang_speed": false,
+                "overhang_1_4_speed": "60",
+                "overhang_2_4_speed": "40",
+                "overhang_3_4_speed": "20",
+                "overhang_4_4_speed": "10",
+            }),
+        );
+        let mut plate = serde_json::to_value(&p.req.plate).unwrap();
+        plate["objects"][0]["transform"][8] = json!(0.9);
+        p.req.plate = serde_json::from_value(plate).unwrap();
+        p
+    }
+
     fn key(&self, req: &SliceRequest) -> Option<u64> {
         api::session_key(req, &|_| Some(self.mesh.content_hash()))
     }
@@ -246,6 +268,7 @@ fn edits() -> Vec<Edit> {
         ("wall_maximum_resolution", Plate::round, json!(0.05)),
         ("align_infill_direction_to_model", Plate::turned, json!(true)),
         ("timelapse_type", Plate::bambu, json!("1")),
+        ("enable_overhang_speed", Plate::leaning, json!(true)),
         // A purge line across the bed behind the block, where the tower stood.
         (
             "machine_start_gcode",

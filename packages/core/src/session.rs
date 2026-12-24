@@ -6597,10 +6597,13 @@ impl SliceSession {
     /// planned once when `slowdown_for_curled_perimeters` asks for them. The outer wall is the slice of
     /// each region pulled in half a line, as the seam planner takes it.
     fn curl_plan(&self, cfg: &PrintConfig) -> Option<&Vec<std::sync::Arc<crate::quality::Curled>>> {
+        // Asked on every slice, not kept: a session is used again when only `enable_overhang_speed` changes.
+        if !crate::quality::overhang_speed_on(cfg) {
+            return None;
+        }
         self.curls
             .plan(|| {
-                if !crate::quality::overhang_speed_on(cfg)
-                    || !crate::tower::flag(cfg, "slowdown_for_curled_perimeters")
+                if !crate::tower::flag(cfg, "slowdown_for_curled_perimeters")
                     || crate::spiral::enabled(cfg)
                     || self.parts.is_empty()
                 {
