@@ -82,3 +82,16 @@ describe('replacing an object', () => {
     expect(p.plates().map((x) => x.items.map((i) => i.objectId))).toEqual([['obj-1'], ['left', 'right']])
   })
 })
+
+describe('splitting an object to objects', () => {
+  it('prints each piece with the filament the object prints with', async () => {
+    const { p, add } = project()
+    const a = readStlPositions(boxStl(20, 10, 10))
+    const id = await add(Float32Array.from([...a, ...a.map((v, i) => (i % 3 === 0 ? v + 30 : v))]))
+    p.addFilament({ type: 'PETG' })
+    p.setObjectFilament(id, 2)
+    const ids = await p.splitObjects(id)
+    expect(ids).toHaveLength(2)
+    expect(shown(p).map((o) => o.filament)).toEqual([2, 2])
+  })
+})

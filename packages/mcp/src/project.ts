@@ -1434,8 +1434,8 @@ export class McpProject implements PilotProject {
 
   /**
    * Split to objects: each separate body becomes an object of its own, named after the source with a number, as Split
-   * to objects does in the app. Each keeps the source's rotation, scale, settings, volumes, lock and print state, on
-   * the same plates with the same copies; a source a client placed leaves each piece where it was. Height ranges for
+   * to objects does in the app. Each keeps the source's rotation, scale, settings, filament, volumes, lock and print
+   * state, on the same plates with the same copies; a source a client placed leaves each piece where it was. Height ranges for
    * the source cover the pieces. The source goes. Returns the new ids.
    */
   async splitObjects(objectId: string): Promise<string[]> {
@@ -1453,6 +1453,7 @@ export class McpProject implements PilotProject {
       if (e.rotate) piece.rotate = [...e.rotate]
       if (e.scale) piece.scale = [...e.scale]
       if (e.settings) piece.settings = { ...e.settings }
+      if (e.filament !== undefined) piece.filament = e.filament
       if (e.volumes) piece.volumes = e.volumes.map((v) => ({ ...v, id: `vol-${this.nextVolume++}`, ...(v.settings ? { settings: { ...v.settings } } : {}) }))
       if (e.locked) piece.locked = true
       if (e.printable === false) piece.printable = false
