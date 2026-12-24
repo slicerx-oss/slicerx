@@ -3,7 +3,7 @@
 // Slicing a plate: the configuration and objects the engine gets, and the run itself. It loads the first time a plate
 // slices (actions.ts slicePlate), so the startup shell stays small.
 import { engineErrorText } from '../lib/engine-errors'
-import type { Host, LayerGcode, PlateObject, PrintConfig, SliceRequest, SliceWarning, SlicerHost } from '@slicerx/contracts'
+import type { Host, LayerGcode, PlateObject, PrintConfig, SettingValue, SliceRequest, SliceWarning, SlicerHost } from '@slicerx/contracts'
 import { isNoLocalEngine, readPreview } from '@slicerx/contracts'
 import { scriptKeyValues } from '@slicerx/settings/script-keys'
 import { resolveConfig } from '../adapters/config'
@@ -22,7 +22,7 @@ import { mixedNozzleConfig } from '../filament/object-nozzle'
 import { printerClash } from '../filament/mixes'
 import { markOpenStage } from '../lib/open-mark'
 import { sliceStage, sliceStarted } from '../lib/slice-timing'
-import { colorModeAfterSlice, fullPlate, get, set, shownSlice, toast, type AppState, type PlateEntry, type PlateMeta } from './store'
+import { colorModeAfterSlice, fullPlate, get, set, shownSlice, toast, type AppState, type CalibrationRun, type PlateEntry, type PlateMeta } from './store'
 import { beginSlice, currentSlice, endSlice, engineSlice, layersAfterSlice, trustOptions } from './actions'
 import { hostSlices } from './model-mode'
 import { activeResume, outputKey, planFor, RESUME_VOID, resumeVoid, sliceInputsKey, sliceStamp, sliceState, storedResumeTops } from '../plate/resume-tops'
@@ -32,11 +32,26 @@ function overridesOf(meta: PlateMeta | undefined, p: PlateEntry): { slotOverride
   return o ? { slotOverrides: o } : {}
 }
 
+/**
+ * What a calibration plate changes in its settings. A filament's own value of a printer setting
+ * (`filament_retraction_length`) wins over the printer's in the engine, so one for a setting the test steps by height
+ * would print every band alike: it is left out (`nil`).
+ */
+function calibrationConfig(run: CalibrationRun | undefined, config: Record<string, unknown>): Record<string, SettingValue> {
+  const out: Record<string, SettingValue> = {}
+  for (const key of new Set(run?.ranges.flatMap((r) => Object.keys(r.settings)))) {
+    const own = config[`filament_${key}`]
+    if (own !== undefined) out[`filament_${key}`] = Array.isArray(own) ? own.map(() => 'nil') : 'nil'
+  }
+  return out
+}
+
 /** The resolved config a plate slices with: profile and Easy choices, overrides, filament slots and the plate's own settings. */
 export function plateSliceConfig(s: AppState, meta: PlateMeta | undefined): PrintConfig {
   const base = resolveConfig(s.easy, s.overrides)
   // The plate type picks the bed temperatures (the engine's curr_bed_type), so it goes with the plate's other settings.
-  const config = { ...base, ...slotConfig(s, meta?.id), ...plateConfig(meta, s), ...bedTypeConfig(meta, base) } as Record<string, unknown>
+  const own = { ...base, ...slotConfig(s, meta?.id), ...plateConfig(meta, s), ...bedTypeConfig(meta, base) } as Record<string, unknown>
+  const config = { ...own, ...calibrationConfig(meta && s.calibration[meta.id], own) }
   // Nozzles of different sizes: the map goes by hand, and a prime tower keeps one layer height.
   const sliced = { ...config, ...mixedNozzleConfig(s, meta, config, towerPrints(s, meta, config)) }
   // A key no setting models that the plate's printer G-code names: the opened project's value, as the engine renders
