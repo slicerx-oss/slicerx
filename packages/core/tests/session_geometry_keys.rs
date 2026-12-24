@@ -163,6 +163,22 @@ impl Plate {
         )
     }
 
+    /// A block with its infill on a second filament and a prime tower the engine places.
+    fn towered() -> Self {
+        Self::new(
+            block(20.0, 20.0, 3.0),
+            &[(118.0, 118.0, 0.0)],
+            &json!({
+                "sparse_infill_filament_id": 2,
+                "enable_prime_tower": true,
+                "filament_colour": ["#ff0000", "#00ff00"],
+                "filament_diameter": [1.75, 1.75],
+                "nozzle_temperature": [220, 220],
+                "machine_start_gcode": "G28",
+            }),
+        )
+    }
+
     fn key(&self, req: &SliceRequest) -> Option<u64> {
         api::session_key(req, &|_| Some(self.mesh.content_hash()))
     }
@@ -230,6 +246,12 @@ fn edits() -> Vec<Edit> {
         ("wall_maximum_resolution", Plate::round, json!(0.05)),
         ("align_infill_direction_to_model", Plate::turned, json!(true)),
         ("timelapse_type", Plate::bambu, json!("1")),
+        // A purge line across the bed behind the block, where the tower stood.
+        (
+            "machine_start_gcode",
+            Plate::towered,
+            json!("G28\nG1 Z0.3\nG1 X60 Y142\nG1 X200 Y190 E15"),
+        ),
     ]
 }
 

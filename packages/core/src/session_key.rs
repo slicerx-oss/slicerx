@@ -407,12 +407,15 @@ const FREE_OPTIONS: &[&str] = &[
 ];
 
 /// The key of the session `req` prepares: its plate with each mesh named by its content hash (`mesh_hash`, None
-/// when a mesh is unknown), its settings without [`SESSION_FREE_KEYS`] and its options without the output-only
-/// ones. Two requests with the same key slice to the same bytes on one session. Paint is in the mesh hash as its
-/// paint texts ([`crate::Mesh::content_hash`]).
+/// when a mesh is unknown), its settings without [`SESSION_FREE_KEYS`], the purge line of its start G-code (the
+/// prime tower is placed clear of it when the session is built) and its options without the output-only ones. Two
+/// requests with the same key slice to the same bytes on one session. Paint is in the mesh hash as its paint texts
+/// ([`crate::Mesh::content_hash`]).
 pub fn session_key(req: &SliceRequest, mesh_hash: &dyn Fn(&str) -> Option<u64>) -> Option<u64> {
     let mut plate = serde_json::to_value(&req.plate).ok()?;
     named_by_hash(&mut plate, mesh_hash)?;
+    let start = req.config.get("machine_start_gcode").and_then(Value::as_str);
+    let purge = start.and_then(crate::tower::purge_line);
     let mut config = req.config.clone();
     if let Some(map) = config.as_object_mut() {
         for k in SESSION_FREE_KEYS {
@@ -425,7 +428,7 @@ pub fn session_key(req: &SliceRequest, mesh_hash: &dyn Fn(&str) -> Option<u64>) 
             map.remove(*k);
         }
     }
-    let text = serde_json::to_vec(&serde_json::json!([plate, config, options])).ok()?;
+    let text = serde_json::to_vec(&serde_json::json!([plate, config, purge, options])).ok()?;
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in text {
         h ^= u64::from(b);

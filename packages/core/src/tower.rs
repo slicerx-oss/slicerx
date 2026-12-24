@@ -661,24 +661,28 @@ fn grid_reach(cfg: &PrintConfig, line: f64, pad: f64) -> f64 {
     (cell + 0.5 * spacing + pad) * (turn.m_cos().abs() + turn.m_sin().abs()) + 0.01
 }
 
+/// The box `[min x, min y, max x, max y]` round `pts`.
+fn bbox(pts: &[[f64; 2]]) -> [f64; 4] {
+    pts.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| {
+        [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]
+    })
+}
+
 /// Boxes `[min x, min y, max x, max y]` the tower must stay out of besides the objects: every
 /// keep-out zone (`bed_exclude_area`, with Bambu's cutter and purge corner, and the nozzle wrap check corner) and the purge line the
 /// start G-code draws on the bed (its extruding moves below 1 mm, as literal coordinates).
 fn no_go(cfg: &PrintConfig) -> Vec<[f64; 4]> {
-    let bbox = |pts: &[[f64; 2]]| {
-        pts.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| {
-            [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]
-        })
-    };
     let mut out: Vec<[f64; 4]> = crate::preflight::keep_out_zones(cfg)
         .iter()
         .map(|z| bbox(z))
         .collect();
-    let start = cfg
-        .raw
-        .get("machine_start_gcode")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let start = cfg.raw.get("machine_start_gcode").and_then(|v| v.as_str());
+    out.extend(purge_line(start.unwrap_or("")));
+    out
+}
+
+/// The box round the purge line a start G-code draws on the bed, 2 mm wider on each side; `None` without one.
+pub(crate) fn purge_line(start: &str) -> Option<[f64; 4]> {
     let (mut x, mut y, mut z) = (None::<f64>, None::<f64>, None::<f64>);
     let mut line_pts: Vec<[f64; 2]> = Vec::new();
     for raw in start.lines() {
@@ -711,11 +715,10 @@ fn no_go(cfg: &PrintConfig) -> Vec<[f64; 4]> {
         }
         (x, y) = (nx, ny);
     }
-    if !line_pts.is_empty() {
+    (!line_pts.is_empty()).then(|| {
         let b = bbox(&line_pts);
-        out.push([b[0] - 2.0, b[1] - 2.0, b[2] + 2.0, b[3] + 2.0]);
-    }
-    out
+        [b[0] - 2.0, b[1] - 2.0, b[2] + 2.0, b[3] + 2.0]
+    })
 }
 
 /// Where the tower stands and how big it is. `rows_at` gives the purge rows the tower needs at a
