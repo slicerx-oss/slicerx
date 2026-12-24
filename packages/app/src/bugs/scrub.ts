@@ -32,7 +32,9 @@ const RULES: [RegExp, string][] = [
   // home folders become ~
   [/(?:file:\/\/)?\/Users\/[^/\s"'<>]+/g, '~'],
   [/(?:file:\/\/)?\/home\/[^/\s"'<>]+/g, '~'],
-  [/[A-Z]:[\\/]+Users[\\/]+[^\\/\s"'<>]+/gi, '~'],
+  // A Windows profile folder may hold spaces or an apostrophe (John Smith): then the name runs to the next separator or
+  // closing quote. With neither on the line it ends at the first space, like the others.
+  [/[A-Z]:[\\/]+Users[\\/]+(?:(?:[^\\/\r\n"'<>:|?*]|\b'\b)*[^\\/\s"'<>:|?*](?=[\\/"<>]|'(?!\w))|(?:[^\\/\s"'<>]|\b'\b)+)/gi, '~'],
 ]
 
 const IPV4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g

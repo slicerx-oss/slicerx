@@ -53,6 +53,10 @@ describe('scrubbing', () => {
     ['Windows home folders', 'C:\\Users\\Sean\\AppData\\Roaming\\x', 'Sean'],
     ['Windows home folders with slashes', 'c:/Users/ana/Desktop', 'ana'],
     ['escaped Windows paths in JSON', '"C:\\\\Users\\\\Maya\\\\x.3mf"', 'Maya'],
+    ['Windows home folders with a space', 'Cannot read C:\\Users\\John Smith\\Documents\\part.3mf', 'Smith'],
+    ['quoted Windows home folders with a space', 'open "C:\\Users\\John Smith" failed', 'Smith'],
+    ['escaped Windows home folders with a space', '"C:\\\\Users\\\\Ana Maria Ruiz\\\\x.3mf"', 'Ruiz'],
+    ['Windows home folders with an apostrophe', "C:\\Users\\Pat O'Brien\\x", 'Brien'],
     ['file URLs of home folders', 'file:///Users/jo/model.stl', 'jo/'],
   ]
   for (const [what, dirty, secret] of cases) {
@@ -67,6 +71,12 @@ describe('scrubbing', () => {
     expect(scrub('/Users/jdoe/Library/Logs/x.log')).toBe('~/Library/Logs/x.log')
     expect(scrub('C:\\Users\\Sean\\AppData\\x')).toBe('~\\AppData\\x')
     expect(scrub('/home/bob/.config')).toBe('~/.config')
+    expect(scrub('Cannot read C:\\Users\\John Smith\\Documents\\part.3mf')).toBe('Cannot read ~\\Documents\\part.3mf')
+    // Words after a home folder are not part of its name.
+    expect(scrub('C:\\Users\\ana not found, tried D:\\models')).toBe('~ not found, tried D:\\models')
+    expect(scrub('moved C:\\Users\\ana to /tmp/x')).toBe('moved ~ to /tmp/x')
+    expect(scrub("C:\\Users\\ana can't be opened")).toBe("~ can't be opened")
+    expect(scrub("C:\\Users\\O'Brien not found")).toBe('~ not found')
   })
 
   it('leaves ordinary log text alone', () => {
