@@ -31,6 +31,8 @@ type Region = Vec<Vec<V2>>;
 
 const IDENTITY: Mat = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 const PX_MM: f64 = 25.4 / 96.0;
+/// how far a gradient's links are followed, so a ring of them ends
+const MAX_LINKS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -745,6 +747,7 @@ pub(crate) fn scan_defs(xml: &str) -> Defs {
     let mut defs = Defs::default();
     let mut clip: Option<(String, Vec<Mat>)> = None;
     let mut grad: Option<String> = None;
+    let mut links: HashMap<String, String> = HashMap::new();
     for ev in events(xml) {
         match ev {
             Ev::Start { name, attrs, empty } => {
@@ -784,8 +787,11 @@ pub(crate) fn scan_defs(xml: &str) -> Defs {
                         }
                     }
                 }
-                if empty && name == "linearGradient" {
-                    grad = None;
+                if matches!(name, "linearGradient" | "radialGradient") {
+                    let link = attr(attrs, "href").or_else(|| attr(attrs, "xlink:href"));
+                    if let (Some(id), Some(to)) = (attr(attrs, "id"), link) {
+                        links.insert(id.to_owned(), to.trim().trim_start_matches('#').to_owned());
+                    }
                 }
             }
             Ev::End(name) => match name {
@@ -800,6 +806,20 @@ pub(crate) fn scan_defs(xml: &str) -> Defs {
                 }
             },
             Ev::Text(_) => {}
+        }
+    }
+    // a gradient with no stops of its own takes those of the one it links to
+    for (id, first) in &links {
+        let mut to = Some(first);
+        for _ in 0..MAX_LINKS {
+            if defs.gradients.contains_key(id) {
+                break;
+            }
+            let Some(next) = to else { break };
+            if let Some(c) = defs.gradients.get(next).copied() {
+                defs.gradients.insert(id.clone(), c);
+            }
+            to = links.get(next);
         }
     }
     defs
@@ -1598,5 +1618,23 @@ mod tests {
             m.parts[0].area_mm2
         );
         assert_eq!(m.size_mm, [9.0, 9.0, 2.0]);
+    }
+
+    #[test]
+    fn a_gradient_takes_the_stops_of_the_one_it_links_to() {
+        let m = extrude_svg(
+            &wrap(
+                r##"<defs><linearGradient id="c" xlink:href="#b"/><linearGradient id="b" href="#a" x1="0" x2="20"></linearGradient><linearGradient id="a"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#ffff00"/></linearGradient><radialGradient id="loop" href="#loop"/></defs><rect width="20" height="20" fill="url(#b)"/><rect x="30" width="20" height="20" fill="url(#c)"/><rect x="60" width="20" height="20" fill="url(#loop)"/>"##,
+            ),
+            &opts(),
+        )
+        .unwrap();
+        assert_eq!(m.slot_colors, vec!["#ff0000", "#000000"]);
+        assert!((m.parts[0].area_mm2 - 800.0).abs() < 1e-6);
+        assert!(
+            m.warnings.iter().any(|w| w.contains("first stop")),
+            "{:?}",
+            m.warnings
+        );
     }
 }
