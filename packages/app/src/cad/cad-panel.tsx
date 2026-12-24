@@ -15,7 +15,7 @@ import { cameraBus } from '../plate/tools'
 import { bounds } from '../plate/transform'
 import { get, set, toast, useApp, type CadTool } from '../state/store'
 import { fontBase64, listLocalFonts, localFontsAvailable, type FontChoice } from './fonts'
-import { cancelEdit, editing, nowOf, saveStep } from './history/ops'
+import { cancelEdit, editing, planeNow, saveStep } from './history/ops'
 import { editingNumber } from './history/step-number'
 import { bindNext } from './history/record'
 import { sessionFonts } from './history/record'
@@ -69,9 +69,8 @@ function shapeEdit(): { index: number; entryId: string; part: number; face: Pick
   const ed = editing()
   const p = ed?.step.params
   if (!ed || p?.op !== 'shape.extrude' || p.shape.type === 'sketch') return null
-  const now = nowOf(ed.step, ed.entry.transform)
   const operation = p.spec.operation ?? 'new'
-  const frame = p.frame ? now.frame(p.frame) : BED_FRAME
+  const frame = planeNow(p.frame, ed.step, ed.entry.transform) ?? BED_FRAME
   const sh = p.shape
   const f: Record<string, string> = { x: String(p.placement?.center?.[0] ?? 0), y: String(p.placement?.center?.[1] ?? 0), turn: String(p.placement?.rotationDeg ?? 0), distance: String(p.spec.distanceMm) }
   if (sh.type === 'rectangle') {

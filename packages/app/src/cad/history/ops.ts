@@ -14,7 +14,7 @@ import { commitMade, partColors } from '../commit'
 import { objectsFor } from '../dimensions'
 import { currentValues } from '../value-table'
 import { bindFor } from '../values'
-import { direction, followField, followFor, followsOf, invert, madeName, mainNumber, multiply, point, recordedOnSketch, replayHistory, unstopped, withFound, withPlaced, type History, type Placed, type HistoryMesh, type Mat4, type ReplayRequest, type ReplayResult, type SketchItem, type Step, type StepParams, type StepStatus } from '@slicerx/cad-history'
+import { BED_FRAME, direction, followField, followFor, followsOf, invert, madeName, mainNumber, multiply, point, recordedOnSketch, replayHistory, unstopped, withFound, withPlaced, type History, type Placed, type HistoryMesh, type Mat4, type ReplayRequest, type ReplayResult, type SketchItem, type Step, type StepParams, type StepStatus } from '@slicerx/cad-history'
 import { sessionFonts, takeBind } from './record'
 import { exactSolids, noteFallBack, noteQuietLofts } from './exact-flag'
 import { brandAccent, editionHasCad } from '../../edition'
@@ -431,4 +431,10 @@ export function nowOf(step: Pick<Step, 'transform'>, transform: number[]): { poi
     dir: (d) => unit3(direction(m, d)),
     frame: (f) => ({ origin: point(m, f.origin), normal: unit3(direction(m, f.normal)), u: unit3(direction(m, f.u)), v: unit3(direction(m, f.v)) }),
   }
+}
+
+/** A step's plane where its body stands now. A step without one was made on the bed, and its plane moves with the body too; undefined while it still lies on the bed as made. */
+export function planeNow(frame: FaceFrame | undefined, step: Pick<Step, 'transform'>, transform: number[]): FaceFrame | undefined {
+  if (!frame && step.transform.every((v, i) => v === transform[i])) return undefined
+  return nowOf(step, transform).frame(frame ?? BED_FRAME)
 }

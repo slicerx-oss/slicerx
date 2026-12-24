@@ -39,7 +39,7 @@ import { cameraBus } from '../plate/tools'
 import { useShownOrigin } from '../state/model-mode'
 import { get, set, toast, useApp } from '../state/store'
 import { applyExtrude, applyRevolve, BED_FRAME, extrudeParams, frameToBed, revolveParams, wholeMesh, type ExtrudeInput, type RevolveInput } from './cad-ops'
-import { editing, nowOf, saveStep } from './history/ops'
+import { editing, planeNow, saveStep } from './history/ops'
 import { stepNumber } from './history/step-number'
 import { bindNext } from './history/record'
 import { ProjectCard, type Projected } from './project-card'
@@ -251,15 +251,14 @@ function sketchEdit(bed: { widthMm: number; depthMm: number }): { plane: Plane; 
   const projected = { list: drawnOn?.projections ?? [], loops: loops.filter((l) => l.projected !== undefined), next: drawnOn?.nextProjection ?? 0 }
   const constraints = (p.op === 'sketch.revolve' ? p.constraints : p.shape.type === 'sketch' ? p.shape.constraints : undefined) ?? []
   if (!sketch) return { note: 'This sketch has segments given by length and angle, which sketch mode cannot show. Its numbers can still change in the history list.' }
-  const now = nowOf(ed.step, ed.entry.transform)
-  const frame = p.frame ? now.frame(p.frame) : BED_FRAME
+  const frame = planeNow(p.frame, ed.step, ed.entry.transform)
   const operation = p.op === 'sketch.revolve' ? (p.operation ?? 'new') : (p.spec.operation ?? 'new')
   const ext = extent(sketch)
   const r = ext ? ext.radius + 20 : 50
   const c = ext?.center ?? [0, 0]
-  const onBed = !p.frame
+  const onBed = !frame
   const plane: Plane = {
-    frame,
+    frame: frame ?? BED_FRAME,
     outline: [],
     ...(operation !== 'new' ? { target: { objectId: ed.entry.id, partIndex: ed.step.part } } : {}),
     label: `Editing step ${stepNumber(ed.entry.id, ed.index)}`,
