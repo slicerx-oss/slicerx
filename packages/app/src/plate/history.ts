@@ -4,6 +4,7 @@
 // in the app store and keeps the state before each change: adds, removes, moves, rotations,
 // scaling, arranging, plates and object settings all come back the same way. Snapshots share
 // meshes by reference, so a step costs a few arrays, not geometry.
+import { lockedSession, resumeLockedSession } from '../project/locked-session'
 import { appStore, fullPlate, isCadTool, markStale, type AppState } from '../state/store'
 
 /** What one step restores. */
@@ -110,6 +111,13 @@ export function createHistory(store = appStore, limit = 100): History {
   let revision = 0
   const undo: Snapshot[] = []
   const redo: Snapshot[] = []
+  /** The states taken while a locked project's key was in use: going back to one takes the key up again. */
+  const locked = new WeakSet<Snapshot>()
+  const taken = (s: AppState): Snapshot => {
+    const state = snap(s)
+    if (lockedSession()) locked.add(state)
+    return state
+  }
   const listeners = new Set<(s: { undo: number; redo: number }) => void>()
   let restoring = false
   const notify = () => {
@@ -125,7 +133,7 @@ export function createHistory(store = appStore, limit = 100): History {
       return
     }
     lastStep = step
-    undo.push(snap(prev))
+    undo.push(taken(prev))
     if (undo.length > limit) undo.shift()
     redo.length = 0
     notify()
@@ -142,7 +150,7 @@ export function createHistory(store = appStore, limit = 100): History {
       const open = store.getState().historyEdit
       if (open) store.setState((s) => ({ plate: fullPlate(s), historyEdit: null, ...(isCadTool(s.objectTool) ? { objectTool: null } : {}) }))
       const current = store.getState()
-      to.push(snap(current))
+      to.push(taken(current))
       // A restored plate must not show the other plate's toolpaths while its own slice is absent.
       store.setState(target.activePlate !== undefined && target.activePlate !== current.activePlate
         ? { ...target, slice: { status: 'idle' }, preview: null }
@@ -150,6 +158,8 @@ export function createHistory(store = appStore, limit = 100): History {
     } finally {
       restoring = false
     }
+    const now = store.getState()
+    if (locked.has(target) && (now.plate.length > 0 || now.plates.some((p) => p.objects.length > 0))) resumeLockedSession()
     markStale()
     notify()
     return true

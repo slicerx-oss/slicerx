@@ -9,6 +9,7 @@
 // update.
 // A volume pasted into an object from another object is placed beside the object, as Orca does.
 import type { Bed, SettingValue } from '@slicerx/contracts'
+import { lockedSession, resumeLockedSession } from '../project/locked-session'
 import { get, markStale, selectedIds, set, toast, type PlateEntry, type PlateVolumeEntry } from '../state/store'
 import { bedCircle, boxInBed } from './bed-shape'
 import { arrange, currentMargins, MARGIN_SAFETY_MM, printSizeOf } from './arrange'
@@ -16,9 +17,11 @@ import { placedLifted } from './lift'
 import { sourceId } from './object-settings'
 import { bounds, compose, identity, type Box, type Mat4 } from './transform'
 
-export type Clipboard =
+/** `locked`: copied out of an open locked project, whose key a paste takes up again (project/locked-session.ts). */
+export type Clipboard = { locked?: true } & (
   | { kind: 'objects'; entries: PlateEntry[]; settings: Record<string, Record<string, SettingValue>> }
   | { kind: 'volumes'; volumes: PlateVolumeEntry[]; fromObject: string }
+)
 
 let clip: Clipboard | null = null
 const listeners = new Set<() => void>()
@@ -45,6 +48,8 @@ function setClip(c: Clipboard | null): void {
 let seq = 0
 const newId = (p: string) => `${p}_${Date.now().toString(36)}${(++seq).toString(36)}`
 
+const fromLocked = (): { locked?: true } => (lockedSession() ? { locked: true } : {})
+
 /** Copies the selected objects. Returns how many. */
 export function copySelection(): number {
   const s = get()
@@ -56,7 +61,7 @@ export function copySelection(): number {
     const own = s.objectSettings[sourceId(e)]
     if (own) settings[e.id] = { ...own }
   }
-  setClip({ kind: 'objects', entries: entries.map((e) => ({ ...e })), settings })
+  setClip({ kind: 'objects', entries: entries.map((e) => ({ ...e })), settings, ...fromLocked() })
   return entries.length
 }
 
@@ -74,7 +79,7 @@ export function cutSelection(): number {
 export function copyVolume(objectId: string, volumeId: string): boolean {
   const v = get().plate.find((p) => p.id === objectId)?.volumes?.find((x) => x.id === volumeId)
   if (!v) return false
-  setClip({ kind: 'volumes', volumes: [{ ...v }], fromObject: objectId })
+  setClip({ kind: 'volumes', volumes: [{ ...v }], fromObject: objectId, ...fromLocked() })
   return true
 }
 
@@ -185,6 +190,7 @@ function pasteObjects(c: Extract<Clipboard, { kind: 'objects' }>): string[] {
     if (own && copy && placed.some((p) => p.id === copy.id)) settings[copy.id] = { ...own }
   })
   const ids = placed.map((p) => p.id)
+  if (c.locked) resumeLockedSession()
   set({ plate: [...s.plate, ...placed], objectSettings: settings, selection: ids[0] ?? null, selectedIds: ids })
   markStale()
   return ids
@@ -204,6 +210,7 @@ function pasteVolumes(c: Extract<Clipboard, { kind: 'volumes' }>): string[] {
     toast('Select the object to paste into.', 'info')
     return []
   }
+  if (c.locked) resumeLockedSession()
   return pasteVolumesInto(c.volumes, c.fromObject, targetId)
 }
 

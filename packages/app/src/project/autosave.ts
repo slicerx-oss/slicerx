@@ -9,7 +9,7 @@
 import type { FileRef, Host } from '@slicerx/contracts'
 import { DEFAULT_MODEL, demoModel } from '../lib/demo-models'
 import { allPlates } from '../plate/plates'
-import { lockedSession, setLockedSession } from './locked-session'
+import { lockedSession, setLockedAside } from './locked-session'
 import { confirmDiscard, isDirty, keptRow, markClean, setKeptRow } from './unsaved'
 import { appStore, get, openNote, set, type AppState } from '../state/store'
 
@@ -170,7 +170,7 @@ export async function autosaveNow(): Promise<boolean> {
     // The last session's autosave stays until the plates of this one have held something: a start slower than the
     // autosave delay (a busy machine) would otherwise throw away the work the restore offer is asking about.
     if (!filled) return false
-    setLockedSession(null)
+    setLockedAside()
     await snapshotStore().remove(AUTOSAVE_ID)
     return false
   }
