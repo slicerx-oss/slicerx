@@ -352,6 +352,10 @@ function ownRow(snap: Snapshot): string | null {
   return snap.dirty && snap.id !== AUTOSAVE_ID && snap.id !== recentId(snap.name) && snap.id !== keptRow() ? snap.id : null
 }
 
+/** The files of projects kept in this run, by shell id and path. The shell's ids start over in every run. */
+const keptFiles = new Set<string>()
+const fileKey = (f: FileRef): string => `${f.id} ${f.path ?? ''}`
+
 /** Opens a stored project onto the plates. Unsaved work on them is kept first, as for any open (keepBeforeOpen). */
 export async function openSnapshot(host: Host, snap: Snapshot): Promise<void> {
   const buf = snap.data.buffer.slice(snap.data.byteOffset, snap.data.byteOffset + snap.data.byteLength) as ArrayBuffer
@@ -359,8 +363,10 @@ export async function openSnapshot(host: Host, snap: Snapshot): Promise<void> {
   const opened = snap.locked ? await (await import('../export/locked')).unlockBytes(host, snap.name, buf, false) : { name: snap.name, data: buf, key: null }
   if (!opened) return
   const { openModelBytes } = await import('../state/actions')
-  // Work an open kept comes back as it was: the same project file for Save, and unsaved when it was.
-  await openModelBytes(host, opened.name, opened.data, undefined, { fresh: true, restore: { file: snap.file ?? null, dirty: snap.dirty === true, row: ownRow(snap), key: opened.key } })
+  // Work an open kept comes back as it was: the same project file for Save, and unsaved when it was. Kept in an earlier
+  // run, its file's id may name another file by now, so it comes back without the file and Save asks where.
+  const file = snap.file && keptFiles.has(fileKey(snap.file)) ? snap.file : null
+  await openModelBytes(host, opened.name, opened.data, undefined, { fresh: true, restore: { file, dirty: snap.dirty === true, row: ownRow(snap), key: opened.key } })
   set({ projectsDialog: null })
 }
 
@@ -394,6 +400,7 @@ export async function keepProject(): Promise<Snapshot | null> {
   snap.id = was.dirty ? (row ?? `${recentId(snap.name)}:${snap.savedAt}`) : recentId(snap.name)
   const store = snapshotStore()
   await store.put(snap)
+  if (snap.file) keptFiles.add(fileKey(snap.file))
   // It is a recent project now, so the autosave of the same work is not offered back as well.
   await store.remove(AUTOSAVE_ID).catch(() => undefined)
   for (const old of (await listRecent()).slice(MAX_RECENT)) await store.remove(old.id).catch(() => undefined)
