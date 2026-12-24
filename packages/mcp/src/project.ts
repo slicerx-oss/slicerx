@@ -821,11 +821,18 @@ export class McpProject implements PilotProject {
     return boxFillCount(plate, o, 1) >= 1
   }
 
+  /** Whether a copy in a plate's rows covers one a client placed; the rows go to the middle of the bed whatever sits there. */
+  private rowsMeetPlaced(plateIndex: number): boolean {
+    const all = this.safePlacements(plateIndex)
+    const meet = (a: Placement, b: Placement): boolean => ([0, 1] as const).every((k) => Math.abs(a.centerMm[k] - b.centerMm[k]) < (a.sizeMm[k] + b.sizeMm[k]) / 2 - 0.02)
+    return all.some((a) => a.manual && all.some((b) => !b.manual && meet(a, b)))
+  }
+
   /**
    * Puts one copy of a new object on a plate, clear of the bed's edge: in the rows when the plate is in rows and they
-   * still fit the bed, else around the copies already there, which stay where they are, turned `turn` degrees about Z
-   * after its rotation when the plate keeps an arranged layout (the rows turn nothing). False, with the plate as it
-   * was, when there is no room.
+   * still fit the bed clear of the placed copies, else around the copies already there, which stay where they are,
+   * turned `turn` degrees about Z after its rotation when the plate keeps an arranged layout (the rows turn nothing).
+   * False, with the plate as it was, when there is no room.
    */
   private async placeOn(plateIndex: number, objectId: string, spacing: number, turn = 0): Promise<boolean> {
     const plate = this.layout.find((p) => p.index === plateIndex)
@@ -834,7 +841,7 @@ export class McpProject implements PilotProject {
     const arranged = nest !== undefined && nest.key === this.nestKey(plateIndex)
     const now = this.sitting(plateIndex)
     plate.items.push({ objectId, copies: 1 })
-    if (!arranged && [...this.sitting(plateIndex).values()].every((x) => x.onBed)) return true
+    if (!arranged && [...this.sitting(plateIndex).values()].every((x) => x.onBed) && !this.rowsMeetPlaced(plateIndex)) return true
     const pins = new Map([...now].map(([id, x]) => [id, x.at] as [string, Spot]))
     const r = await this.nestPlan(plateIndex, spacing, pins, false, arranged && turn ? new Map([[objectId, turn]]) : undefined)
     if (r && r.left.size === 0) return true

@@ -117,3 +117,18 @@ describe('removing a plate', () => {
     expect(p.plates().map((x) => x.items.map((i) => i.objectId))).toEqual([[small, large, long], [last, first]])
   })
 })
+
+describe('duplicating an object a client placed', () => {
+  it('sets the copy clear of it', async () => {
+    const { p, box } = project()
+    const id = await box(20, 20)
+    p.center(id)
+    const { ids, moved } = await p.duplicate(id, 2)
+    expect(ids).toHaveLength(2)
+    expect(moved).toEqual([])
+    const [a, b, c] = boxes(p, 1)
+    expect([overlaps(a!, b!), overlaps(a!, c!), overlaps(b!, c!)], JSON.stringify([a, b, c])).toEqual([false, false, false])
+    // The original stays where it was put.
+    expect(p.placements(1)[0]?.centerMm).toEqual([128, 128])
+  })
+})
