@@ -70,6 +70,8 @@ function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<
           resolve(req.result)
         }
         tx.onerror = () => reject(tx.error ?? new Error('Project storage failed'))
+        // Storage that fills up as the write commits only aborts it: no error event comes first.
+        tx.onabort = tx.onerror
       }),
   )
 }
@@ -94,6 +96,7 @@ export function indexedDbSnapshots(): SnapshotStore {
               resolve()
             }
             tx.onerror = () => reject(tx.error ?? new Error('Project storage failed'))
+            tx.onabort = tx.onerror
           }),
       ),
   }

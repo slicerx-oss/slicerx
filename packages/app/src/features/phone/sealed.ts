@@ -84,6 +84,8 @@ function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<
         resolve(req.result)
       }
       tx.onerror = () => reject(tx.error)
+      // Storage that fills up as the write commits only aborts it: no error event comes first.
+      tx.onabort = tx.onerror
     }
   })
 }
@@ -108,6 +110,7 @@ function keyOrStore(fresh: CryptoKey): Promise<CryptoKey> {
         resolve(key)
       }
       tx.onerror = () => reject(tx.error)
+      tx.onabort = tx.onerror
     }
   })
 }

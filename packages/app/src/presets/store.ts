@@ -53,6 +53,8 @@ function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<
           resolve(req.result)
         }
         tx.onerror = () => reject(tx.error ?? new Error('The preset store failed'))
+        // Storage that fills up as the write commits only aborts it: no error event comes first.
+        tx.onabort = tx.onerror
       }),
   )
 }

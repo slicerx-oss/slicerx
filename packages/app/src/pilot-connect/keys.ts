@@ -91,6 +91,8 @@ async function wrappingKey(): Promise<CryptoKey> {
       tx.objectStore(STORE).put(key, KEY_ID)
       tx.oncomplete = () => resolve()
       tx.onerror = () => reject(tx.error ?? new Error('Could not keep the key'))
+      // Storage that fills up as the write commits only aborts it: no error event comes first.
+      tx.onabort = tx.onerror
     })
   } else memoryKey = key
   return key
