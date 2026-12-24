@@ -526,15 +526,15 @@ impl Mesh {
 
     /// Loads binary or ASCII STL as a single part on slot 1.
     pub fn from_stl(bytes: &[u8], name: &str) -> Result<Self> {
-        let is_binary = bytes.len() >= 84 && {
-            let n = bytes
-                .get(80..84)
-                .and_then(|b| b.try_into().ok())
-                .map(u32::from_le_bytes);
-            n.is_some_and(|n| 84 + 50 * n as usize == bytes.len())
-        };
-        let soup = if is_binary {
-            stl_binary(bytes)
+        // Some exporters pad the end of a binary file, so the triangles it declares may end before it does. Text read
+        // as a count declares far more triangles than the file has room for.
+        let binary = bytes
+            .get(80..84)
+            .and_then(|b| b.try_into().ok())
+            .map(|b| (u32::from_le_bytes(b) as usize).saturating_mul(50))
+            .and_then(|len| bytes.get(84..)?.get(..len));
+        let soup = if let Some(body) = binary {
+            stl_binary(body)
         } else {
             stl_ascii(bytes, name)?
         };
@@ -950,8 +950,8 @@ fn triangles_from_indices(indices: &[u32], vertex_count: usize, name: &str) -> R
     Ok(out)
 }
 
-fn stl_binary(bytes: &[u8]) -> Vec<[[f32; 3]; 3]> {
-    let body = bytes.get(84..).unwrap_or(&[]);
+/// The triangles of a binary STL's `body`, the records after its header and count.
+fn stl_binary(body: &[u8]) -> Vec<[[f32; 3]; 3]> {
     crate::par::map_fine(body.as_chunks::<50>().0, |rec| {
         let f = |o: usize| {
             rec.get(o..o + 4)
@@ -963,7 +963,11 @@ fn stl_binary(bytes: &[u8]) -> Vec<[[f32; 3]; 3]> {
 }
 
 fn stl_ascii(bytes: &[u8], name: &str) -> Result<Vec<[[f32; 3]; 3]>> {
-    let text = std::str::from_utf8(bytes).map_err(|_| Error::mesh(name, "not a binary or ASCII STL"))?;
+    // A name in another encoding than UTF-8 leaves the numbers readable; a binary file cut short has zero bytes.
+    let text = String::from_utf8_lossy(bytes);
+    if matches!(text, std::borrow::Cow::Owned(_)) && bytes.contains(&0) {
+        return Err(Error::mesh(name, "not a binary or ASCII STL"));
+    }
     let mut soup = Vec::new();
     let mut cur: Vec<[f32; 3]> = Vec::with_capacity(3);
     for line in text.lines() {
@@ -1246,6 +1250,37 @@ f 1 3 2\nf 1 4 3\nf 5 6 7\nf 5 7 8\nf 1 2 6\nf 1 6 5\nf 2 3 7\nf 2 7 6\nf 3 4 8\
         let m = Mesh::load(stl.as_bytes(), "t.stl").unwrap();
         assert_eq!(m.triangle_count(), 2);
         assert_eq!(m.parts[0].positions.len(), 4);
+    }
+
+    #[test]
+    fn an_stl_with_bytes_past_its_triangles_or_a_latin1_name_loads() {
+        let mut bin = vec![b' '; 80];
+        bin.extend_from_slice(&1u32.to_le_bytes());
+        for v in [[0.0f32; 3], [0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for c in v {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        bin.extend_from_slice(&[0, 0]);
+        // A few bytes past the end, and enough of them to read as one more triangle.
+        for extra in [2, 60] {
+            let mut padded = bin.clone();
+            padded.resize(bin.len() + extra, 0);
+            assert_eq!(
+                Mesh::load(&padded, "b.stl").unwrap().triangle_count(),
+                1,
+                "{extra} bytes"
+            );
+        }
+        // Cut short, a binary file is still refused as one.
+        let cut = [&bin[..bin.len() - 10], &[0xff]].concat();
+        let err = Mesh::load(&cut, "b.stl").unwrap_err().to_string();
+        assert!(err.contains("not a binary or ASCII STL"), "{err}");
+        let mut text = b"solid Geh\xe4use\n".to_vec();
+        text.extend_from_slice(
+            b"facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n",
+        );
+        assert_eq!(Mesh::load(&text, "t.stl").unwrap().triangle_count(), 1);
     }
 
     #[test]
