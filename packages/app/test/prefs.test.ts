@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { loadPrefs, savePrefs } from '../src/state/prefs'
+import { loadPrefs, normalizePrefs, savePrefs } from '../src/state/prefs'
 
 const KEY = 'slicerx.prefs.v1'
 
@@ -54,6 +54,13 @@ describe('stored preferences', () => {
     localStorage.setItem(KEY, JSON.stringify({ autoSlice: true }))
     expect(await fresh()).toBe(true)
     sessionStorage.clear()
+  })
+
+  it('keeps the queue when one plate has a long name, or an entry cannot be read', () => {
+    const q = { printerId: 'p1', printerName: 'Bay 1', plateName: 'Lamp', remote: { printerId: 'p1', path: '/lamp.gcode', name: 'lamp.gcode' }, sha256: 'ab', layers: 10, timeS: 600, grams: 5, options: {}, addedAt: '2026-09-30T10:00:00.000Z' }
+    const queue = normalizePrefs({ queue: [{ ...q, id: 'a' }, { ...q, id: 'b', plateName: 'x'.repeat(120) }, { id: 'broken' }, { ...q, id: 'c' }] }).queue!
+    expect(queue.map((i) => i.id)).toEqual(['a', 'b', 'c'])
+    expect(queue[1]!.plateName).toBe('x'.repeat(100))
   })
 
   it('round-trips', () => {

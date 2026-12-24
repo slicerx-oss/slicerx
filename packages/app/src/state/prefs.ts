@@ -141,6 +141,8 @@ const MAX_HAND_SLOTS = 32
 type Rec = Record<string, unknown>
 const isRec = (v: unknown): v is Rec => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v.length <= max ? v : undefined)
+/** Text shown to people, cut to `max` when it is longer. */
+const cut = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
 /**
  * Preview playback speeds, times real time. A fast printer at real speed is faithful but hard to follow, so a
  * first view plays at half speed; the faster ones cover a whole print.
@@ -239,7 +241,7 @@ function easy(v: unknown): Prefs['easy'] | undefined {
 function queueItem(v: unknown): NonNullable<Prefs['queue']>[number] | undefined {
   if (!isRec(v) || !isRec(v['remote'])) return undefined
   const r = v['remote']
-  const id = str(v['id'], 40), printerId = str(v['printerId'], 80), printerName = str(v['printerName'], 100), plateName = str(v['plateName'], 100)
+  const id = str(v['id'], 40), printerId = str(v['printerId'], 80), printerName = cut(v['printerName'], 100), plateName = cut(v['plateName'], 100)
   const rp = str(r['printerId'], 80), rpath = str(r['path'], 300), rname = str(r['name'], 200)
   const sha256 = str(v['sha256'], 80), layers = num(v['layers']), timeS = num(v['timeS']), grams = num(v['grams']), addedAt = str(v['addedAt'], 40)
   // The options are all on or off, but for the slot map: filament (0 based) to the printer's slot id.
@@ -384,7 +386,8 @@ export function normalizePrefs(v: unknown): Prefs {
     easyTouched: or(list(r['easyTouched'], 8, (x) => str(x, 20)), []),
     paneSizes: or(record(r['paneSizes'], (k) => k.length <= 60, (x) => num(x, 0, 4000)), {}),
     spoolLinks: or(record(r['spoolLinks'], () => true, (x) => num(x)), {}),
-    queue: or(list(r['queue'], 200, queueItem), []),
+    // An entry that cannot be read goes alone: the other plates are still on their printers.
+    queue: or(list(r['queue'], 200, (x) => queueItem(x) ?? null), []).filter((q) => q !== null),
     pilot: or(nullable(r['pilot'], pilot), null),
   }
 }
