@@ -3,7 +3,7 @@
 // The design tools and what they read back, on any design host (cad-history host.ts): the MCP server's designs
 // (design.ts) or the app's plate. No Node imports, so the app runs the same definitions; files come through
 // DesignFiles, which only the server has.
-import { bakeMesh, keyOfTriangle, lastGroup, mainNumber, MAX_PART_SLOT, partNameProblem, plainPartName, replayOn, stepName, timelineOf, timelineSummary, withNumber, type Design as HostDesign, type DesignHost, type History, type HistoryMesh, type Mat4, type SketchLoop, type Step } from '@slicerx/cad-history'
+import { bakeMesh, keyOfTriangle, lastGroup, mainNumber, makesBody, MAX_PART_SLOT, nearestTriangle, partNameProblem, plainPartName, replayOn, SEED_FACE_MM, stepName, timelineOf, timelineSummary, withNumber, type Design as HostDesign, type DesignHost, type History, type HistoryMesh, type Mat4, type SketchLoop, type Step } from '@slicerx/cad-history'
 import { defineTool, type PilotTool, type ToolOutput } from '@slicerx/pilot'
 import { z } from 'zod'
 import { productName } from '@slicerx/contracts'
@@ -19,7 +19,7 @@ import { realMemoryNote, realSizeProblem, type RealEntry } from './plan-detail'
 import { meshStats } from './mesh'
 import { movedStep, sizedStep } from './step-reshape'
 import { carriedSteps, leanRow, tiltedStep, tiltInput, tiltProblem, type Leaning } from './step-tilt'
-import { FORMS_MAX, partForms, shapedWith } from './part-form'
+import { FORMS_MAX, madeOn, partForms, shapedWith } from './part-form'
 import { bodyOf, sectionEdited, SHAPE_WORDS, stationRows } from './section-edit'
 import { withThinNote } from './section-width'
 import { onPlate, seatShift, seatWords, standingOn, supportArea, surfaceAt } from './section-follow'
@@ -238,6 +238,25 @@ export function movedPaint(p: PaintParams, world: [number, number, number], tran
   if (t.kind === 'seed') return { ...p, target: { ...t, point: [t.point[0] + world[0], t.point[1] + world[1], t.point[2] + world[2]] } }
   if (t.kind === 'direction' && t.pick && typeof t.pick === 'object') return { ...p, target: { ...t, pick: { nearest: [t.pick.nearest[0] + world[0], t.pick.nearest[1] + world[1], t.pick.nearest[2] + world[2]] } } }
   return p
+}
+
+/**
+ * Whether a paint step's target, by height or by the face under its point, misses the part as it was before a step
+ * added to it or cut it (`bare`): what it paints is then on what that step made.
+ */
+function paintMisses(p: PaintParams, bare: HistoryMesh, transform: Mat4): boolean {
+  const t = p.target
+  if (t.kind === 'height') {
+    const [from, to] = [Math.max(t.from ?? -Infinity, t.above ?? -Infinity), Math.min(t.to ?? Infinity, t.below ?? Infinity)]
+    const w = bakeMesh(bare, transform)
+    for (let k = 0; k + 2 < w.indices.length; k += 3) {
+      const z = [0, 1, 2].map((c) => w.positions[w.indices[k + c]! * 3 + 2]!)
+      if (Math.max(...z) > from + 1e-6 && Math.min(...z) < to - 1e-6) return false
+    }
+    return true
+  }
+  const at = t.kind === 'seed' ? t.point : t.kind === 'direction' && t.pick && typeof t.pick === 'object' ? t.pick.nearest : null
+  return !!at && (nearestTriangle(bare, transform, at)?.distance ?? Infinity) > SEED_FACE_MM
 }
 
 /**
@@ -669,7 +688,7 @@ export function designTools(designs: DesignHost, files: DesignFiles, opts: Desig
 
   const edit = defineTool({
     name: 'design.edit_step',
-    version: '1.11.3',
+    version: '1.11.4',
     source: 'command',
     permission: 'slice',
     description:
@@ -745,6 +764,18 @@ export function designTools(designs: DesignHost, files: DesignFiles, opts: Desig
       // the part's span along the axis a size or move works on, before the change, for the paint on it to follow
       const axisOf = i.size ? ({ x: 0, y: 1, z: 2 } as const)[i.size.axis] : 2
       const spanBefore = i.size ? partSpan(d, s.part, axisOf) : null
+      // paint laid on the part after this step that goes with it: all of it when this step made the part, and only what
+      // is on this step's own shape when it added to a part that stays (a knob on a painted tower)
+      const painted = new Set<number>()
+      if (i.move || i.size) {
+        const on = madeOn(d)
+        // after a split no step can be told to have made a part, so its number stands in
+        const own = (j: number): boolean => (on.has(j) ? on.get(j) === s : makesBody(s.params) && d.history.steps[j]!.part === s.part)
+        const laid = d.history.steps.flatMap((x, j) => (j > k && x.params.op === 'paint' && !x.suppressed && (own(j) || x.part === s.part) ? [{ j, p: x.params }] : []))
+        const joined = !makesBody(s.params) && laid.some(({ j }) => !own(j))
+        const bare = joined ? (await replayOn(designs, { ...d.history, steps: d.history.steps.slice(0, k) })).parts[s.part] : undefined
+        for (const { j, p } of laid) if (own(j) || (bare && paintMisses(p, bare, d.transform))) painted.add(j)
+      }
       if (i.section) {
         const follow = await sectionFollow(designs, d, k, clean)
         const rows = d.history.steps.map((_, j) => stepRow(d, j))
@@ -756,16 +787,15 @@ export function designTools(designs: DesignHost, files: DesignFiles, opts: Desig
         return p.operation === 'cut' || p.thicken || !p.profiles ? out : withThinNote(out, p.profiles, nozzleOr(opts.nozzleMm?.()))
       }
       await replayChange(designs, d, { ...d.history, steps: d.history.steps.map((x, j) => (j === k ? clean : (carried.find((c) => c.k === j)?.now ?? x))) })
-      // paint laid on the part after this step follows what it painted: a move shifts it, a size stretches it
-      const later = d.history.steps.map((x, j) => ({ x, j })).filter(({ x, j }) => j > k && x.part === s.part && x.params.op === 'paint' && !x.suppressed)
-      if (later.length && (i.move || i.size)) {
+      // the paint follows what it painted: a move shifts it, a size stretches it
+      if (painted.size) {
         const spanAfter = i.size ? partSpan(d, s.part, axisOf) : null
         const follow = (x: Step): Step => {
           if (x.params.op !== 'paint') return x
           if (i.move) return { ...x, params: movedPaint(x.params, i.move as [number, number, number], d.transform) }
           return spanBefore && spanAfter ? { ...x, params: stretchedPaint(x.params, axisOf, spanBefore, spanAfter) } : x
         }
-        const steps = d.history.steps.map((x, j) => (later.some((l) => l.j === j) ? follow(x) : x))
+        const steps = d.history.steps.map((x, j) => (painted.has(j) ? follow(x) : x))
         await replayChange(designs, d, { ...d.history, steps })
         said.push('the paint on it follows')
       }

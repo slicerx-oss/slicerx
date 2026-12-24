@@ -66,6 +66,13 @@ export function makers(d: Design, works?: (step: number, made: (Step | null)[]) 
   return at.parts.length === d.parts.length ? at.parts : none()
 }
 
+/** For each step on a part, by its index, the step that made that part, or null for a part of the history's base. */
+export function madeOn(d: Design): Map<number, Step | null> {
+  const out = new Map<number, Step | null>()
+  makers(d, (i, [on]) => out.set(i, on ?? null))
+  return out
+}
+
 /**
  * The steps that shape the parts step `step` (from 0) made, itself among them: every later step on those parts, and the
  * steps behind each part a boolean took into them. Moved together, they build the same part in another place.
