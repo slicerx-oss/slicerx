@@ -534,13 +534,17 @@ enum PauseRound {
 /// Decides one round from the state the hub last read. A reading that does not show the pause is
 /// only an answer once a reading has shown it: the watcher's read can start before the pause and
 /// land after it, and the printer can take a moment to report paused. A pause that has still not
-/// shown by the time the bed step is due never took, and is forgotten.
+/// shown by the time the bed step is due never took, and is forgotten. An offline reading says
+/// nothing about the pause: the round waits for the printer to come back.
 fn pause_round(
     rec: &mut crate::hub::AutoPaused,
     state: Option<sx_connect::PrinterState>,
     now_ms: u64,
     (bed_after, all_after): (Duration, Duration),
 ) -> PauseRound {
+    if state == Some(sx_connect::PrinterState::Offline) {
+        return PauseRound::Wait;
+    }
     let elapsed = Duration::from_millis(now_ms.saturating_sub(rec.at_ms));
     if state != Some(sx_connect::PrinterState::Paused) {
         return if rec.seen_paused || elapsed >= bed_after {
@@ -686,6 +690,27 @@ mod tests {
         assert_eq!(pause_round(&mut rec, printing, 1500, steps), PauseRound::Wait);
         assert_eq!(pause_round(&mut rec, None, 1550, steps), PauseRound::Wait);
         assert_eq!(pause_round(&mut rec, printing, 1600, steps), PauseRound::Forget);
+    }
+
+    #[test]
+    fn a_dropped_connection_does_not_answer_a_pause() {
+        let steps = (Duration::from_millis(600), Duration::from_millis(1500));
+        let mut rec = AutoPaused {
+            at_ms: 1000,
+            ..AutoPaused::default()
+        };
+        let paused = Some(PrinterState::Paused);
+        let offline = Some(PrinterState::Offline);
+        assert_eq!(pause_round(&mut rec, paused, 1200, steps), PauseRound::Wait);
+        assert_eq!(pause_round(&mut rec, offline, 1300, steps), PauseRound::Wait);
+        assert_eq!(pause_round(&mut rec, paused, 1700, steps), PauseRound::BedOff);
+        // Offline when a step is due: it waits for the printer to come back.
+        rec.bed_off = true;
+        assert_eq!(pause_round(&mut rec, offline, 2600, steps), PauseRound::Wait);
+        assert_eq!(pause_round(&mut rec, paused, 2700, steps), PauseRound::HeatersOff);
+        // Back and idle: someone ended the print.
+        let idle = Some(PrinterState::Idle);
+        assert_eq!(pause_round(&mut rec, idle, 2800, steps), PauseRound::Forget);
     }
 
     #[test]
