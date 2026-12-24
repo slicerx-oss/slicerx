@@ -108,6 +108,9 @@ export interface RelayConnection {
   close(): void
 }
 
+/** How a pipe hears that the socket under its relay closed. Kept by `connectRelay`; other relays have no socket to lose. */
+const dropsOf = new WeakMap<RelayConnection, (cb: () => void) => () => void>()
+
 /** A pipe over a relay: receives on `mine`, sends to `peer`. */
 export function relayPipe(relay: RelayConnection, mine: string, peer: string): Pipe {
   const closed = emitter<[]>()
@@ -116,18 +119,21 @@ export function relayPipe(relay: RelayConnection, mine: string, peer: string): P
   const unsub = relay.subscribe(mine, (body) => {
     if (open) frames.emit(body)
   })
+  const close = () => {
+    if (!open) return
+    open = false
+    unsub()
+    offDrop?.()
+    closed.emit()
+  }
+  const offDrop = dropsOf.get(relay)?.(close)
   return {
     send: (f) => {
       if (open) relay.send(peer, f)
     },
     onFrame: frames.on,
     onClose: closed.on,
-    close: () => {
-      if (!open) return
-      open = false
-      unsub()
-      closed.emit()
-    },
+    close,
   }
 }
 
@@ -147,6 +153,8 @@ export interface RelayClientOptions {
 export async function connectRelay(opts: RelayClientOptions): Promise<RelayConnection> {
   const ws = await openSocket(opts.socket, opts.url)
   const subs = new Map<string, Set<(body: string) => void>>()
+  const dropped = emitter<[]>()
+  ws.addEventListener('close', () => dropped.emit())
   const token = opts.token ? await opts.token() : null
   if (token) ws.send(JSON.stringify({ op: 'auth', token }))
   ws.addEventListener('message', (ev) => {
@@ -163,7 +171,7 @@ export async function connectRelay(opts: RelayClientOptions): Promise<RelayConne
       for (const cb of [...(subs.get(m['route']) ?? [])]) cb(m['body'])
     }
   })
-  return {
+  const relay: RelayConnection = {
     subscribe(route, onBody) {
       let set = subs.get(route)
       if (!set) {
@@ -187,4 +195,6 @@ export async function connectRelay(opts: RelayClientOptions): Promise<RelayConne
     },
     close: () => ws.close(),
   }
+  dropsOf.set(relay, dropped.on)
+  return relay
 }
