@@ -150,6 +150,22 @@ describe('the Design tree', () => {
     expect(menu.querySelector<HTMLButtonElement>('[data-testid="model-ctx-merge"]')!.disabled).toBe(true)
   })
 
+  it('keeps the keys of an open menu in the menu', () => {
+    set({ plate: [entry('o1', 'Pi enclosure', STEPS), entry('o2', 'Ball')], selection: 'o1', selectedIds: ['o1'] })
+    const el = render()
+    const press = (at: Element, init: KeyboardEventInit) => flushSync(() => at.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })))
+    press(el.querySelector('.dtree-name')!, { key: 'F10', shiftKey: true })
+    const menu = document.querySelector('[data-testid="model-ctx"]')!
+    const items = [...menu.querySelectorAll('.sx-menu-item:not(:disabled)')]
+    expect(document.activeElement).toBe(items[0])
+    press(document.activeElement!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[1])
+    press(document.activeElement!, { key: 'End' })
+    expect(document.activeElement).toBe(items.at(-1))
+    press(document.activeElement!, { key: 'd' })
+    expect(el.querySelector('[data-testid="model-tree-filter"]')).toBeNull()
+  })
+
   it('badges a broken step in red and a step with a note in orange, and shows lock and printable off', () => {
     const broken = [{ ...STEPS[0]!, broken: 'The sketch is gone.' }, { ...STEPS[1]!, note: 'Thin wall.' }, STEPS[2]!]
     set({ plate: [{ ...entry('o1', 'Pi enclosure', broken), locked: true, printable: false }], selection: 'o1', selectedIds: ['o1'] })

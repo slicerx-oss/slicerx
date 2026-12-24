@@ -7,7 +7,7 @@
 // It is a tree to the keyboard: one row is in the tab order, Up and Down move between rows, Right opens an object or
 // goes into it (on a step, to its More button), Left closes it or goes back to its object, and Home and End jump.
 import { Icon } from '@slicerx/ui'
-import { useContextMenu } from '@slicerx/ui/context-menu'
+import { inOwnTree, useContextMenu } from '@slicerx/ui/context-menu'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { SketchItem } from '@slicerx/cad-history'
 import { HistorySteps } from '../../cad/history/history-panel'
@@ -148,6 +148,8 @@ export function HistoryTree() {
         if (row) for (const el of e.currentTarget.querySelectorAll<HTMLElement>(ROW)) el.tabIndex = el === row ? 0 : -1
       }}
       onKeyDown={(e) => {
+        // A row's open menu is drawn outside the tree, but React sends its keys here too: they are the menu's own.
+        if (!inOwnTree(e)) return
         // Typing in the tree filters it; the field opens with the first character.
         if (startsFilter(e) && !(e.target instanceof HTMLInputElement)) {
           e.preventDefault()
