@@ -105,6 +105,13 @@ describe('preset bundles', () => {
     expect(p!.report.parent).toEqual({ name: '0.20mm Standard @Nobody 9000', found: false })
     expect(p!.report.defaulted).toBeGreaterThan(100)
   })
+
+  it('finds a maker filament preset with no printer in its name', async () => {
+    const [p] = await importPresetFiles([{ path: 'x.json', kind: 'filament', json: { name: 'My TPU', inherits: 'Generic TPU', filament_settings_id: ['My TPU'], nozzle_temperature: ['235'] } }])
+    expect(p!.report.parent).toEqual({ name: 'Generic TPU', found: true })
+    expect(p!.report.defaulted).toBe(0)
+    expect(p!.values).toMatchObject({ filament_type: ['TPU'], filament_max_volumetric_speed: [3.2], nozzle_temperature: [235] })
+  })
 })
 
 describe('untrusted bundles', () => {

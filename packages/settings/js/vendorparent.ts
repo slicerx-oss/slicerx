@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The SlicerX contributors
 // The maker profile an OrcaSlicer or Bambu Studio user preset inherits from, found by its name in the profiles SlicerX
 // ships: printers by their Orca machine profile name, process presets by the maker's quality preset name, filaments by
-// `<product> @<variant>` in the filament library. Used when a user preset comes in without its parents.
+// `<product> @<variant>` in the filament library, or by the product alone when the maker's preset names no variant. Used when a user preset comes in without its parents.
 import type { PrintConfig, SettingSection } from '@slicerx/contracts/settings'
 import machineJson from '@slicerx/profiles/machine.json'
 import speedsJson from '@slicerx/profiles/process-speeds.json'
@@ -67,10 +67,10 @@ export function printerForPresetName(name: string): string | undefined {
 }
 
 async function filamentParent(name: string): Promise<VendorParent | undefined> {
+  // A name without ` @` is the product's preset with no variant, such as Bambu Lab's `Generic TPU`.
   const at = name.lastIndexOf(' @')
-  if (at < 0) return undefined
-  const family = name.slice(0, at)
-  const variant = name.slice(at + 2)
+  const family = at < 0 ? name : name.slice(0, at)
+  const variant = at < 0 ? '' : name.slice(at + 2)
   for (const f of listFilamentFamilies()) {
     if (f.family !== family || !f.variants.includes(variant)) continue
     const file = await loadVendorFile(f.vendor)
