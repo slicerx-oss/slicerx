@@ -214,15 +214,12 @@ pub(crate) fn load_plate_objects_legacy(bytes: &[u8], name: &str) -> Result<Vec<
         .unwrap_or_default();
     let numbers = object_numbers(main.build.iter().map(|i| i.object));
     let ones = std::cell::LazyCell::new(|| saved_ones(bytes));
-    let mut placed: HashMap<u32, u32> = HashMap::new();
     for (item_no, item) in main.build.iter().enumerate() {
-        let instance = placed.entry(item.object).or_default();
         let plate = plate_of
-            .get(&(item.object, Some(*instance)))
+            .get(&(item.object, Some(item.instance)))
             .or_else(|| plate_of.get(&(item.object, None)))
             .copied()
             .unwrap_or(1);
-        *instance += 1;
         let mut parts = Vec::new();
         let mut volumes = Vec::new();
         let mut filaments = Vec::new();
@@ -1518,6 +1515,8 @@ struct Model {
 #[derive(Debug, Clone, Copy)]
 struct BuildItem {
     object: u32,
+    /// Its place among its object's items, from 0, counting the ones that do not print.
+    instance: u32,
     transform: ItemTransform,
 }
 
@@ -1530,6 +1529,7 @@ fn parse_model(xml: &[u8]) -> Parsed<Model> {
         ..Model::default()
     };
     let mut current: Option<(u32, Object)> = None;
+    let mut instances: HashMap<u32, u32> = HashMap::new();
     let id_of = |t: &Tag<'_>, key: &str, owner: u32| -> Parsed<u32> {
         let v = t.attr(key).unwrap_or("");
         v.trim()
@@ -1645,9 +1645,13 @@ fn parse_model(xml: &[u8]) -> Parsed<Model> {
             ("item", false) => {
                 let object = id_of(&t, "objectid", 0)?;
                 let printable = t.attr("printable").is_none_or(|v| v != "0");
+                let count = instances.entry(object).or_default();
+                let instance = *count;
+                *count += 1;
                 if printable {
                     model.build.push(BuildItem {
                         object,
+                        instance,
                         transform: parse_item_transform(t.attr("transform"), 0, model.build.len())?,
                     });
                 }
@@ -3374,6 +3378,45 @@ mod tests {
                     .collect();
                 assert_eq!(got, [(1, vec![want[0]]), (2, vec![want[1]])]);
             }
+        }
+    }
+
+    /// Copies of one object are build items of the same id, counted by `instance_id`, a copy that does not print too.
+    #[test]
+    fn copies_of_an_object_load_on_their_own_plates() {
+        let model = format!(
+            r#"<model unit="millimeter"><resources>{CUBE_OBJECT}</resources><build><item objectid="2" printable="0"/><item objectid="2" transform="1 0 0 0 1 0 0 0 1 128 128 0"/><item objectid="2" transform="1 0 0 0 1 0 0 0 1 435.2 128 0"/></build></model>"#
+        );
+        let copy = |n: u32| {
+            format!(
+                r#"<model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="{n}"/></model_instance>"#
+            )
+        };
+        let settings = format!(
+            r#"<config><plate><metadata key="plater_id" value="1"/>{}{}</plate><plate><metadata key="plater_id" value="2"/>{}</plate></config>"#,
+            copy(0),
+            copy(1),
+            copy(2)
+        );
+        let bytes = zip(&[
+            ("3D/3dmodel.model", model.as_bytes(), true),
+            ("Metadata/model_settings.config", settings.as_bytes(), false),
+        ]);
+        for (reader, plates) in [
+            ("geom", load_plate_objects(&bytes, "p.3mf").unwrap()),
+            ("legacy", load_plate_objects_legacy(&bytes, "p.3mf").unwrap()),
+        ] {
+            let at: Vec<(u32, Vec<f32>)> = plates
+                .into_iter()
+                .map(|(n, items)| {
+                    let xs = items
+                        .into_iter()
+                        .map(|m| m.placed().bounds().unwrap().0[0])
+                        .collect();
+                    (n, xs)
+                })
+                .collect();
+            assert_eq!(at, [(1, vec![128.0]), (2, vec![435.2])], "{reader}");
         }
     }
 

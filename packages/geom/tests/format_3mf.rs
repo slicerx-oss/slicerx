@@ -572,3 +572,40 @@ fn bambu_plates_keep_their_order_names_objects_and_pictures() {
         ]
     );
 }
+
+/// Copies of one object are build items of the same id, counted by `instance_id` in the plates that hold them.
+#[test]
+fn copies_of_an_object_are_each_on_their_own_plate() {
+    let build = r#"<item objectid="1" transform="1 0 0 0 1 0 0 0 1 128 128 0"/><item objectid="1" transform="1 0 0 0 1 0 0 0 1 435.2 128 0"/><item objectid="1"/>"#;
+    let on = |n: u32, instance: &str| {
+        format!(
+            r#"<plate><metadata key="plater_id" value="{n}"/><model_instance><metadata key="object_id" value="1"/>{instance}</model_instance></plate>"#
+        )
+    };
+    let plates = |first: &str, second: &str| -> Vec<Option<u32>> {
+        let cfg = format!("<config>{}{}</config>", on(1, first), on(2, second));
+        let p = read_3mf(&zip_of(&[
+            ("3D/3dmodel.model", model(BOX, build).as_bytes()),
+            ("Metadata/model_settings.config", cfg.as_bytes()),
+        ]))
+        .expect("reads");
+        p.objects.iter().map(|o| o.plate).collect()
+    };
+    // a copy no plate names is on the first plate with its object
+    assert_eq!(
+        plates(
+            r#"<metadata key="instance_id" value="0"/>"#,
+            r#"<metadata key="instance_id" value="1"/>"#
+        ),
+        [Some(1), Some(2), Some(1)]
+    );
+    assert_eq!(
+        plates(
+            r#"<metadata key="instance_id" value="1"/>"#,
+            r#"<metadata key="instance_id" value="0"/>"#
+        ),
+        [Some(2), Some(1), Some(1)]
+    );
+    // a file that does not number them
+    assert_eq!(plates("", ""), [Some(1), Some(1), Some(1)]);
+}

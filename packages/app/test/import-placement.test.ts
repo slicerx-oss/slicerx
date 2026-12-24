@@ -6,7 +6,10 @@
 // for, and plates after the first are read by the size of the bed the project was laid out on.
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Bed, Host, MeshHandle, MeshPart } from '@slicerx/contracts'
-import { readProject } from '../src/export/import3mf'
+import type { GeomProject } from '../src/export/geom-project'
+import { projectOf, readProject } from '../src/export/import3mf'
+import type { ScannedModel } from '../src/export/model-scan'
+import { scanProject } from '../src/export/project-scan'
 import { zip } from '../src/export/zip'
 import { NO_MARGINS } from '../src/plate/arrange'
 import { boxInBed } from '../src/plate/bed-shape'
@@ -90,6 +93,35 @@ describe('plates after the first', () => {
     const bytes = zip([{ name: '3D/3dmodel.model', data: main }, { name: 'Metadata/model_settings.config', data: cfg }, { name: 'Metadata/project_settings.config', data: JSON.stringify(BENCH) }])
     const p = await readProject(bytes, A1_MINI_BED)
     expect(centerOf(p.plates[1]!.objects[0]!)[0]).toBeCloseTo(100, 3)
+  })
+})
+
+describe('copies of one object on two plates', () => {
+  // Bambu Studio writes a copy as another build item of the same object, and names it on its plate by instance_id.
+  const items = ['128', '435.2'].map((x) => `<item objectid="2" transform="1 0 0 0 1 0 0 0 1 ${x} 128 0"/>`).join('')
+  const main = `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" ${NS}><resources>${cube('2', 20)}</resources><build>${items}</build></model>`
+  const cfg = `<?xml version="1.0" encoding="UTF-8"?><config><object id="2"><metadata key="name" value="A"/></object>${[0, 1].map((n) => `<plate><metadata key="plater_id" value="${n + 1}"/><model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="${n}"/></model_instance></plate>`).join('')}</config>`
+  const bytes = zip([{ name: '3D/3dmodel.model', data: main }, { name: 'Metadata/model_settings.config', data: cfg }, { name: 'Metadata/project_settings.config', data: JSON.stringify(BENCH) }])
+
+  it('open on the plate each is on', async () => {
+    const p = await readProject(bytes, A1_MINI_BED)
+    expect(p.plates.map((pl) => pl.objects.map((o) => Math.round(centerOf(o)[0])))).toEqual([[128], [128]])
+  })
+
+  it('open there as the geometry engine reads them too', async () => {
+    const scanned = await scanProject(bytes)
+    const part = scanned.models.get('3D/3dmodel.model') as ScannedModel
+    const mesh = part.objects.get('2')!.mesh!
+    const geom: GeomProject = {
+      layout: 'bambu', unitScale: 1, doctype: false, metadata: [], notes: [],
+      plates: [1, 2].map((id) => ({ id, name: '', objects: [2], settings: [] })),
+      objects: [128, 435.2].map((x, i) => ({
+        id: 2, name: 'A', transform: [1, 0, 0, 0, 1, 0, 0, 0, 1, x, 128, 0], printable: true, plate: i + 1, slot: null, settings: [], metadata: [],
+        parts: [{ id: 2, name: 'A', meshName: '', range: null, kind: 'normal', kindText: null, slot: null, settings: [], paint: null, transformed: false, positions: mesh.positions, indices: mesh.indices }],
+      })),
+    }
+    const p = await projectOf({ ...scanned, geom }, A1_MINI_BED)
+    expect(p.plates.map((pl) => pl.objects.map((o) => Math.round(centerOf(o)[0])))).toEqual([[128], [128]])
   })
 })
 
