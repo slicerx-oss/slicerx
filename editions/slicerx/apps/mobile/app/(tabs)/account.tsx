@@ -7,7 +7,7 @@ import { usePairedHosts } from '../../src/pair'
 import { usePocketHost } from '../../src/data/provider'
 import { useSession } from '../../src/data/queries'
 import { requestNotifyPermission } from '../../src/notify/notifier'
-import { set, usePocket } from '../../src/state/store'
+import { get, set, usePocket } from '../../src/state/store'
 import { AccountScreen } from '../../src/screens/account-screen'
 
 export default function AccountRoute() {
@@ -31,7 +31,11 @@ export default function AccountRoute() {
       notifications={notify}
       onNotificationsChange={(next) => {
         set({ notify: next })
-        if (Object.values(next).some(Boolean)) void requestNotifyPermission()
+        if (!Object.values(next).some(Boolean)) return
+        // The change above was registered before the person answered the dialog. Allowed now, it is registered again.
+        void requestNotifyPermission().then((p) => {
+          if (p === 'granted' && get().push.kind === 'unsupported') set((s) => ({ notify: { ...s.notify } }))
+        })
       }}
       haptics={haptics}
       onHapticsChange={(on) => set({ haptics: on })}
