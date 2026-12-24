@@ -255,6 +255,7 @@ pub fn corners(loops: &[Loop], corners: &[CornerRef], cut: CornerCut) -> Result<
         out[l] = Loop {
             start: Some(new_start),
             segments: segs,
+            construction: lp.construction,
             ..Loop::default()
         };
     }
@@ -384,6 +385,19 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert_eq!(err, "corners: corner 2 of loop 1 is straight");
+    }
+
+    #[test]
+    fn a_construction_loop_stays_construction() {
+        let inner = Loop {
+            construction: true,
+            ..square(30.0)
+        };
+        for cut in [CornerCut::Fillet(3.0), CornerCut::Chamfer(2.0, 3.0)] {
+            let r = corners(&[square(60.0), inner.clone()], &[at(1, 2)], cut).unwrap();
+            assert!(r.loops[1].construction, "{:?}", r.loops[1]);
+            assert!(!r.loops[0].construction);
+        }
     }
 
     #[test]
