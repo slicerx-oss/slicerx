@@ -36,6 +36,35 @@ describe('send sheet preflight', () => {
     })
   }
 
+  describe('with several filaments, each from its own slot', () => {
+    const ams = { ...info, vendor: 'Bambu Lab', model: 'P1S', plugin: 'bambu-lan', filamentSystem: 'ams' }
+    const check = (left: number[], slotMap: Record<number, string>, filamentG: number[]) => {
+      const slots = left.map((remainingG, k) => ({ id: `A${k + 1}`, material: 'PLA', remainingG }))
+      const printers = { list: async () => [ams], status: async () => ({ ...status, slots }), callTool: async () => { throw new Error('none') } } as unknown as PrinterHost
+      const plate = { id: 'r', layerCount: 10, layerTimeS: new Float32Array(10).fill(60), stats: { timeS: 600, filamentG } } as never
+      return sendWarnings({ data: new ArrayBuffer(0), printers, printerId: 'bay-1', result: plate, material: 'PLA', slots: Object.values(slotMap), slotMap })
+    }
+    const all = { 1: 'A1', 2: 'A2', 3: 'A3', 4: 'A4' }
+
+    it('says nothing when every slot covers its own color', async () => {
+      expect(await check([400, 400, 400, 400], all, [150, 150, 150, 150])).toEqual([])
+    })
+    it('names the slot that runs short, and no slot another color prints from as its backup', async () => {
+      const [w, ...more] = await check([400, 400, 20, 400], all, [150, 150, 150, 150])
+      expect(more).toEqual([])
+      expect(w?.text).toBe('A3 runs out before the print ends')
+      expect(w?.tip).toMatch(/^About 20 g left in A3; the print needs 150 g\./)
+    })
+    it('adds up the colors that share a slot', async () => {
+      const [w] = await check([200, 400], { 1: 'A1', 2: 'A1' }, [150, 150])
+      expect(w?.tip).toMatch(/^About 200 g left in A1; the print needs 300 g\./)
+    })
+    it('checks a print in one color against the slot it prints from', async () => {
+      const [w] = await check([900, 20], { 1: 'A2' }, [150])
+      expect(w?.tip).toMatch(/^About 20 g left in A2/)
+    })
+  })
+
   // 0.2 mm of filament per mm at 50 mm/s is about 24 mm3/s: past PLA's generic standard hotend figure, inside an H2D PLA profile's 25.
   const fast = () => new TextEncoder().encode([';FLAVOR:Marlin', 'M104 S220', 'M83', 'G1 Z0.2 F600', ...Array.from({ length: 40 }, (_, i) => `G1 X${10 + i} Y10 E0.2 F3000`)].join('\n')).buffer as ArrayBuffer
   it('trusts the filament profile the plate was sliced with for the flow limit', async () => {

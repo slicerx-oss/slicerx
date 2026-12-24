@@ -215,7 +215,7 @@ async function sendNow(host: Host, printer: PrinterInfo): Promise<void> {
   const mvs = config['filament_max_volumetric_speed']
   const caps = filaments.map((f) => Number(Array.isArray(mvs) ? mvs[f.index - 1] : mvs)).filter((v) => Number.isFinite(v) && v > 0)
   void import('../plate/lint')
-    .then(({ sendWarnings }) => sendWarnings({ data, printers: conn.printers, printerId: printer.id, result: s.result, slots: Object.values(auto), ...(types.length === 1 && types[0] ? { material: types[0] } : {}), ...(caps.length ? { maxFlowMm3s: Math.max(...caps) } : {}) }))
+    .then(({ sendWarnings }) => sendWarnings({ data, printers: conn.printers, printerId: printer.id, result: s.result, slots: Object.values(auto), slotMap: auto, ...(types.length === 1 && types[0] ? { material: types[0] } : {}), ...(caps.length ? { maxFlowMm3s: Math.max(...caps) } : {}) }))
     .then((lint) => {
       if (lint.length && check0) check0 = { ...check0, warnings: [...check0.warnings, ...lint] }
       if (lint.length) set((cur) => (cur.printSheet?.check ? { printSheet: { ...cur.printSheet, check: { ...cur.printSheet.check, warnings: [...cur.printSheet.check.warnings, ...lint] } } } : {}))

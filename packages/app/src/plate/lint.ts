@@ -59,6 +59,16 @@ export function spoolNotes(output: unknown): SheetNote[] {
   return [{ text: `${slot} runs out before the print ends`, tip: `${left}${layer}` }]
 }
 
+/** Grams each of the printer's slots gives the print, from the slot each filament (by its 1 based number) prints from. */
+function slotGrams(filamentG: readonly number[], slotMap: Readonly<Record<number, string>>): Map<string, number> {
+  const out = new Map<string, number>()
+  filamentG.forEach((g, k) => {
+    const slot = slotMap[k + 1]
+    if (slot && g > 0) out.set(slot, (out.get(slot) ?? 0) + g)
+  })
+  return out
+}
+
 /** Printer findings that matter for this print: only the slots it uses, and only the ones that can spoil it. */
 export function configNotes(output: unknown, usedSlots: readonly string[]): SheetNote[] {
   const findings = (Array.isArray(rec(output)['findings']) ? rec(output)['findings'] : []) as Rec[]
@@ -80,20 +90,30 @@ export function configNotes(output: unknown, usedSlots: readonly string[]): Shee
  * The send sheet's checks, run as plain functions: the G-code lint, the printer against what the knowledge base
  * knows about its model, and whether the loaded spool lasts for the sliced plate. Each comes back as one short
  * line, only when it matters, with the detail in a tooltip. Warnings only; a check that could not run adds nothing.
+ * With `slotMap` (filament number to slot id) each slot is checked for what it gives the print.
  */
-export async function sendWarnings(input: { data: ArrayBuffer; printers: PrinterHost; printerId: string; result: SliceResult; material?: string; slots?: readonly string[]; maxFlowMm3s?: number }): Promise<SheetNote[]> {
+export async function sendWarnings(input: { data: ArrayBuffer; printers: PrinterHost; printerId: string; result: SliceResult; material?: string; slots?: readonly string[]; slotMap?: Readonly<Record<number, string>>; maxFlowMm3s?: number }): Promise<SheetNote[]> {
   const { data, printers, printerId, result, material } = input
   const text = data.byteLength > 0 && data.byteLength <= MAX_BYTES ? new TextDecoder().decode(data) : undefined
-  const { preflight } = await import('@slicerx/pilot/functions')
+  const { preflight, runAppFunction } = await import('@slicerx/pilot/functions')
   const shared: NonNullable<import('@slicerx/pilot/functions').FunctionEnv['shared']> = { slices: new Map(), machineRates: new Map() }
   shared.slices.set(1, { plate: 1, result, data })
   const r = await preflight({ printerId, plate: 1, ...(text !== undefined && (text.startsWith(';') || /^[GMT]\d/m.test(text.slice(0, 4096))) ? { gcode: text } : {}), ...(material ? { material } : {}), ...(input.maxFlowMm3s !== undefined ? { maxFlowMm3s: input.maxFlowMm3s } : {}) }, { host: { printers }, shared })
   const out: SheetNote[] = []
   if (result.stats.timeS >= OVERNIGHT_S) out.push(...(await overnightWarnings({ printers, printerId, shared, material })))
+  const perSlot = slotGrams(result.stats.filamentG ?? [], input.slotMap ?? {})
+  for (const [slot, gramsNeeded] of perSlot) {
+    // One slot prints the whole plate, so its slice can name the layer to swap at.
+    const need = perSlot.size === 1 ? { plate: 1 } : { gramsNeeded }
+    const fit = await runAppFunction('spool_fit', { printerId, slot, ...need }, { host: { printers }, shared })
+    // A slot another filament prints from is no backup for this one.
+    const backups = (Array.isArray(rec(fit.output)['backups']) ? (rec(fit.output)['backups'] as unknown[]) : []).filter((b) => !perSlot.has(String(rec(b)['slot'])))
+    if (fit.ok) out.push(...spoolNotes({ ...rec(fit.output), backups }))
+  }
   for (const c of r.checks) {
     if (!c.result.ok) continue
     if (c.name === 'gcode_inspect') out.push(...gcodeNotes(c.result.output))
-    else if (c.name === 'spool_fit') out.push(...spoolNotes(c.result.output))
+    else if (c.name === 'spool_fit') out.push(...(perSlot.size ? [] : spoolNotes(c.result.output)))
     else out.push(...configNotes(c.result.output, input.slots ?? []))
   }
   const seen = new Set<string>()
