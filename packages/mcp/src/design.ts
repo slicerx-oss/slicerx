@@ -404,6 +404,9 @@ export async function readDesignFile(engine: EngineCall, buf: Buffer, label: str
   return { designs, notes }
 }
 
+/** A name as a file name: letters and digits of any script, with a hyphen for what a path may not hold. */
+const fileStem = (s: string): string => [...s.normalize('NFC').replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '')].slice(0, 60).join('') || 'design'
+
 /** The server's files for the design tools: models from paths, URLs and samples, 3MF files in the output folder. */
 export function designFiles(policy: PathPolicy, engine: EngineCall): DesignFiles {
   return {
@@ -416,7 +419,7 @@ export function designFiles(policy: PathPolicy, engine: EngineCall): DesignFiles
     async save(d, fileName) {
       const dir = join(policy.outDir, 'designs')
       mkdirSync(dir, { recursive: true })
-      const base = slug((fileName ?? d.name).replace(/\.3mf$/i, ''))
+      const base = fileStem((fileName ?? d.name).replace(/\.3mf$/i, ''))
       const path = join(dir, `${base}.3mf`)
       const bytes = design3mf(d)
       writeFileSync(path, bytes)
