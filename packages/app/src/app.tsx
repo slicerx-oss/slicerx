@@ -21,7 +21,7 @@ import { inTextField, matchShortcut } from './lib/keys'
 import { lookCommandFor, onControl } from './controls/global-keys'
 import { LazySlot, WorkspaceBoundary } from './shell/boundary'
 import { CommandBarSlot } from './shell/command-bar-slot'
-import { commandBarMayOpen } from './shell/command-draft'
+import { commandBarMayOpen, modalShowing } from './shell/command-draft'
 import { ASSISTANT_NAME } from '@slicerx/pilot/name'
 import { bridgeConnector } from './link/connector'
 import { Status, ToastBridge } from './shell/overlays'
@@ -481,7 +481,8 @@ function runShortcut(id: string): void {
   })
 }
 
-function useGlobalKeys(order: readonly string[]): void {
+/** The app's shortcuts, wherever the focus is. Exported for its test. */
+export function useGlobalKeys(order: readonly string[]): void {
   const key = order.join(',')
   const choice = useLookChoice()
   const choiceRef = useRef(choice)
@@ -499,7 +500,7 @@ function useGlobalKeys(order: readonly string[]): void {
       }
       const s = get()
       if (s.setup) return
-      if (s.commandOpen || s.approval || s.aboutOpen || s.settingsOpen || s.shortcutsOpen) return
+      if (s.commandOpen || s.approval || s.aboutOpen || s.settingsOpen || s.shortcutsOpen || modalShowing()) return
       for (let i = 0; i < ids.length && i < 9; i++) {
         if (matchShortcut(e, `Mod+${i + 1}`)) {
           e.preventDefault()

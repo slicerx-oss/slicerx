@@ -9,6 +9,7 @@ import { runCommand } from '../commands/registry'
 import { inTextField, matchShortcut } from '../lib/keys'
 import { modelMode, toggleModelMode } from '../state/model-mode'
 import { get, set, toast } from '../state/store'
+import { modalShowing } from '../shell/command-draft'
 import { toggleEdge } from '../shell/edge-keys'
 import { onControl } from '../controls/global-keys'
 import { layerCountNow, stepLayer } from '../workspaces/preview/layer-step'
@@ -136,7 +137,7 @@ export function bindPlateKeys(choice: () => LookAndFeelChoice, extra: { dropToBe
     // An open menu (the view's ring among them) keeps its own keys: Esc closes it before it clears any pick.
     if (e.target instanceof Element && e.target.closest('[role="menu"]')) return
     const s = get()
-    if (s.setup || s.commandOpen || s.approval || s.aboutOpen || s.shortcutsOpen || s.settingsOpen) return
+    if (s.setup || s.commandOpen || s.approval || s.aboutOpen || s.shortcutsOpen || s.settingsOpen || modalShowing()) return
     if (s.workspace !== 'prepare') return
     // While sketching, a typed number opens the size field at the cursor, L, R and C pick the sketch's line,
     // rectangle and circle and X toggles construction, as in Fusion; the view and tool keys (1 is top, R rotates) step aside.
@@ -199,7 +200,7 @@ export function bindPlateKeys(choice: () => LookAndFeelChoice, extra: { dropToBe
   const onPaste = (e: ClipboardEvent) => {
     if (inTextField(e as unknown as KeyboardEvent)) return
     const s = get()
-    if (s.setup || s.commandOpen || s.approval || s.aboutOpen || s.shortcutsOpen || s.settingsOpen) return
+    if (s.setup || s.commandOpen || s.approval || s.aboutOpen || s.shortcutsOpen || s.settingsOpen || modalShowing()) return
     if (s.workspace !== 'prepare') return
     e.preventDefault()
     if (extra.onPaste) extra.onPaste(e)

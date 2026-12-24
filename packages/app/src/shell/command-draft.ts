@@ -62,11 +62,18 @@ export function commandPlaceholder(): string {
 }
 
 /**
+ * Whether a modal dialog is up, so nothing behind it may take a key. The projects dialog (the restore offer among them)
+ * counts from the moment it is asked for: its code downloads first, so for a moment it is wanted but not yet open.
+ */
+export function modalShowing(doc: Document = document): boolean {
+  return get().projectsDialog !== null || doc.querySelector('dialog[open]') !== null
+}
+
+/**
  * Whether the bar may open now. A modal dialog sits in the top layer over the bar and keeps everything behind it inert, so
  * a bar opened under one would be unseen and could not take the focus; the key does nothing until the dialog has gone.
- * The projects dialog (the restore offer among them) counts from the moment it is asked for: its code downloads first, so
- * for a moment it is wanted but not yet open, and a bar opened in that moment would lose the focus to it when it shows.
+ * A bar opened while the projects dialog is still on its way would lose the focus to it when it shows.
  */
 export function commandBarMayOpen(doc: Document = document): boolean {
-  return get().projectsDialog === null && doc.querySelector('dialog[open]') === null
+  return !modalShowing(doc)
 }
