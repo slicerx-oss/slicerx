@@ -3979,6 +3979,7 @@ impl SliceSession {
             return Ok(());
         }
         let fam = Families::new(config);
+        self.plan_shapes(config, fam);
         let Some(regions) = self.whole_regions_until(fam, &Micros::default(), None, stop) else {
             return Err(Error::Cancelled);
         };
@@ -4899,6 +4900,7 @@ impl SliceSession {
         }
         let independent = own;
         let n = self.plan.count();
+        self.plan_shapes(config, Families::new(config));
         let input = self.support_input(config);
         // Over a raft the object's layers are lifted by the raft and its gap, and support stands on
         // the raft (as OrcaSlicer plans a raft).
@@ -6470,6 +6472,17 @@ impl SliceSession {
                 Some(adds)
             })
             .as_ref()
+    }
+
+    /// The plans that reshape the layers (interlocking beams, `make_overhang_printable`, `hole_to_polyhole`), in the
+    /// order a slice works them out. A plan of the session's build that cuts every layer needs them first: the slice
+    /// takes those layers over ([`Self::whole_regions`]).
+    fn plan_shapes(&self, config: &PrintConfig, fam: Families) {
+        let fam0 = Families::new(&config.for_first_layer());
+        let micros = Micros::default();
+        self.interlocked(fam, fam, &micros);
+        self.conical(fam, fam0, &micros, config);
+        self.polyholes(fam, fam0, &micros, config);
     }
 
     fn interlocked(

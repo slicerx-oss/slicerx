@@ -820,6 +820,75 @@ fn hole_to_polyhole_turns_a_round_hole_into_a_polygon_sized_for_the_nozzle() {
     assert_ne!(a, pts);
 }
 
+/// Supports on layers of their own height and a second filament cut every layer while the session is built. The
+/// layers cut then have their polyholes and the cones of `make_overhang_printable`, as the ones a slice cuts.
+#[test]
+fn polyholes_and_printable_overhangs_print_with_supports_and_with_a_second_filament() {
+    let run = |parts: Vec<api::MeshPart>, config: Value| -> String {
+        let mesh = Arc::new(Mesh {
+            name: "part".into(),
+            parts,
+            ..Mesh::default()
+        });
+        let mut cfg = json!({"brim_width": 0, "skirt_loops": 0, "seam_gap": 0, "enable_prime_tower": false});
+        cfg.as_object_mut()
+            .unwrap()
+            .extend(config.as_object().unwrap().clone());
+        let req: SliceRequest = serde_json::from_value(json!({
+            "plate": {"objects": [{"mesh": "h", "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 100,100,0,1]}]},
+            "config": cfg,
+        }))
+        .unwrap();
+        let r = common::run_request(&req, &move |_: &str| Ok(mesh.clone())).unwrap();
+        assert_valid(&r);
+        text(&r)
+    };
+    let second = |x: f32| api::MeshPart {
+        slot: 2,
+        ..cuboid([x, x + 10.0], [0.0, 10.0], [0.0, 6.0], "second")
+    };
+    let holed = || {
+        vec![
+            cuboid([0.0, 30.0], [0.0, 30.0], [0.0, 6.0], "block"),
+            round_prism(15.0, 15.0, 3.0, 48, [-1.0, 7.0], true),
+        ]
+    };
+    // Outer wall moves of the fifth layer that end within 5 mm of the hole's middle along x: the block's own outer
+    // wall has its corners 15 mm away.
+    let hole = |g: &str| {
+        features_by_layer(g)
+            .iter()
+            .filter(|m| m.1 == "Outer wall" && (m.0 - 1.0).abs() < 1e-6 && (m.2 - 115.0).abs() < 5.0)
+            .count()
+    };
+    let poly = json!({"hole_to_polyhole": true, "hole_to_polyhole_twisted": false});
+    let mut supported = poly.clone();
+    supported["enable_support"] = json!(true);
+    supported["support_type"] = json!("normal(auto)");
+    let mut two = holed();
+    two.push(second(40.0));
+    // A 3 mm radius at a 0.4 mm nozzle is a 12 sided polygon.
+    let mut lost = Vec::new();
+    for (what, n) in [
+        ("alone", hole(&run(holed(), poly.clone()))),
+        ("with supports", hole(&run(holed(), supported))),
+        ("with a second filament", hole(&run(two, poly))),
+    ] {
+        if !(11..=14).contains(&n) {
+            lost.push(format!("{what}: the hole prints in {n} moves"));
+        }
+    }
+    // The cone under the table's slab leaves nothing to bridge.
+    let mut two = table().parts;
+    two.push(second(60.0));
+    let cone = json!({"make_overhang_printable": true});
+    assert!(run(two.clone(), json!({})).contains(";TYPE:Bridge"));
+    if run(two, cone).contains(";TYPE:Bridge") {
+        lost.push("with a second filament: no cone under the slab".to_owned());
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
 #[test]
 fn bridge_density_and_line_width_set_the_strands_of_a_bridge() {
     let (base_moves, base_e) = table_bridge(json!({}));
