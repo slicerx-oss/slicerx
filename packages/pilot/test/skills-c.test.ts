@@ -220,6 +220,11 @@ describe.skipIf(!geom)('tools with geometry', () => {
     expect(out.output).toMatchObject({ holesCut: true, watertight: true })
     expect(out.summary).toMatch(/1 hole/)
   })
+  it('text_to_part cuts a countersunk hole', async () => {
+    const t = toolsWith(null, true)
+    const out = await t.run('text_to_part', { name: 'Plate', solids: [{ type: 'plate', sizeMm: [40, 20, 5] }], holes: [{ diameterMm: 4, atMm: [10, 10, 0], countersinkMm: 8 }] })
+    expect(out.output).toMatchObject({ holesCut: true, watertight: true, holes: [{ cut: true, countersinkMm: 8 }] })
+  })
   it('cut goes by the object as it was turned, and the parts stay turned', async () => {
     const post = primMesh(primitives([{ type: 'box', sizeMm: [200, 40, 40] }]), 'post')
     const t = toolsWith([post], true)

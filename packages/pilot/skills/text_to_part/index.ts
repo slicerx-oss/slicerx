@@ -23,6 +23,8 @@ export async function unitedBody(ctx: ToolContext, solids: GeomSolid[], holes: G
   if (first === undefined) return null
   let body: Record<string, unknown> | null = rest.length ? await geomTry(ctx, 'boolean', { op: 'union', a: [first], b: rest }) : { mesh: first, shells: 1 }
   if (!body) return null
+  // A countersink is no solid `build` can mesh, only one `subtract` cuts.
+  if (holes.some((h) => h.type === 'countersink')) return geomTry(ctx, 'subtract', { mesh: body['mesh'], solids: holes })
   if (holes.length) body = await geomTry(ctx, 'boolean', { op: 'difference', a: [body['mesh']], b: await Promise.all(holes.map(mesh)) })
   return body
 }
