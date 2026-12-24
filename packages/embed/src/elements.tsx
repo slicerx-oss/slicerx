@@ -100,12 +100,13 @@ export function toolsAttr(value: string | null): boolean | EmbedAction[] {
 }
 
 function shadow(host: HTMLElement): { root: Root; mount: HTMLElement } {
-  const sr = host.attachShadow({ mode: 'open' })
+  // a moved or re-added element has its shadow root already, and a host takes only one
+  const sr = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
   const style = document.createElement('style')
   style.textContent = `${EMBED_CSS}\n:host { display: block; }\n.sx-theme-scope, .sxe-viewport { height: 100%; }`
   const mount = document.createElement('div')
   mount.style.height = '100%'
-  sr.append(style, mount)
+  sr.replaceChildren(style, mount)
   return { root: createRoot(mount), mount }
 }
 
