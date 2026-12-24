@@ -575,6 +575,8 @@ export function printerTools(shared: ToolShared): PilotTool<never>[] {
         if (out) return out
         throw e
       }
+      // The upload is a wait: a run stopped meanwhile does not start the print.
+      if (ctx.signal.aborted) return { ok: false, summary: 'Run canceled.' }
       ctx.progress('starting', 0.8)
       try {
         await ctx.host.printers.start(remote, opts, ctx.token)

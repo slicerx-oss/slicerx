@@ -129,6 +129,27 @@ describe('printer.queue and the print run', () => {
     expect(job?.state).toBeTruthy()
   })
 
+  it('a run stopped while the file uploads never starts the print', async () => {
+    const host = plateHost()
+    const env = createEvalEnv({ client: createScriptedClient([...SLICED, QUEUE, { text: 'done' }]), machine: MACHINE, objects: [CLIP], printRun: host })
+    const stop = new AbortController()
+    const printers = env.options.host.printers
+    const upload = printers.upload
+    printers.upload = async (...a) => {
+      const remote = await upload(...a)
+      stop.abort()
+      return remote
+    }
+    const events: PilotEvent[] = []
+    for await (const ev of env.pilot.run('t', 'print it', { context: { machine: MACHINE }, signal: stop.signal })) {
+      events.push(ev)
+      if (ev.type === 'approval_request') await env.pilot.resolveApproval(ev.request.id, { kind: 'approve', bedClear: true })
+    }
+    expect(env.audit.sideEffects.map((e) => e.method)).toEqual(['upload'])
+    expect(env.pilot.printRun!('t')?.job).toBeNull()
+    expect(events.at(-1)).toMatchObject({ type: 'done', stopReason: 'canceled' })
+  })
+
   it('a card that is not approved takes the send record back', async () => {
     const denied = await drive([...SLICED, QUEUE, { text: 'done' }], { answer: 'deny' })
     expect(denied.cards[0]?.sendAtCard).not.toBeNull()
