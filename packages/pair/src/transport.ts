@@ -108,10 +108,15 @@ export interface RelayConnection {
   close(): void
 }
 
-/** How a pipe hears that the socket under its relay closed. Kept by `connectRelay`; other relays have no socket to lose. */
-const dropsOf = new WeakMap<RelayConnection, (cb: () => void) => () => void>()
+/** How to hear that a relay's own socket closed, for the connections `connectRelay` opened. */
+const relayCloses = new WeakMap<RelayConnection, (cb: () => void) => () => void>()
 
-/** A pipe over a relay: receives on `mine`, sends to `peer`. */
+/** Calls `cb` when the relay's own socket closes. A relay that `connectRelay` did not open never calls it. */
+export function onRelayClose(relay: RelayConnection, cb: () => void): () => void {
+  return relayCloses.get(relay)?.(cb) ?? (() => {})
+}
+
+/** A pipe over a relay: receives on `mine`, sends to `peer`. It closes with the relay's own socket. */
 export function relayPipe(relay: RelayConnection, mine: string, peer: string): Pipe {
   const closed = emitter<[]>()
   const frames = emitter<[string]>()
@@ -123,10 +128,10 @@ export function relayPipe(relay: RelayConnection, mine: string, peer: string): P
     if (!open) return
     open = false
     unsub()
-    offDrop?.()
+    offRelay()
     closed.emit()
   }
-  const offDrop = dropsOf.get(relay)?.(close)
+  const offRelay = onRelayClose(relay, close)
   return {
     send: (f) => {
       if (open) relay.send(peer, f)
@@ -152,9 +157,9 @@ export interface RelayClientOptions {
  */
 export async function connectRelay(opts: RelayClientOptions): Promise<RelayConnection> {
   const ws = await openSocket(opts.socket, opts.url)
+  const closed = emitter<[]>()
+  ws.addEventListener('close', () => closed.emit())
   const subs = new Map<string, Set<(body: string) => void>>()
-  const dropped = emitter<[]>()
-  ws.addEventListener('close', () => dropped.emit())
   const token = opts.token ? await opts.token() : null
   if (token) ws.send(JSON.stringify({ op: 'auth', token }))
   ws.addEventListener('message', (ev) => {
@@ -195,6 +200,6 @@ export async function connectRelay(opts: RelayClientOptions): Promise<RelayConne
     },
     close: () => ws.close(),
   }
-  dropsOf.set(relay, dropped.on)
+  relayCloses.set(relay, closed.on)
   return relay
 }

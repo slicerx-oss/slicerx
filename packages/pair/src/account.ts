@@ -15,7 +15,7 @@ import {
 } from './handshake'
 import { accountJoinRoute, accountRoutes, OFFER_TTL_MS } from './offer'
 import { HelloFrame, parseFrame, type DevicePlatform, type FrameOf } from './schema'
-import { relayPipe, type Pipe, type RelayConnection } from './transport'
+import { onRelayClose, relayPipe, type Pipe, type RelayConnection } from './transport'
 
 /** A pipe for the new device: hello to the join route, then the rest to whichever reviewer answered first. */
 export function accountJoinPipe(relay: RelayConnection, accountId: string, offerId: Uint8Array): Pipe {
@@ -37,6 +37,14 @@ export function accountJoinPipe(relay: RelayConnection, accountId: string, offer
     }
     for (const cb of [...frames]) cb(body)
   })
+  const close = () => {
+    if (!open) return
+    open = false
+    unsub()
+    offRelay()
+    for (const cb of [...closers]) cb()
+  }
+  const offRelay = onRelayClose(relay, close)
   return {
     send: (f) => {
       if (open) relay.send(target, f)
@@ -49,12 +57,7 @@ export function accountJoinPipe(relay: RelayConnection, accountId: string, offer
       closers.add(cb)
       return () => closers.delete(cb)
     },
-    close: () => {
-      if (!open) return
-      open = false
-      unsub()
-      for (const cb of [...closers]) cb()
-    },
+    close,
   }
 }
 

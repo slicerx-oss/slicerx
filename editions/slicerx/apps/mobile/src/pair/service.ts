@@ -123,18 +123,19 @@ async function createService(pocket: PocketHost): Promise<PairService> {
   const openRelay = (url: string): Promise<RelayConnection> => {
     let r = relays.get(url)
     if (!r) {
-      // A failed or dropped connection is opened again on the next call.
+      // A connection that failed, or whose socket closed, is opened again on the next call.
       const forget = () => {
-        if (relays.get(url) === r) relays.delete(url)
+        if (relays.get(url) === opened) relays.delete(url)
       }
       const socket = (u: string) => {
         const ws = new WebSocket(u)
         ws.addEventListener('close', forget)
         return ws
       }
-      r = connectRelay({ url, socket, token: relayToken })
-      r.catch(forget)
-      relays.set(url, r)
+      const opened = connectRelay({ url, socket, token: relayToken })
+      opened.catch(forget)
+      relays.set(url, opened)
+      r = opened
     }
     return r
   }

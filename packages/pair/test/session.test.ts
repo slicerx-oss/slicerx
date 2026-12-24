@@ -6,8 +6,8 @@ import { pairingRoutes } from '../src/offer'
 import type { FrameOf } from '../src/schema'
 import { dhKeyPair } from '../src/crypto'
 import { acceptSession, createChannel, openSession, SESSION_VERSION, verifyInit } from '../src/session'
-import { memoryPipePair, type SocketLike } from '../src/transport'
-import { flush, pairByLink, testEnv, world } from './helpers'
+import { connectRelay, memoryPipePair, type SocketLike } from '../src/transport'
+import { flush, pairByLink, RELAY, testEnv, world, type World } from './helpers'
 
 describe('sessions', () => {
   it('connects over the LAN first and reads printers', async () => {
@@ -154,6 +154,44 @@ describe('sessions', () => {
   })
 })
 
+/** WebSockets to the world's memory relay, speaking the relay's own frames, that a test can drop as a lost network does. */
+function relaySockets(w: World) {
+  const opened: { drop(): void }[] = []
+  const socket = (): SocketLike => {
+    const relay = w.relay.connect()
+    const listeners = new Map<string, Set<(ev: { data: unknown }) => void>>()
+    const fire = (type: string, data?: unknown) => {
+      for (const cb of [...(listeners.get(type) ?? [])]) cb({ data })
+    }
+    const offs = new Map<string, () => void>()
+    let state = 0
+    const drop = () => {
+      state = 3
+      relay.close()
+      fire('close')
+    }
+    opened.push({ drop })
+    setTimeout(() => {
+      state = 1
+      fire('open')
+    }, 0)
+    return {
+      get readyState() {
+        return state
+      },
+      send(text) {
+        const m = JSON.parse(text) as { op: string; route: string; to: string; body: string }
+        if (m.op === 'sub') offs.set(m.route, relay.subscribe(m.route, (body) => fire('message', JSON.stringify({ op: 'msg', route: m.route, body }))))
+        if (m.op === 'unsub') offs.get(m.route)?.()
+        if (m.op === 'send') relay.send(m.to, m.body)
+      },
+      close: drop,
+      addEventListener: (type: string, cb: (ev: { data: unknown }) => void) => void listeners.set(type, (listeners.get(type) ?? new Set()).add(cb)),
+    }
+  }
+  return { opened, socket }
+}
+
 describe('a dropped connection', () => {
   it('tells the phone when the socket to the computer closes, ends a waiting slice, and lets it unpair', async () => {
     const w = await world({ services: { slicer: { slice: () => new Promise<never>(() => {}) } } })
@@ -183,6 +221,46 @@ describe('a dropped connection', () => {
     expect(await phone.client.unpair(id)).toEqual({ removedOnHost: true })
     await flush()
     expect(await w.host.devices()).toEqual([])
+  })
+
+  it('on the LAN ends the session: the phone hears it and later calls fail at once', async () => {
+    const w = await world()
+    const sockets: SocketLike[] = []
+    const phone = w.phone('Pocket', {
+      socket: (url) => {
+        const ws = w.lan(url)
+        sockets.push(ws)
+        return ws
+      },
+    })
+    await pairByLink(w, phone)
+    const [host] = await phone.client.hosts()
+    const conn = await phone.client.connect(host?.pairingId ?? '')
+    expect(conn.via).toBe('lan')
+    let closed = 0
+    conn.onClose(() => closed++)
+    sockets.at(-1)?.close()
+    await flush()
+    expect(closed).toBe(1)
+    await expect(conn.printers()).rejects.toMatchObject({ code: 'closed' })
+  })
+
+  it("through the relay ends the session too, when the relay's own socket closes", async () => {
+    const w = await world()
+    const { opened, socket } = relaySockets(w)
+    const phone = w.phone('Pocket', { lan: false, openRelay: () => connectRelay({ url: RELAY, socket }) })
+    await pairByLink(w, phone)
+    const [host] = await phone.client.hosts()
+    const conn = await phone.client.connect(host?.pairingId ?? '')
+    expect(conn.via).toBe('relay')
+    expect((await conn.printers()).length).toBeGreaterThan(0)
+    let closed = 0
+    conn.onClose(() => closed++)
+    const waiting = conn.printers().catch((e: unknown) => e)
+    opened.at(-1)?.drop()
+    await flush()
+    expect(closed).toBe(1)
+    expect(await waiting).toMatchObject({ code: 'closed' })
   })
 })
 
