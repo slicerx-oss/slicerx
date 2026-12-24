@@ -1802,7 +1802,9 @@ pub(crate) fn settle_cooling(
                 l.index
             );
             // A tool change before the layer's first extrusion counts as well, from where it starts.
-            let beyond = crate::cooling::layer_time_from(&chunk.bytes, start, chunk.change_at) - planned;
+            let beyond =
+                crate::cooling::written_time(&chunk.bytes, absolute_e_mode(c), start, chunk.change_at)
+                    - planned;
             let relaid = crate::paths::recool(l, c, &fc, beyond);
             #[allow(clippy::cast_possible_truncation, reason = "layer times are small")]
             let (planned, beyond) = (planned as f32, beyond as f32);
@@ -1891,7 +1893,8 @@ fn written_beyond(l: &LayerPaths, view: &SliceOutput, config: &PrintConfig) -> O
         return None;
     }
     Some(Beyond::Secs(
-        crate::cooling::layer_time_from(&chunk.bytes, chunk.start, chunk.change_at) - planned,
+        crate::cooling::written_time(&chunk.bytes, absolute_e_mode(c), chunk.start, chunk.change_at)
+            - planned,
     ))
 }
 
@@ -4312,6 +4315,11 @@ fn emit_layer(
         chunk.bytes = crate::equalizer::apply(&chunk.bytes, p);
     }
     if absolute_e_mode(c) {
+        // The lines before the tool change get longer or shorter, so its place moves with them.
+        chunk.change_at = chunk
+            .change_at
+            .and_then(|at| chunk.bytes.get(..at))
+            .map(|before| absolute_e(before, e_reset_line(flavor)).len());
         chunk.bytes = absolute_e(&chunk.bytes, e_reset_line(flavor));
     }
     if crate::firmware::truthy(c, "gcode_comments") {
@@ -6757,6 +6765,15 @@ mod tests {
         assert_eq!(parse_e("0.0000051"), Some(1));
         assert_eq!(parse_e("-1.999996"), Some(-200_000));
         assert_eq!(parse_e("2.5"), Some(250_000));
+    }
+
+    #[test]
+    fn the_lines_before_a_tool_change_rewrite_the_same_on_their_own() {
+        // The place of the change in the rewritten layer is the length of what comes before it.
+        let g = b"G1 E-0.8 F1800\nG91\nG1 Z0.4 E0.2\nG90\nG1 E0.8\nT1\nG1 X1 Y1 E0.5\n";
+        let at = g.windows(3).position(|w| w == b"T1\n").unwrap();
+        let place = absolute_e(&g[..at], b"G92 E0\n").len();
+        assert!(absolute_e(g, b"G92 E0\n")[place..].starts_with(b"T1\n"));
     }
 
     #[test]

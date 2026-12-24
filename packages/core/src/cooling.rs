@@ -17,20 +17,32 @@ pub(crate) fn layer_time(text: &[u8]) -> f64 {
     layer_time_from(text, None, None)
 }
 
-/// Seconds the cooling buffer gives the layer whose G-code is `text`. `start` (X, Y and Z, mm) is where the
+/// [`written_time`] of a layer with relative extruder distances.
+#[cfg(test)]
+pub(crate) fn layer_time_from(text: &[u8], start: Option<[f64; 3]>, begin: Option<usize>) -> f64 {
+    written_time(text, false, start, begin)
+}
+
+/// Seconds the cooling buffer gives the layer whose G-code is `text`, written with absolute extruder distances when
+/// `absolute_e` (the mode line is in the file's start, not in the layer). `start` (X, Y and Z, mm) is where the
 /// writer has the nozzle when the layer begins, when it knows: a layer that goes on from where the layer below
 /// ended (a spiral vase layer, or a loop that starts on the last one's end) writes no move to its start, and
 /// without it the first extrusion of such a layer would run from the origin. The time counts from the first
 /// extrusion, or from byte `begin` of `text` when that comes first (a tool change ahead of the first extrusion: the
 /// change, its purge and the travel after it are part of the layer).
-pub(crate) fn layer_time_from(text: &[u8], start: Option<[f64; 3]>, begin: Option<usize>) -> f64 {
+pub(crate) fn written_time(
+    text: &[u8],
+    absolute_e: bool,
+    start: Option<[f64; 3]>,
+    begin: Option<usize>,
+) -> f64 {
     let mut at = [0.0f64; 4];
     if let Some([x, y, z]) = start {
         at = [x, y, z, 0.0];
     }
     let mut feed = 0.0;
     let mut relative = false;
-    let mut relative_e = true;
+    let mut relative_e = !absolute_e;
     let mut started = false;
     let mut t = 0.0;
     let mut offset = 0usize;
@@ -69,7 +81,9 @@ pub(crate) fn layer_time_from(text: &[u8], start: Option<[f64; 3]>, begin: Optio
             }
             Some(g @ ("G0" | "G1" | "G2" | "G3")) => {
                 let mut to = at;
-                if relative_e {
+                // G91 makes E relative too, whatever the extruder mode.
+                let e_distance = relative_e || relative;
+                if e_distance {
                     to[3] = 0.0;
                 }
                 let (mut i, mut j) = (0.0, 0.0);
@@ -108,7 +122,7 @@ pub(crate) fn layer_time_from(text: &[u8], start: Option<[f64; 3]>, begin: Optio
                         *slot = shift + v;
                     }
                 }
-                let de = if relative_e { to[3] } else { to[3] - at[3] };
+                let de = if e_distance { to[3] } else { to[3] - at[3] };
                 let dz = to[2] - at[2];
                 let dxy = if g == "G2" || g == "G3" {
                     arc_length([at[0], at[1]], [to[0], to[1]], [at[0] + i, at[1] + j], g == "G3")
@@ -123,8 +137,8 @@ pub(crate) fn layer_time_from(text: &[u8], start: Option<[f64; 3]>, begin: Optio
                 if started && feed > 0.0 {
                     t += len / feed;
                 }
-                if relative_e {
-                    to[3] = at[3];
+                if e_distance {
+                    to[3] = at[3] + de;
                 }
                 at = to;
             }
@@ -213,6 +227,19 @@ mod tests {
         let half_circle = std::f64::consts::PI * 10.0;
         let want = 10.0 / 10.0 + 0.8 / 30.0 + 30.0 / 100.0 + 0.5 + half_circle / 10.0;
         assert!((t - want).abs() < 1e-9, "{t} {want}");
+    }
+
+    #[test]
+    fn absolute_distances_take_the_time_relative_ones_do() {
+        let g = "G0 X10 Y0 F6000\nG1 X20 Y0 E5 F600\nG1 E-0.8 F1800\nG91\nG1 Z0.4 E0.2\nG90\nG0 X20 Y30 F6000\n\
+                 G1 E0.6 F1800\nG1 X30 Y30 E5 F600\n";
+        let a = "G92 E0\nG0 X10 Y0 F6000\nG1 X20 Y0 E5 F600\nG1 E4.2 F1800\nG91\nG1 Z0.4 E0.2\nG90\n\
+                 G0 X20 Y30 F6000\nG1 E5 F1800\nG1 X30 Y30 E10 F600\n";
+        let (relative, absolute) = (
+            written_time(g.as_bytes(), false, None, None),
+            written_time(a.as_bytes(), true, None, None),
+        );
+        assert!((relative - absolute).abs() < 1e-9, "{relative} {absolute}");
     }
 
     #[test]

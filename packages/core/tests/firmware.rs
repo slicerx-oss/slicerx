@@ -1584,6 +1584,73 @@ fn a_fast_layer_caps_its_fastest_paths_to_reach_the_minimum_layer_time() {
     assert!((t - 8.0).abs() < 0.4, "layer time {t} s in the cooling model");
 }
 
+/// Four 8 mm posts, 4 mm tall and 40 mm apart, with G-code and preview: small layers with a retraction before each
+/// post.
+fn four_posts(config: Value) -> SliceRun {
+    let bytes = std::fs::read(format!("{}/packages/core/cli/tests/fixtures/cube.stl", root())).unwrap();
+    let m = Arc::new(Mesh::load(&bytes, "cube.stl").unwrap());
+    let (lo, hi) = m.bounds().unwrap();
+    let s = [0, 1, 2].map(|k| [8.0, 8.0, 4.0][k] / f64::from(hi[k] - lo[k]));
+    let post = |id: &str, x: f64, y: f64| {
+        let at = [
+            x - s[0] * f64::from(lo[0]),
+            y - s[1] * f64::from(lo[1]),
+            -s[2] * f64::from(lo[2]),
+        ];
+        json!({"id": id, "name": id, "mesh": "c", "transform": [
+            s[0], 0.0, 0.0, 0.0, 0.0, s[1], 0.0, 0.0, 0.0, 0.0, s[2], 0.0, at[0], at[1], at[2], 1.0,
+        ]})
+    };
+    let req: SliceRequest = serde_json::from_value(json!({
+        "plate": {"objects": [
+            post("a", 80.0, 80.0), post("b", 120.0, 80.0), post("c", 80.0, 120.0), post("d", 120.0, 120.0),
+        ]},
+        "config": config,
+        "options": {"emitPreview": true},
+    }))
+    .unwrap();
+    common::run_request(&req, &move |_: &str| Ok(m.clone())).unwrap()
+}
+
+/// The extruder mode only changes how E is written: with absolute distances the cooling slowdown and the fan are the
+/// ones the relative file has, on layers short enough for both to respond.
+#[test]
+fn absolute_extruder_distances_cool_a_small_layer_as_relative_ones_do() {
+    let run = |relative: bool| {
+        let mut c = base_config();
+        for (k, v) in [
+            ("retraction_length", 0.8),
+            ("retraction_speed", 30.0),
+            ("slow_down_layer_time", 8.0),
+            ("fan_cooling_layer_time", 60.0),
+            ("fan_min_speed", 20.0),
+            ("fan_max_speed", 100.0),
+        ] {
+            c[k] = json!(v);
+        }
+        c["slow_down_for_layer_cooling"] = json!(true);
+        c["wipe"] = json!(false);
+        c["use_relative_e_distances"] = json!(relative);
+        text(&four_posts(c))
+    };
+    // The feed rates and fan speeds of each layer, in order.
+    let cooling = |g: &str| -> Vec<Vec<String>> {
+        layers(g)
+            .iter()
+            .map(|l| {
+                l.lines()
+                    .filter(|l| l.starts_with("M106 ") || l.starts_with("G1 F"))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .collect()
+    };
+    let (relative, absolute) = (cooling(&run(true)), cooling(&run(false)));
+    assert_eq!(relative.len(), 20);
+    assert_eq!(absolute[10], relative[10], "layer 10");
+    assert_eq!(absolute, relative);
+}
+
 /// Filament (mm, relative extrusion) under each `;TYPE:` label.
 fn feature_mm(g: &str, label: &str) -> f64 {
     let mut on = false;
