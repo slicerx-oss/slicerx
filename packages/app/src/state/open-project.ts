@@ -213,7 +213,9 @@ async function addProjectShown(
   const madePlates: { id: string; plateNo?: number }[] = []
   // Each plate's objects with the layer height profiles the file gives them, taken once the settings are in.
   const fileProfiles: { plateId: string; objects: import('../plate/layer-profile').FileObjectProfile[] }[] = []
-  for (const [i, plate] of project.plates.entries()) {
+  for (const [i, filePlate] of project.plates.entries()) {
+    // Geometry only brings the objects: the plate's marks, print order, nozzle map and plate type stay in the file.
+    const plate: typeof filePlate = geometryOnly ? { name: filePlate.name, objects: filePlate.objects } : filePlate
     // A project opened as the job keeps the file's plates as they are, empty ones too, so plate N here is plate N in the
     // file. Added to plates the person already has, it brings only the plates with objects on them.
     if (plate.objects.length === 0 && !wasEmpty) continue

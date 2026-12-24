@@ -618,6 +618,34 @@ describe('a project added to a plate with objects', () => {
     await addOnto('geometry')
   })
 
+  it('geometry only leaves the marks, print order, nozzle map and plate type of the file out', async () => {
+    const { host } = capture()
+    await openModelBytes(host, 'first.3mf', project({ layer_height: '0.2' }))
+    const mine = get().activePlate
+    set((s) => ({ layerMarks: { [mine]: [{ id: 'own', z: 3, kind: 'pause' }] }, plates: s.plates.map((p) => (p.id === mine ? { ...p, settings: { bedType: 'textured-pei' } } : p)) }))
+    markClean()
+    // two plates of the cube, each with its own settings and a pause at 5 mm
+    const own = '<metadata key="bed_type" value="Cool Plate"/><metadata key="print_sequence" value="by object"/><metadata key="filament_map_mode" value="Manual"/><metadata key="filament_maps" value="2"/>'
+    const plate = (n: number) => `<plate><metadata key="plater_id" value="${n}"/>${own}<model_instance><metadata key="object_id" value="${n}"/><metadata key="instance_id" value="0"/></model_instance></plate>`
+    const bytes = zip([
+      { name: '3D/3dmodel.model', data: MODEL.replace(/<object .*<\/object>/, (o) => o + o.replace('id="1"', 'id="2"')).replace(/<item [^>]*\/>/, (i) => i + i.replace('objectid="1"', 'objectid="2"')) },
+      { name: 'Metadata/project_settings.config', data: JSON.stringify(P1S) },
+      { name: 'Metadata/model_settings.config', data: `<?xml version="1.0" encoding="UTF-8"?><config>${plate(1)}${plate(2)}</config>` },
+      { name: 'Metadata/custom_gcode_per_layer.xml', data: `<?xml version="1.0" encoding="utf-8"?><custom_gcodes_per_layer>${[1, 2].map((n) => `<plate><plate_info id="${n}"/><layer top_z="5" type="1" extruder="1" color="" extra="" gcode="M400 U1"/><mode value="SingleExtruder"/></plate>`).join('')}</custom_gcodes_per_layer>` },
+    ])
+    const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+    // the file does carry them
+    expect((await readProject(new Uint8Array(data), get().bed)).plates).toMatchObject([1, 2].map(() => ({ bedType: 'cool', sequence: 'by-object', nozzleMap: [2], marks: [{ z: 5, kind: 'pause' }] })))
+    const opening = openModelBytes(host, 'pumpkin.3mf', data)
+    await until(() => get().projectOpenAsk !== null)
+    answerOpenProject('geometry')
+    await opening
+    expect(get().plates).toHaveLength(2)
+    expect(get().plate).toHaveLength(2)
+    expect(get().plates.map((p) => p.settings)).toEqual([{ bedType: 'textured-pei' }, {}])
+    expect(get().layerMarks).toEqual({ [mine]: [{ id: 'own', z: 3, kind: 'pause' }] })
+  })
+
   it('asks, and open as project replaces the plate on the project printer', async () => {
     await addOnto('project')
     expect(get().plate).toHaveLength(1)
