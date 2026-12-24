@@ -8,7 +8,7 @@ import type { HeightRange, MeshPart, PilotMachine, Plate, PlateObject, PrintConf
 import { rotationMatrix, type ArrangedObject, type MovedCopies, type ObjectPlan, type PilotProject, type PlatesLeftOff, type ProjectObject, type ProjectPlate, type ProjectVolume as PilotVolume, type VolumeShape, type VolumeSpec } from '@slicerx/pilot'
 import type { EngineCall } from '@slicerx/cad-history'
 import type { DataStore } from './data'
-import type { ProfileCatalog } from './profiles'
+import type { ProfileCatalog, ProfileDetail } from './profiles'
 import { isGcodeKey, SHIPPED_GCODE_SOURCES, slicePrinter } from './config'
 import { autoHotends, hotendCount, hotendMapProblem } from '@slicerx/settings/hotends'
 import { printerProfile } from '@slicerx/settings'
@@ -375,12 +375,19 @@ export class McpProject implements PilotProject {
     return hotendReadback(cfg, map, used, !manual)
   }
 
-  private baseConfig(): Record<string, SettingValue> {
-    const cfg: Record<string, SettingValue> = { ...defaultConfig(this.store) }
+  /** The project's profiles in the order they apply, each read on its printer and nozzle, as slicerx_slice_file reads them. */
+  private layers(): ProfileDetail[] {
     const ids = [...this.settings.profiles]
     if (this.settings.printer) ids.unshift(`printer:${this.settings.printer}`)
     if (this.settings.filament) ids.push(`filament:${this.settings.filament}`)
-    for (const id of ids) Object.assign(cfg, this.profiles.get(id)?.config ?? {})
+    const printer = slicePrinter(this.profiles, ids, [])
+    if (printer && this.settings.nozzle !== undefined) printer.nozzle = this.settings.nozzle
+    return ids.flatMap((id) => this.profiles.get(id, printer) ?? [])
+  }
+
+  private baseConfig(): Record<string, SettingValue> {
+    const cfg: Record<string, SettingValue> = { ...defaultConfig(this.store) }
+    for (const p of this.layers()) Object.assign(cfg, p.config)
     if (this.settings.nozzle !== undefined) cfg['nozzle_diameter'] = toSchemaValue(this.store.setting('nozzle_diameter'), this.settings.nozzle)
     return cfg
   }
@@ -391,12 +398,7 @@ export class McpProject implements PilotProject {
    */
   gcodeIsShipped(config: Record<string, SettingValue>): boolean {
     const shipped: Record<string, SettingValue> = { ...defaultConfig(this.store) }
-    const ids = [...this.settings.profiles]
-    if (this.settings.printer) ids.unshift(`printer:${this.settings.printer}`)
-    if (this.settings.filament) ids.push(`filament:${this.settings.filament}`)
-    for (const id of ids) {
-      const p = this.profiles.get(id)
-      if (!p) continue
+    for (const p of this.layers()) {
       for (const [k, v] of Object.entries(p.config)) {
         if (!isGcodeKey(k)) continue
         // A profile SlicerX does not ship sets G-code it cannot vouch for, unless that G-code is the printer's own as

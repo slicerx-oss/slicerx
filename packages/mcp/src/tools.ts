@@ -132,7 +132,8 @@ export function localTools(deps: LocalToolDeps): PilotTool<never>[] {
       if (i.printer && !printer) return { ok: false, summary: `No printer "${i.printer}" in the knowledge base` }
       if (i.filament && !filament) return { ok: false, summary: `No filament "${i.filament}" in the knowledge base` }
       for (const p of i.profiles) if (!deps.profiles.find(p)) return { ok: false, summary: `No profile "${p}"` }
-      await deps.profiles.prepare(i.profiles)
+      // The profiles are read on the project's printer, so its presets load with them.
+      await deps.profiles.prepare(printer && i.profiles.length ? [`printer:${printer.id}`, ...i.profiles] : i.profiles)
       deps.project.current = new McpProject(
         { name: i.name, profiles: i.profiles, ...(printer ? { printer: printer.id } : {}), ...(filament ? { filament: filament.id } : {}), ...(i.nozzle_diameter !== undefined ? { nozzle: i.nozzle_diameter } : {}) },
         deps.store,
