@@ -27,6 +27,16 @@ export function formatShortcut(s: string): string {
 
 const SHIFTED_BRACKET: Record<string, string> = { '[': 'BracketLeft', ']': 'BracketRight' }
 
+/**
+ * The letter or digit a key press stands for in a shortcut, or null for any other key. The letter typed counts first:
+ * other layouts put it elsewhere (a German keyboard's Z sits on the US Y). Alt on macOS, Shift on a digit and layouts
+ * without Latin letters type something else, so there the physical key counts.
+ */
+export function shortcutKey(e: Pick<KeyboardEvent, 'key' | 'code'>): string | null {
+  if (/^[a-z0-9]$/i.test(e.key)) return e.key.toUpperCase()
+  return e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : null
+}
+
 /** True when the event matches a shortcut such as "Mod+K" or "Mod+Shift+Enter". */
 export function matchShortcut(e: KeyboardEvent, s: string): boolean {
   const parts = s.split('+')
@@ -37,8 +47,8 @@ export function matchShortcut(e: KeyboardEvent, s: string): boolean {
   if (parts.includes('Shift') !== e.shiftKey) return false
   if (parts.includes('Alt') !== e.altKey) return false
   const k = e.key.length === 1 ? e.key.toUpperCase() : e.key
-  // Alt changes e.key on macOS, so fall back to the physical key for letters and digits. Named keys (Space) match by code.
-  const code = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : e.code
+  // Named keys (Space) match by code.
+  const code = shortcutKey(e) ?? e.code
   // Shift turns [ into { on a US keyboard, and other layouts put the brackets elsewhere: a shifted bracket chord
   // (Shift+[ steps plates) matches the physical bracket key.
   if (parts.includes('Shift') && SHIFTED_BRACKET[key] === e.code) return true

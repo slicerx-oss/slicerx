@@ -4,7 +4,7 @@
 // The list follows the shortcut dialogs of OrcaSlicer (KBShortcutsDialog.cpp, v2.4.2), Bambu Studio and
 // PrusaSlicer: Global, Prepare (plater and toolbar), Preview.
 import { KEY_ACTIONS, keymapFor, KEYMAPS, type KeyAction } from '@slicerx/ui'
-import { matchShortcut } from '../lib/keys'
+import { matchShortcut, shortcutKey } from '../lib/keys'
 
 export type ActionGroup = 'Global' | 'Prepare' | 'Views' | 'Preview'
 
@@ -87,9 +87,7 @@ export function chordOf(e: { key: string; code: string; ctrlKey: boolean; metaKe
   if (mac ? e.metaKey : e.ctrlKey) parts.push('Mod')
   if (e.altKey) parts.push('Alt')
   const named: Record<string, string> = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ' ': 'Space' }
-  // Letters and digits by the physical key: Alt and Shift change e.key.
-  const physical = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : null
-  const key = named[e.key] ?? physical ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key)
+  const key = named[e.key] ?? shortcutKey(e) ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key)
   // matchShortcut wants Shift present exactly when the event has it, so "?" is written "Shift+?".
   if (e.shiftKey) parts.push('Shift')
   parts.push(key)
