@@ -112,6 +112,9 @@ function fakeAccount(token: string | null) {
   }
 }
 
+/** A session token as Supabase issues them: the person's id is its `sub`. */
+const tokenOf = (sub: string): string => `h.${btoa(JSON.stringify({ sub }))}.s`
+
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 const printers = { list: async () => [], plugins: async () => [], fleets: async () => [], status: async () => { throw new Error('none') }, subscribe: () => () => undefined } as unknown as PrinterHost
 const noLlm = { available: async () => false, stream: () => { throw new Error('scripted') } }
@@ -173,6 +176,47 @@ describe('memory sync with the account', () => {
     await tick()
     expect(acc.calls.some((c) => c.method === 'POST')).toBe(true)
     acc.signIn(null)
+    expect(memorySyncOn()).toBe(false)
+  })
+
+  it("the next person to sign in on this computer does not get the last one's notes, and sync is off until they turn it on", async () => {
+    const a = tokenOf('person-a')
+    const b = tokenOf('person-b')
+    const base = memStore()
+    const kv = kvMap()
+    const ed = edition('shared', true, 'opt-in')
+    const start = (acc: ReturnType<typeof fakeAccount>) => {
+      bindMemoryAccount(acc.account)
+      return appMemory(ed, { open: () => base, sync: { kv, debounceMs: 60_000 } })
+    }
+    const acc = fakeAccount(a)
+    const h = start(acc)
+    await tick()
+    set({ mimirMemorySync: true })
+    await h.store.put({ id: 'a1', kind: 'printer', text: 'Has a Bambu Lab A1', updatedAt: 50 })
+    await h.sync.chatStarted()
+    expect(acc.calls.some((c) => c.method === 'POST' && c.auth === `Bearer ${a}`)).toBe(true)
+    // the same person coming back keeps sync on
+    acc.signIn(null)
+    acc.signIn(a)
+    expect(memorySyncOn()).toBe(true)
+    await tick()
+    await tick()
+    acc.signIn(null)
+    acc.signIn(b)
+    await tick()
+    await tick()
+    expect(acc.calls.filter((c) => c.auth === `Bearer ${b}`)).toEqual([])
+    expect(memorySyncOn()).toBe(false)
+
+    // the same when the app was closed in between
+    set({ mimirMemorySync: true })
+    resetAppMemory()
+    const later = fakeAccount(a)
+    start(later)
+    await tick()
+    await tick()
+    expect(later.calls).toEqual([])
     expect(memorySyncOn()).toBe(false)
   })
 

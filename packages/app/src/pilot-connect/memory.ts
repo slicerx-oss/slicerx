@@ -17,9 +17,9 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { setMemoryProvider, type MemoryProvider } from '../app-link/mimir-memory'
 import { useEdition } from '../edition'
 import { useHost } from '../host'
-import { get } from '../state/store'
+import { get, set } from '../state/store'
 import { openMemoryStore } from './memory-store'
-import { registerMemoryRemote, startMemorySync, supabaseMemoryRemote, type MemorySync, type MemorySyncOptions, type SupabaseTarget } from './memory-sync'
+import { browserKv, registerMemoryRemote, startMemorySync, supabaseMemoryRemote, type MemorySync, type MemorySyncOptions, type SupabaseTarget } from './memory-sync'
 
 export interface AppMemory {
   /** The edition's config id the notes belong to. */
@@ -88,6 +88,34 @@ function setSignedIn(v: boolean): void {
   if (v) void current?.sync.chatStarted()
 }
 
+const ACCOUNT_KEY = 'slicerx-memory-account'
+/** The person last signed in while this window runs; the stored one covers the time before. */
+let lastPerson: string | null = null
+
+/** Whose session a token is (its `sub`), or null for one that does not say. */
+function personOf(token: string): string | null {
+  try {
+    const claims = JSON.parse(atob((token.split('.')[1] ?? '').replace(/-/g, '+').replace(/_/g, '/'))) as { sub?: unknown }
+    return typeof claims.sub === 'string' ? claims.sub : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Turns sync off when someone else signs in on this computer. The notes and the switch belong to the computer, not to an
+ * account, so with the last person's switch still on, their notes would go to the next person's account.
+ */
+function notePerson(token: string): void {
+  const person = personOf(token)
+  if (person === null) return
+  const last = lastPerson ?? browserKv.get(ACCOUNT_KEY)
+  lastPerson = person
+  if (last === person) return
+  browserKv.set(ACCOUNT_KEY, person)
+  if (last !== null && get().mimirMemorySync) set({ mimirMemorySync: false })
+}
+
 /**
  * Sets the account notes sync with (null: none). The remote it registers carries the session token on every call, so
  * signing out stops sync at once; signing in runs one.
@@ -101,7 +129,9 @@ export function bindMemoryAccount(next: MemoryAccount | null): void {
   registerMemoryRemote(next ? supabaseMemoryRemote(next.target, () => next.getAccessToken(), next.fetch) : null)
   if (!next) return
   const seen = (t: string | null): void => {
-    if (account === next) setSignedIn(t !== null)
+    if (account !== next) return
+    if (t !== null) notePerson(t)
+    setSignedIn(t !== null)
   }
   accountOff = next.onTokenChange(seen)
   void next.getAccessToken().then(seen, () => seen(null))
@@ -240,6 +270,7 @@ export function pilotMemory(edition: Pick<EditionConfig, 'id' | 'ai'>, opts: { r
 export function resetAppMemory(): void {
   current?.sync.stop()
   current = null
+  lastPerson = null
   setMemoryProvider(null)
   bindMemoryAccount(null)
 }

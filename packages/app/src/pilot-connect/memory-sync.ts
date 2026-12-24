@@ -100,7 +100,7 @@ export function registerMemoryRemote(remote: MemoryRemote | null): void {
   registered = remote
 }
 
-const browserKv: MemoryKeyValue = {
+export const browserKv: MemoryKeyValue = {
   get(key) {
     try {
       return globalThis.localStorage?.getItem(key) ?? null
