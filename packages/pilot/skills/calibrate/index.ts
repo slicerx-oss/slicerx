@@ -40,7 +40,7 @@ export function calibrationNotes(test: CalibrationTest): string[] {
   return []
 }
 
-/** Generates one test's models and adds them to the project on one plate. */
+/** Generates one test's models and adds them to the project on a plate of their own. */
 async function generate(ctx: ToolContext, test: CalibrationTest, params: Record<string, unknown>): Promise<GeneratedTest | null> {
   const project = ctx.project
   const res = await geomRun(ctx, 'calibrate', { test, ...params })
@@ -58,14 +58,26 @@ async function generate(ctx: ToolContext, test: CalibrationTest, params: Record<
     if (project?.addObject) await project.addObject(obj, [part])
     out.objects.push({ id, name: obj.name, bboxMm: obj.bboxMm, settings: rec(rec(o)['settings']) })
   }
-  // One plate per test (flow pads stay apart, see calibrationNotes): gather
-  // the test's objects, which addObject put on plates of their own.
-  if (project && out.objects.length > 1 && test !== 'flow') {
+  // One plate per test (flow pads stay apart, see calibrationNotes). addObject
+  // may have put them on the shown plate, so they leave any other they are on.
+  if (project && out.objects.length > 0) {
     const ids = new Set(out.objects.map((o) => o.id))
-    const rest = project.plates().filter((p) => !p.items.every((it) => ids.has(it.objectId)))
-    const plates = [...rest, { index: 0, items: out.objects.map((o) => ({ objectId: o.id, copies: 1 })) }]
-    const left = leftOffWords(project.setPlates(plates.map((p, k) => ({ ...p, index: k + 1 }))))
-    if (left) out.notes.push(left)
+    const items = out.objects.map((o) => ({ objectId: o.id, copies: 1 }))
+    const groups = test === 'flow' ? items.map((it) => [it]) : [items]
+    const plates = project.plates()
+    const alone = (g: typeof items): boolean => plates.some((p) => p.items.length === g.length && p.items.every((it) => g.some((x) => x.objectId === it.objectId)))
+    if (!groups.every(alone)) {
+      // The other objects keep their plates and plate numbers.
+      const next = plates.map((p) => ({ ...p, items: p.items.filter((it) => !ids.has(it.objectId)) })).filter((p) => p.items.length > 0)
+      let index = 0
+      for (const g of groups) {
+        do index++
+        while (next.some((p) => p.index === index))
+        next.push({ index, items: g })
+      }
+      const left = leftOffWords(project.setPlates(next.sort((x, y) => x.index - y.index)))
+      if (left) out.notes.push(left)
+    }
   }
   return out
 }

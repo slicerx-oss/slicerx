@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
 // mimir's skills on the app's own project, where plates hold several objects, each with its placement and settings: a
-// print schedule reads one copy's time and changes nothing, and a cut goes by the object as it stands.
-import type { MeshHandle, SliceRequest } from '@slicerx/contracts'
+// print schedule reads one copy's time and changes nothing, a cut goes by the object as it stands, and the tolerance
+// test gets a plate of its own.
+import type { MeshHandle, MeshPart, SliceRequest } from '@slicerx/contracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { evalKb } from '../../pilot/evals/harness'
+import { createCalibrate } from '../../pilot/skills/calibrate/index'
 import { createCut } from '../../pilot/skills/cut/index'
 import { createSchedule } from '../../pilot/skills/schedule/index'
 import { createShared } from '../../pilot/src/shared'
@@ -82,6 +84,42 @@ describe('a print schedule', () => {
     // with its own settings
     expect(s.requests[0]!.plate.objects[0]!.settings).toEqual({ wall_loops: 6 })
     expect(JSON.stringify(out.output)).not.toMatch(/failed/)
+  })
+})
+
+describe('the tolerance test', () => {
+  const mesh = (p: MeshPart) => ({ positions: Array.from(p.positions), indices: Array.from(p.indices) })
+  const two = { run: async () => ({ objects: [{ name: 'tolerance-plate', mesh: mesh(boxMesh(60, 30, 5)) }, { name: 'tolerance-peg-1', mesh: mesh(boxMesh(10, 10, 20)) }] }) }
+
+  it('goes on a plate of its own, once, and leaves the open plate as it was', async () => {
+    const mine = entry('mine', [40, 40, 10], [60, 60])
+    appStore.setState({ plate: [mine] })
+    const out = await run(createCalibrate(), { material: 'petg', tests: ['tolerance'] }, { geom: two, slicer: slicer() })
+    expect(out.ok).not.toBe(false)
+    expect(appProject({} as never)().plates().map((p) => p.items.map((i) => [i.objectId, i.copies]))).toEqual([
+      [['mine', 1]],
+      [['calib-tolerance-plate', 1], ['calib-tolerance-peg-1', 1]],
+    ])
+    expect(get().plate[0]!.transform).toEqual(mine.transform)
+  })
+})
+
+describe('an object moved to another plate', () => {
+  it('keeps its id, so its own settings still go with it', () => {
+    appStore.setState({ plate: [entry('a', [40, 40, 10], [60, 60]), entry('b', [40, 40, 10], [150, 60])], objectSettings: { b: { wall_loops: 6 } } })
+    appProject({} as never)().setPlates([{ index: 2, items: [{ objectId: 'b', copies: 2 }] }])
+    expect(appProject({} as never)().plates().map((p) => p.items.map((i) => [i.objectId, i.copies]))).toEqual([[['a', 1]], [['b', 2]]])
+  })
+
+  it('does not share that id with a copy that goes on its old plate later', () => {
+    const at = (...plates: number[]) => appProject({} as never)().setPlates(plates.map((index) => ({ index, items: [{ objectId: 'b', copies: 1 }] })))
+    appStore.setState({ plate: [entry('b', [40, 40, 10], [150, 60])], plates: [{ id: 'plate-1', name: 'Plate 1', objects: [], settings: {} }, { id: 'plate-2', name: 'Plate 2', objects: [entry('c', [40, 40, 10], [60, 60])], settings: {} }] })
+    at(1, 2)
+    at(1, 3)
+    at(1, 2, 3)
+    const ids = appProject({} as never)().plates().flatMap((p) => p.items.map((i) => i.objectId))
+    expect(ids).toHaveLength(4)
+    expect(new Set(ids).size).toBe(4)
   })
 })
 

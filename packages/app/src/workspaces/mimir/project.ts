@@ -97,9 +97,9 @@ function commit(plates: PlateMeta[], extra: Partial<AppState> = {}): void {
 /**
  * Sets how many of a family stand on a plate, newest copies going first and new ones placed in free space. Says how
  * many of its parts are still off the bed and how many copies found no room and were not added. An object made here
- * takes its own settings along in `settings`.
+ * takes its own settings along in `settings`. `ids` are the ones taken on every plate.
  */
-function setCount(plate: PlateMeta, family: string, count: number, from: PlateEntry | undefined, index: number, bed: Bed, settings: AppState['objectSettings']): { off: number; notAdded: number } {
+function setCount(plate: PlateMeta, family: string, count: number, from: PlateEntry | undefined, index: number, bed: Bed, settings: AppState['objectSettings'], ids: Set<string>): { off: number; notAdded: number } {
   const off = landFamily(plate, family, bed)
   const mine = plate.objects.filter((o) => familyOf(o) === family)
   if (count === mine.length) return { off, notAdded: 0 }
@@ -118,7 +118,11 @@ function setCount(plate: PlateMeta, family: string, count: number, from: PlateEn
     // The first one on another plate is an object of its own there.
     const { instanceOf: _was, ...own } = base
     const kept = settings[sourceOf(base)]
-    base = { ...own, id: `${family}~p${index}`, transform: [...base.transform] }
+    // One that moved plates kept its id, so the number of this plate may be taken.
+    let n = index
+    while (ids.has(`${family}~p${n}`)) n++
+    base = { ...own, id: `${family}~p${n}`, transform: [...base.transform] }
+    ids.add(base.id)
     if (kept) settings[base.id] = { ...kept }
     else delete settings[base.id]
     fresh.push(base)
@@ -204,6 +208,8 @@ export function appProject(host: Pick<Host, 'slicer'>): () => PilotProject {
         const settings = plates.find((p) => p.id === s.activePlate)?.settings ?? {}
         while (plates.length < Math.max(0, ...next.map((p) => p.index))) plates.push(newPlate(plates, settings))
         const objectSettings = { ...s.objectSettings }
+        const known = new Set(all.map((o) => o.id))
+        const ids = new Set(known)
         let left = 0
         let notAdded = 0
         plates.forEach((plate, i) => {
@@ -211,11 +217,20 @@ export function appProject(host: Pick<Host, 'slicer'>): () => PilotProject {
           if (target?.printerId) printers.set(plate.id, target.printerId)
           for (const family of families) {
             const count = target?.items.filter((it) => familyOf(all.find((o) => o.id === it.objectId) ?? { id: it.objectId }) === family).reduce((n, it) => n + Math.max(0, it.copies), 0) ?? 0
-            const r = setCount(plate, family, count, all.find((o) => familyOf(o) === family && !o.instanceOf), i + 1, s.bed, objectSettings)
+            const r = setCount(plate, family, count, all.find((o) => familyOf(o) === family && !o.instanceOf), i + 1, s.bed, objectSettings, ids)
             left += r.off
             notAdded += r.notAdded
           }
         })
+        // An object that moved to another plate as a whole keeps its id, and with it its own settings.
+        for (const was of all.filter((o) => !o.instanceOf && families.has(familyOf(o)))) {
+          const now = plates.flatMap((p) => p.objects)
+          if (now.some((o) => o.id === was.id)) continue
+          const moved = now.find((o) => !o.instanceOf && !known.has(o.id) && familyOf(o) === familyOf(was))
+          if (!moved) continue
+          delete objectSettings[moved.id]
+          for (const p of plates) p.objects = p.objects.map((o) => (o.id === moved.id ? { ...o, id: was.id } : o.instanceOf === moved.id ? { ...o, instanceOf: was.id } : o))
+        }
         const kept = plates.filter((p) => p.objects.length || !before.has(p.id))
         for (const p of plates) if (!kept.includes(p)) printers.delete(p.id)
         const said = leftOffWords({ leftOff: left, notAdded })
