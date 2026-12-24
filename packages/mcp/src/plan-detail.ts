@@ -1047,9 +1047,9 @@ function standsWrong(part: string, support: string, base: number, shows: number,
  * layer of its support's top (on a deck that rises or falls along its length, the lowest of it under the part,
  * topUnder), and its planned height (a size named height) showing above that top within SCALE_SLACK, or the base
  * alone when no height is planned. A pair is read only when both features have an exact range; a plan with
- * no pair read gets no item.
+ * no pair read gets no item. `scale` is the plan's unit in mm, as the heights are in mm.
  */
-export function stackItem(plan: Pick<DetailPlan, 'features' | 'tiers' | 'detail'>, heights: FeatureHeights | undefined): { name: string; want: string; got: string; pass: boolean } | null {
+export function stackItem(plan: Pick<DetailPlan, 'features' | 'tiers' | 'detail'>, heights: FeatureHeights | undefined, scale = 1): { name: string; want: string; got: string; pass: boolean } | null {
   if (!heights) return null
   const read = stackPairs(plan).flatMap(([part, support]) => {
     const [p, s] = [heights[part.trim().toLowerCase()], heights[support.trim().toLowerCase()]]
@@ -1063,7 +1063,8 @@ export function stackItem(plan: Pick<DetailPlan, 'features' | 'tiers' | 'detail'
   })
   if (!read.length) return null
   const off = read.flatMap(({ part, support, p, s }) => {
-    const planned = Object.entries(plan.features.find((f) => f.name === part)?.sizes ?? {}).find(([k]) => /^height$/i.test(k.trim()))?.[1]
+    const height = Object.entries(plan.features.find((f) => f.name === part)?.sizes ?? {}).find(([k]) => /^height$/i.test(k.trim()))?.[1]
+    const planned = height === undefined ? undefined : height * scale
     const top = topUnder(p, s)
     // the height the failure names is the one the part was measured against, so the two never disagree
     const wrong = standsWrong(part, support, p.lo - top.z, p.hi - top.z, planned, top, !pastSides(p, s))

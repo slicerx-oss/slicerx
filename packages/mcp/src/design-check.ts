@@ -880,7 +880,7 @@ export function designCheck(plan: PartPlan, body: BodyFacts, nozzleMm: number, l
   const curved = curvedItem(plan, body)
   if (curved) items.push(curved)
   // a display or fine model's stacked parts stand on what the plan says they stand on, their planned height showing
-  const stack = stackItem(plan, body.featureHeights)
+  const stack = stackItem(plan, body.featureHeights, scale)
   if (stack) items.push(stack)
   if (plan.printInPlace) items.push(...fitItems(plan.printInPlace, body))
   // the gaps the plan sets, held to the same limits as the gaps measured; a plan whose pieces print together without

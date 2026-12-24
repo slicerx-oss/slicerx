@@ -267,6 +267,15 @@ describe('designCheck', () => {
     expect(designCheck({ ...plate, units: 'mm' }, mm, 0.4).pass).toBe(false)
   })
 
+  it('holds a stacked part of an inch plan to its height in mm', () => {
+    const plan: PartPlan = { planId: 'post-in', part: 'Post on a base', units: 'in', features: [{ name: 'Base', sizes: { width: 2, depth: 2, height: 0.5 } }, { name: 'Post', on: 'Base', sizes: { width: 0.5, depth: 0.5, height: 2 } }], overall: { x: 2, y: 2, z: 2.5 }, assumptions: [], questions: [] }
+    const body = (postMm: number): BodyFacts => ({ size: { x: 50.8, y: 50.8, z: 12.7 + postMm }, holes: [], features: 2, tags: ['Base', 'Post'], steps: ['Base', 'Post'], watertight: true, minWallMm: 12.7, featureHeights: { base: { lo: 0, hi: 12.7 }, post: { lo: 12.7, hi: 12.7 + postMm } } })
+    const stands = (postMm: number) => designCheck(plan, body(postMm), 0.4).items.find((i) => i.name === 'stands on')
+    expect(stands(50.8)).toMatchObject({ pass: true })
+    // a post 2 mm tall is the plan's number read as mm, and is told the height in mm
+    expect(stands(2)).toMatchObject({ pass: false, got: expect.stringContaining('2 mm of it shows of a planned 50.8 mm; make it 50.8 mm tall') as string })
+  })
+
   it('never holds a count or an angle among the sizes to a size of the body, in mm or inches', () => {
     // a count of 4 and a 30 degree draft beside the lengths: no item compares either to the body
     const gear: PartPlan = { ...bracket, features: [...bracket.features, { name: 'teeth', kind: 'pattern', sizes: { count: 4, angle_deg: 30, teeth: 12 } }] }
