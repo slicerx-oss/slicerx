@@ -965,6 +965,33 @@ export function createPilot(opts: CreatePilotOptions): Pilot & {
     })
   }
 
+  // The runs of each chat that have not ended. A stopped one still finishes the step it is in, and writes that step's
+  // result to the chat's history.
+  const unended = new Map<string, Set<{ signal: AbortSignal; ended: Promise<void> }>>()
+  /**
+   * A run's turn at the chat's history: `ready` when stopped runs before it have yet to end, resolved once they have (or
+   * this run is stopped too), so a new message never lands between a tool call and its result. `end` when the run is over.
+   */
+  const takeTurn = (sessionId: string, signal: AbortSignal): { ready: Promise<unknown> | null; end: () => void } => {
+    const runs = unended.get(sessionId) ?? new Set()
+    unended.set(sessionId, runs)
+    const stopped = [...runs].filter((r) => r.signal.aborted).map((r) => r.ended)
+    let over = (): void => {}
+    const mine = { signal, ended: new Promise<void>((resolve) => (over = resolve)) }
+    runs.add(mine)
+    const end = (): void => {
+      runs.delete(mine)
+      if (runs.size === 0) unended.delete(sessionId)
+      over()
+    }
+    if (stopped.length === 0) return { ready: null, end }
+    const canceled = new Promise<void>((resolve) => {
+      if (signal.aborted) resolve()
+      else signal.addEventListener('abort', () => resolve(), { once: true })
+    })
+    return { ready: Promise.race([Promise.all(stopped), canceled]), end }
+  }
+
   const tools = new Map<string, AnyTool>()
   // the tools builtinTools gave: its printer tools say source 'plugin' for the tool list, yet they are the runtime's own
   const own = new Set<AnyTool>()
@@ -2293,23 +2320,35 @@ export function createPilot(opts: CreatePilotOptions): Pilot & {
       // the start says why Auto picked its model, so a client reading the session sees it; a pinned model has no pick
       const auto = modelFor(opts.config, HUGINN) !== modelFor(opts.config, MUNINN)
       return drive(sessionId, async (emit) => {
-        // every change to the chat's print run during this run reaches the transcript
-        const unwatch = runBook?.subscribe(sessionId, (run) => emit({ type: 'print_run', run }))
+        const turn = takeTurn(sessionId, signal)
+        // a hold on the stopped run ends with it, and one pressed while the message waits holds the message's run
+        if (turn.ready) letGo(sessionId)
         const runs = going.get(sessionId) ?? new Set<(e: PilotEvent) => void>()
         going.set(sessionId, runs)
         runs.add(emit)
         try {
-          await runChat(emit)
+          if (turn.ready) await turn.ready
+          if (turn.ready && signal.aborted) {
+            emit({ type: 'done', stopReason: 'canceled', ms: 0 })
+            return
+          }
+          // every change to the chat's print run during this run reaches the transcript
+          const unwatch = runBook?.subscribe(sessionId, (run) => emit({ type: 'print_run', run }))
+          try {
+            await runChat(emit)
+          } finally {
+            // the window for the planned part's design ends with the run that approved the plan
+            claimWindow.delete(sessionId)
+            unwatch?.()
+          }
         } finally {
-          // the window for the planned part's design ends with the run that approved the plan
-          claimWindow.delete(sessionId)
-          unwatch?.()
           runs.delete(emit)
           // a hold ends with the last run it held; the next message never starts held
           if (runs.size === 0) {
             going.delete(sessionId)
             letGo(sessionId)
           }
+          turn.end()
         }
       })
       async function runChat(emit: (e: PilotEvent) => void): Promise<void> {
@@ -2433,19 +2472,29 @@ export function createPilot(opts: CreatePilotOptions): Pilot & {
           emit({ type: 'error', message: 'No settings planner is configured', retryable: false })
         }
         if (swOpts.narrate && diff) {
-          let messages = history.get(sessionId)
-          if (!messages) {
-            messages = [{ role: 'system', content: systemPrompt() }]
-            history.set(sessionId, messages)
+          const turn = takeTurn(sessionId, signal)
+          try {
+            if (turn.ready) await turn.ready
+            if (turn.ready && signal.aborted) {
+              emit({ type: 'done', stopReason: 'canceled', ms: now() - t0 })
+              return
+            }
+            let messages = history.get(sessionId)
+            if (!messages) {
+              messages = [{ role: 'system', content: systemPrompt() }]
+              history.set(sessionId, messages)
+            }
+            const rows = diff.rows.map((r) => `${r.key}: ${r.before ?? 'unset'} -> ${r.after}${r.reason ? ` (${r.reason})` : ''}`).join('\n')
+            messages.push({
+              role: 'user',
+              content: `The user switched from ${from.material} on ${from.printer} with a ${from.nozzle} mm nozzle to ${to.material} on ${to.printer} with a ${to.nozzle} mm nozzle. ${productName()} already applied and showed this settings diff:\n${rows}\nExplain the two or three changes that matter most in at most three sentences. Do not call tools unless something in the diff looks wrong.`,
+            })
+            const { capped: _capped, ...done } = await loop(sessionId, messages, { machine: to }, emit, signal, (t) => t.permission === 'read', HUGINN, new Set<Toolset>(['settings', 'kb']), 'app')
+            emit({ ...done, ms: now() - t0 })
+            return
+          } finally {
+            turn.end()
           }
-          const rows = diff.rows.map((r) => `${r.key}: ${r.before ?? 'unset'} -> ${r.after}${r.reason ? ` (${r.reason})` : ''}`).join('\n')
-          messages.push({
-            role: 'user',
-            content: `The user switched from ${from.material} on ${from.printer} with a ${from.nozzle} mm nozzle to ${to.material} on ${to.printer} with a ${to.nozzle} mm nozzle. ${productName()} already applied and showed this settings diff:\n${rows}\nExplain the two or three changes that matter most in at most three sentences. Do not call tools unless something in the diff looks wrong.`,
-          })
-          const { capped: _capped, ...done } = await loop(sessionId, messages, { machine: to }, emit, signal, (t) => t.permission === 'read', HUGINN, new Set<Toolset>(['settings', 'kb']), 'app')
-          emit({ ...done, ms: now() - t0 })
-          return
         }
         emit({ type: 'done', stopReason: 'end', ms: now() - t0 })
       })
