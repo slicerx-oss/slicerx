@@ -16,7 +16,8 @@ fn xml_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// The launchd user agent: starts at login, restarts if it stops, logs to the state directory.
+/// The launchd user agent: starts at login, restarts if it stops, logs to the state directory. It runs
+/// headless, so the app's pairing code never lands in that log, beside the agent code.
 pub fn launch_agent_plist(exe: &Path, state_dir: &Path) -> String {
     let exe = xml_escape(&exe.display().to_string());
     let dir = xml_escape(&state_dir.display().to_string());
@@ -30,6 +31,7 @@ pub fn launch_agent_plist(exe: &Path, state_dir: &Path) -> String {
   <key>ProgramArguments</key>
   <array>
     <string>{exe}</string>
+    <string>--headless</string>
     <string>--state-dir</string>
     <string>{dir}</string>
   </array>
@@ -133,6 +135,16 @@ mod tests {
         assert!(p.contains("<key>KeepAlive</key>\n  <true/>"));
         assert!(p.contains("/Users/a&amp;b/Library/Application Support/SlicerX/hub"));
         assert!(!p.contains("a&b"), "XML is escaped");
+    }
+
+    #[test]
+    fn the_login_item_keeps_the_pairing_code_out_of_its_log() {
+        let p = launch_agent_plist(Path::new("/opt/sx-link"), Path::new("/Users/a/hub"));
+        assert!(p.contains("<string>/Users/a/hub/sx-link.log</string>"));
+        assert!(
+            p.contains("<string>/opt/sx-link</string>\n    <string>--headless</string>"),
+            "{p}"
+        );
     }
 
     #[test]
