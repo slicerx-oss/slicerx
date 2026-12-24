@@ -62,8 +62,8 @@ export function addPlate(settings: PlateSettings = activeMeta()?.settings ?? {},
 
 /**
  * Copies a plate with everything on it: objects at the same places, volumes, paint, part and object settings, instance
- * groups, and the plate's own sequence, bed type and filament order. Not where a design host landed an object or what
- * that landing moved. The copy sits after the original and is shown.
+ * groups, the plate's own sequence, bed type and filament order, its layer slider marks and its calibration. Not where a
+ * design host landed an object or what that landing moved. The copy sits after the original and is shown.
  * One undo step takes it away. Returns the new plate's id, or null when the plate does not exist.
  */
 export function duplicatePlate(id: string = get().activePlate): string | null {
@@ -89,7 +89,15 @@ export function duplicatePlate(id: string = get().activePlate): string | null {
   const at = s.plates.findIndex((p) => p.id === id)
   const meta: PlateMeta = { id: copyId, name: s.plates.some((p) => p.name === name) ? nextName(s.plates) : name, objects: copies, settings: { ...src.settings } }
   const plates = [...s.plates.slice(0, at + 1), meta, ...s.plates.slice(at + 1)]
-  set({ plates, objectSettings: settings })
+  const marks = s.layerMarks[id]
+  const run = s.calibration[id]
+  set({
+    plates,
+    objectSettings: settings,
+    ...(marks?.length ? { layerMarks: { ...s.layerMarks, [copyId]: marks.map((m) => ({ ...m, id: `mk_${Date.now().toString(36)}c${(++seq).toString(36)}` })) } } : {}),
+    // a plate of several tests names the objects each height band is for: the copy's are its own
+    ...(run ? { calibration: { ...s.calibration, [copyId]: { ...run, ranges: run.ranges.map((r) => (r.objects ? { ...r, objects: r.objects.map((o) => ids.get(o) ?? o) } : r)) } } } : {}),
+  })
   switchPlate(copyId)
   markStale()
   return copyId

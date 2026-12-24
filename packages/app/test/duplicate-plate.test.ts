@@ -47,6 +47,30 @@ describe('duplicate plate', () => {
     expect(s.objectSettings[a!.id]).toEqual({ layer_height: 0.12 })
   })
 
+  it('copies what is kept by plate: the layer slider\'s marks and a calibration\'s height bands', () => {
+    const run = { test: 'temperature', values: [210, 200], params: {}, ranges: [{ zFromMm: 0, zToMm: 5, settings: { nozzle_temperature: 210 } }], instructions: [] } as never
+    const mark = { id: 'm1', z: 5, kind: 'pause' as const }
+    set({ layerMarks: { p1: [mark] }, calibration: { p1: run } })
+    const id = duplicatePlate()!
+    const s = get()
+    expect(s.layerMarks[id]).toEqual([{ ...mark, id: expect.any(String) }])
+    expect(s.layerMarks[id]![0]!.id).not.toBe('m1')
+    expect(s.layerMarks['p1']).toEqual([mark])
+    expect(s.calibration[id]).toEqual(run)
+    set({ layerMarks: {}, calibration: {} })
+    expect(get().layerMarks[duplicatePlate()!]).toBeUndefined()
+  })
+
+  it('points the height bands of a plate of several tests at the copied objects', () => {
+    const band = { zFromMm: 0, zToMm: 5, settings: { nozzle_temperature: 210 }, objects: ['a', 'b'] }
+    set({ calibration: { p1: { test: 'temperature', values: [210], params: {}, ranges: [band], instructions: [] } as never } })
+    const id = duplicatePlate()!
+    const s = get()
+    expect(s.calibration[id]!.ranges).toEqual([{ ...band, objects: s.plate.map((o) => o.id) }])
+    expect(s.calibration['p1']!.ranges).toEqual([band])
+    set({ calibration: {} })
+  })
+
   it('leaves the original plate as it was', () => {
     duplicatePlate()
     const s = get()
