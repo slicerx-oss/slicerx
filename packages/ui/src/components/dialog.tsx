@@ -43,6 +43,8 @@ export function Dialog({ open, onClose, title, footer, splitFooter, size = 'md',
   const titleId = useId()
   // A close the parent asked for raises the native close event a moment later. It must not count as the person closing a dialog that has since opened again.
   const closedByParent = useRef(false)
+  // A press that began in the dialog and ends on the backdrop selects text; its click lands on the dialog element too.
+  const pressedInside = useRef(false)
   useEffect(() => {
     const el = ref.current
     if (!el || !required || !open) return
@@ -78,9 +80,12 @@ export function Dialog({ open, onClose, title, footer, splitFooter, size = 'md',
         if (required && open) return void ref.current?.showModal()
         onClose()
       }}
+      onPointerDownCapture={(e) => {
+        pressedInside.current = e.target !== e.currentTarget
+      }}
       onClick={(e) => {
         // A click on the backdrop lands on the dialog element itself, not on its children.
-        if (!required && e.target === e.currentTarget) onClose()
+        if (!required && e.target === e.currentTarget && !pressedInside.current) onClose()
       }}
     >
       <div className="sx-dialog-h">
