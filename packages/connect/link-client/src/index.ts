@@ -1203,7 +1203,7 @@ export async function connectLink(opts: ConnectOptions): Promise<LinkHost> {
     if (msg.event === 'camera.status') {
       const c = msg as unknown as CameraStatus & { stream: number }
       const k = sink(c.stream)
-      k.last = { state: c.state, ...(c.attempt !== undefined ? { attempt: c.attempt } : {}), ...(c.retryInMs !== undefined ? { retryInMs: c.retryInMs } : {}), ...(c.reason ? { reason: c.reason } : {}) }
+      k.last = { state: c.state, ...(c.attempt !== undefined ? { attempt: c.attempt } : {}), ...(c.retryInMs !== undefined ? { retryInMs: c.retryInMs } : {}), ...(c.reason ? { reason: c.reason } : {}), ...(c.busy ? { busy: true } : {}) }
       for (const cb of k.status) cb(k.last)
       return
     }

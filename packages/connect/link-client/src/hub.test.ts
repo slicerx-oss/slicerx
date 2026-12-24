@@ -272,6 +272,21 @@ test('a card answered by another client arrives as approval.resolved', async () 
   assert.deepEqual(await got, { requestId: 'p-1', decision: 'granted', via: 'partner', by: 'LayerMate' })
 })
 
+test('camera.status tells a busy camera from a dropped one', async () => {
+  const h = hubWith(await hubKeys(), (method) => (method === 'camera.open' ? { stream: 1 } : {}))
+  const host = await connectLink({ code: 'APPS-CODE', WebSocket: h.WS })
+  const stream = await host.camera.open('bay-4')
+  const got: unknown[] = []
+  stream.onStatus((s) => got.push(s))
+  const retrying = { event: 'camera.status', stream: 1, printerId: 'bay-4', state: 'retrying', attempt: 1, retryInMs: 30000, reason: 'x' }
+  h.sock()?.event({ ...retrying, busy: true })
+  h.sock()?.event({ ...retrying, busy: false })
+  assert.deepEqual(got, [
+    { state: 'retrying', attempt: 1, retryInMs: 30000, reason: 'x', busy: true },
+    { state: 'retrying', attempt: 1, retryInMs: 30000, reason: 'x' },
+  ])
+})
+
 test('the app makes an agent key through clients.create', async () => {
   const real = await hubKeys()
   const h = hubWith(real, (method, params) => {
