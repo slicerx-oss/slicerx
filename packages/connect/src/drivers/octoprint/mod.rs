@@ -364,7 +364,7 @@ impl PrinterSession for OctoPrintSession {
             "file",
             Part::bytes(file.data.clone()).file_name(file.name.clone()),
         );
-        http::send(
+        let resp = http::send(
             self.inner.id(),
             self.inner
                 .post("/api/files/local")
@@ -372,9 +372,14 @@ impl PrinterSession for OctoPrintSession {
                 .timeout(http::upload_timeout(file.data.len())),
         )
         .await?;
+        // OctoPrint can store the file under another name (spaces replaced); a start needs that one.
+        let v = http::json(self.inner.id(), resp).await.unwrap_or(Value::Null);
+        let path = str_at(&v, &["files", "local", "path"])
+            .unwrap_or(&file.name)
+            .to_owned();
         Ok(RemoteFile {
             printer_id: self.inner.id().to_owned(),
-            path: file.name.clone(),
+            path,
             name: file.name,
             sha256: Some(file.sha256),
         })

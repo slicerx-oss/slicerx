@@ -2667,3 +2667,42 @@ async fn a_u1_start_reads_a_large_file_back_however_long_it_takes() {
             .any(|l| l.starts_with("POST /printer/print/start"))
     );
 }
+
+// A server that stores a file under another name (OctoPrint can replace spaces) is asked to start the
+// name it stored.
+#[tokio::test]
+async fn octoprint_starts_the_name_the_server_stored() {
+    let (port, seen) = paced_printer(|line| {
+        let body = if line == "POST /api/files/local" {
+            r#"{"done":true,"files":{"local":{"name":"Plate_1.gcode","path":"Plate_1.gcode","origin":"local"}}}"#
+        } else {
+            "{}"
+        };
+        vec![(Duration::ZERO, body.to_owned())]
+    })
+    .await;
+    let gate = Arc::new(MemoryGate::new());
+    let session = OctoPrintConnector::new(gate.clone())
+        .connect(&config("bay-2", "octoprint", port), &secrets(&[]))
+        .await
+        .unwrap();
+    let file = job_file("Plate 1.gcode", JobKind::Gcode);
+    let token = gate.mint(
+        sx_connect::Action::Upload,
+        "bay-2",
+        &sx_connect::params::upload("bay-2", &file.name, &file.sha256),
+    );
+    let stored = session.upload(file, &token).await.unwrap();
+    assert_eq!(stored.name, "Plate 1.gcode");
+    let opts = StartOptions::default();
+    let token = gate.mint(
+        sx_connect::Action::Start,
+        "bay-2",
+        &sx_connect::params::start("bay-2", &stored, &opts),
+    );
+    session.start(&stored, opts, &token).await.unwrap();
+    assert_eq!(
+        seen.lock().unwrap().last().map(String::as_str),
+        Some("POST /api/files/local/Plate_1.gcode")
+    );
+}
