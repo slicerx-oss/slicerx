@@ -133,14 +133,20 @@ export function createArrange(shared: ToolShared) {
       let left = count
       // How many fit each plate: the host's own arrange, which turns each copy where that fits more, else a grid count from the box.
       const caps = await Promise.all(targets.map(async (t, k) => (ctx.project?.arrangeCapacity ? await ctx.project.arrangeCapacity(obj.id, t.vol, spacing, k + 1) : fitGrid(t.vol, ox, oy, spacing).perPlate)))
-      const even = Math.ceil(count / targets.length)
-      for (let k = 0; k < targets.length && left > 0; k++) {
-        const t = targets[k]
-        const cap = caps[k]
-        if (!t || cap === undefined) continue
-        const n = Math.min(cap, even, left)
+      const share = targets.map(() => 0)
+      const room = (k: number): number => Math.max(0, (caps[k] ?? 0) - (share[k] ?? 0))
+      // Shared evenly; what a small bed has no room for goes to the ones that have.
+      for (let open = targets.filter((_t, k) => room(k) > 0).length; left > 0 && open > 0; open = targets.filter((_t, k) => room(k) > 0).length) {
+        const even = Math.ceil(left / open)
+        for (const k of targets.keys()) {
+          const n = Math.min(room(k), even, left)
+          share[k] = (share[k] ?? 0) + n
+          left -= n
+        }
+      }
+      for (const [k, t] of targets.entries()) {
+        const n = share[k] ?? 0
         if (n <= 0) continue
-        left -= n
         const plate: ProjectPlate = { index: plates.length + 1, items: [{ objectId: obj.id, copies: n }] }
         if (t.printerId) plate.printerId = t.printerId
         plates.push(plate)

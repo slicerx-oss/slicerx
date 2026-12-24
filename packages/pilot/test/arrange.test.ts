@@ -80,3 +80,27 @@ describe('arrange on a host that lays copies in rows', () => {
     expect(env.project.plates()).toEqual([{ index: 1, items: [{ objectId: 'o1', copies: grid.perPlate }] }])
   })
 })
+
+describe('arrange across printers with different beds', () => {
+  const printer = (id: string, model: string) => ({ id, name: id, vendor: 'Bambu Lab', model })
+  async function copies(models: [string, string][], count: number) {
+    const { env, tool, ctx } = setup([80, 80, 10])
+    const c = ctx()
+    const out = await tool.run({ count, printers: models.map(([id]) => id) }, { ...c, host: { printers: { ...c.host.printers, list: async () => models.map(([id, m]) => printer(id, m)) } } as never })
+    return { out, plates: env.project.plates().map((p) => [p.printerId, p.items[0]?.copies]) }
+  }
+
+  it('gives a larger bed the copies a smaller one has no room for', async () => {
+    const small = await copies([['mini', 'A1 mini'], ['p1s', 'P1S']], 12)
+    expect(small.out.ok).not.toBe(false)
+    expect(small.plates).toEqual([['mini', 4], ['p1s', 8]])
+    expect((await copies([['p1s', 'P1S'], ['mini', 'A1 mini']], 12)).plates).toEqual([['p1s', 8], ['mini', 4]])
+    // the rest is shared out, not piled on the first printer with room
+    expect((await copies([['mini', 'A1 mini'], ['p1s', 'P1S'], ['x1c', 'X1 Carbon']], 18)).plates).toEqual([['mini', 4], ['p1s', 7], ['x1c', 7]])
+  })
+
+  it('still refuses what no split of the copies fits', async () => {
+    const { out } = await copies([['mini', 'A1 mini'], ['p1s', 'P1S']], 14)
+    expect(out).toMatchObject({ ok: false, summary: 'Only 13 of 14 fit on 2 plates. Add plates or printers.' })
+  })
+})
