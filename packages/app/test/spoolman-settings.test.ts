@@ -20,6 +20,12 @@ describe('Spoolman address', () => {
     expect(spoolmanUrl('spoolman.local:80')).toEqual({ url: 'http://spoolman.local:80' })
   })
 
+  it('keeps port 80 when it is typed', () => {
+    expect(spoolmanUrl('192.168.1.50:80')).toEqual({ url: 'http://192.168.1.50:80' })
+    expect(spoolmanUrl('http://spoolman.local:80/')).toEqual({ url: 'http://spoolman.local:80' })
+    expect(spoolmanUrl('http://spoolman.local')).toEqual({ url: 'http://spoolman.local:7912' })
+  })
+
   it('refuses https, a path and an empty field', () => {
     expect(spoolmanUrl('https://10.0.0.4:7912')).toEqual({ error: expect.stringMatching(/plain http/) })
     expect(spoolmanUrl('10.0.0.4:7912/api/v1')).toEqual({ error: expect.stringMatching(/without a path/) })

@@ -47,6 +47,12 @@ describe('the connected apps registry', () => {
     expect(appHostPort('https://bambuddy.local:443')).toBe('bambuddy.local:443')
   })
 
+  it('keeps a typed port that is the default of http or https', () => {
+    expect(appUrl(bambu, '192.168.1.50:80')).toEqual({ url: 'http://192.168.1.50:80' })
+    expect(appUrl(bambu, 'https://bambuddy.local:443/')).toEqual({ url: 'https://bambuddy.local:443' })
+    expect(appHostPort('http://192.168.1.50:80')).toBe('192.168.1.50:80')
+  })
+
   it('refuses an empty address, a path, https for Spoolman and other schemes', () => {
     expect(appUrl(bambu, '  ')).toHaveProperty('error')
     expect(appUrl(bambu, '192.168.1.50:8000/api/v1')).toHaveProperty('error')
