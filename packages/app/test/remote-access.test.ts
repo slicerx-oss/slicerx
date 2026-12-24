@@ -69,6 +69,22 @@ describe('remote access', () => {
     expect(h.calls).toEqual([])
   })
 
+  it('drops a failed check once the hub answers again, and keeps an error that still stands', async () => {
+    const h = hub()
+    let down = true
+    const remote: BridgeRemote = { ...h.remote, status: async () => { if (down) throw new Error('The bridge closed the connection'); return h.remote.status() } }
+    const r = createRemoteAccess({ remote, source: null, relayUrl: 'wss://relay.example.invalid' })
+    await r.refresh()
+    expect(r.getState().error).toMatch(/closed the connection/)
+    down = false
+    await r.refresh()
+    expect(r.getState().error).toBeUndefined()
+    // Why it could not turn on is not a failed check: the next one leaves it on show.
+    await r.setEnabled(true)
+    await r.refresh()
+    expect(r.getState().error).toMatch(/pair a phone first/)
+  })
+
   it('reads the quota in plain words', () => {
     expect(quotaText({ tier: 'anonymous', used: 250e6, cap: 1e9, resetsAt: Date.UTC(2026, 10, 1, 12), connections: 1, maxConnections: 4 })).toBe('250 MB of 1.0 GB used this month, resets Nov 1. 1 of 4 connections.')
   })

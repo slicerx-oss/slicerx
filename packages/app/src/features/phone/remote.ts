@@ -115,6 +115,8 @@ const pendingRights = new Set<string>()
 export function createRemoteAccess(opts: { remote: BridgeRemote; source: PairSource | null; relayUrl?: string | null; forget?: (pairingId: string) => Promise<void> }): RemoteAccess {
   const pending = new Set<string>()
   let state: RemoteState = { status: null, busy: false, ...(pendingRights.size ? { pendingRights: [...pendingRights] } : {}) }
+  /** What the last status check failed with. The next check that gets an answer takes it off the screen. */
+  let checkError: string | undefined
   const listeners = new Set<() => void>()
   const set = (next: RemoteState) => {
     state = next
@@ -133,9 +135,14 @@ export function createRemoteAccess(opts: { remote: BridgeRemote; source: PairSou
       try {
         const status = await opts.remote.status()
         // The quota is the relay's answer to a question the hub sends; ask again whenever remote access is on.
-        set({ ...state, status: status.enabled ? await opts.remote.quota().catch(() => status) : status })
+        const latest = status.enabled ? await opts.remote.quota().catch(() => status) : status
+        const { error, ...rest } = state
+        // Any other error, such as why it could not turn on, stays.
+        set({ ...rest, ...(error !== undefined && error !== checkError ? { error } : {}), status: latest })
+        checkError = undefined
       } catch (e) {
-        set({ ...state, error: text(e) })
+        checkError = text(e)
+        set({ ...state, error: checkError })
       }
     },
     async setToken(token) {
