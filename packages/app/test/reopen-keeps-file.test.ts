@@ -9,8 +9,9 @@ import { saveProject } from '../src/export/actions'
 import { writeProject } from '../src/export/threemf'
 import { boxMesh } from '../src/plate/mesh-ops'
 import { compose } from '../src/plate/transform'
-import { KEPT_NOTE, keepProject, listRecent, memorySnapshots, openSnapshot, setSnapshotStore } from '../src/project/autosave'
+import { AUTOSAVE_ID, KEPT_NOTE, keepProject, listRecent, memorySnapshots, openSnapshot, setSnapshotStore } from '../src/project/autosave'
 import { isDirty, markClean, startDirtyTracking } from '../src/project/unsaved'
+import { recoverAfterViewCrash } from '../src/project/view-crash'
 import { addFileRefs, openModelBytes } from '../src/state/actions'
 import { get, set, type PlateEntry } from '../src/state/store'
 
@@ -136,5 +137,61 @@ describe('Reopen after a plate was replaced', () => {
     expect(names()).toEqual(['bracket', 'clip'])
     expect(get().projectFile).toBeNull()
     expect(isDirty()).toBe(false)
+  })
+
+  it('unsaved work stays in Recent projects when the file opened over it has the same name', async () => {
+    await openBracket()
+    set((s) => ({ plate: [...s.plate, entry('clip', 60)] }))
+    await addFileRefs(host, [{ ...BRACKET, id: 'other', path: '/home/maker/other/bracket.sx3mf' }], { fresh: true })
+    expect(names()).toEqual(['bracket'])
+    // The opened file is listed too, once its own copy is written.
+    await vi.waitFor(async () => expect((await listRecent()).some((r) => !r.dirty)).toBe(true))
+    const kept = (await listRecent()).filter((r) => r.dirty)
+    expect(kept.map((r) => [r.name, r.objects])).toEqual([['bracket.sx3mf', 2]])
+    await openSnapshot(host, kept[0]!)
+    expect(names()).toEqual(['bracket', 'clip'])
+  })
+
+  it('two unsaved designs named after the same first object are both kept', async () => {
+    set({ plate: [entry('a')] })
+    await openModelBytes(host, 'tower.sx3mf', design('tower'), undefined, { fresh: true })
+    set({ plate: [entry('a'), entry('b', 100)] })
+    await openModelBytes(host, 'tower.sx3mf', design('tower'), undefined, { fresh: true })
+    expect((await listRecent()).map((r) => [r.name, r.objects]).sort()).toEqual([['a.sx3mf', 1], ['a.sx3mf', 2]])
+  })
+
+  it('work reopened and kept again stays one entry, and saving it takes that entry away', async () => {
+    set({ plate: [entry('a')] })
+    await openModelBytes(host, 'tower.sx3mf', design('tower'), undefined, { fresh: true })
+    for (let i = 0; i < 2; i++) {
+      await openSnapshot(host, (await listRecent()).find((r) => r.dirty)!)
+      set((s) => ({ plate: [...s.plate, entry(`more${i}`, 100)] }))
+      await openModelBytes(host, 'tower.sx3mf', design('tower'), undefined, { fresh: true })
+    }
+    expect((await listRecent()).map((r) => [r.name, r.objects])).toEqual([['a.sx3mf', 3]])
+    await openSnapshot(host, (await listRecent())[0]!)
+    expect(await saveProject(host, { as: true })).toBe(true)
+    await vi.waitFor(async () => expect((await listRecent()).map((r) => r.dirty ?? false)).toEqual([false]))
+  })
+
+  it('an older version opened again from Recent projects does not replace the work edited since', async () => {
+    set({ plate: [entry('a')] })
+    await openModelBytes(host, 'tower.sx3mf', design('tower'), undefined, { fresh: true })
+    const older = (await listRecent()).find((r) => r.dirty)!
+    await openSnapshot(host, older)
+    set((s) => ({ plate: [...s.plate, entry('b', 100)] }))
+    // The same row again: the edited work is kept in it, and the older version is on the plates.
+    await openSnapshot(host, older)
+    expect(names()).toEqual(['a'])
+    await openModelBytes(host, 'tower.sx3mf', design('tower'), undefined, { fresh: true })
+    expect((await listRecent()).map((r) => r.objects).sort()).toEqual([1, 2])
+  })
+
+  it('work restored after the view crashed stays in Recent projects when another file is opened', async () => {
+    const data = new Uint8Array(design('a'))
+    await recoverAfterViewCrash(host, { unsaved: true, at: 2 }, { id: AUTOSAVE_ID, name: 'a.sx3mf', savedAt: 1, objects: 1, data, v: 2 })
+    expect(isDirty()).toBe(true)
+    await openModelBytes(host, 'tower.sx3mf', design('tower'), undefined, { fresh: true })
+    expect((await listRecent()).map((r) => [r.name, r.dirty])).toEqual([['a.sx3mf', true]])
   })
 })

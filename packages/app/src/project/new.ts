@@ -7,7 +7,7 @@ import { cancelSlice } from '../state/actions'
 import { get, set } from '../state/store'
 import { freshVary } from '../lib/sleipnir-default'
 import { forgetWaiting, releaseKeptBodies } from '../cad/waiting'
-import { confirmDiscard, markClean } from './unsaved'
+import { confirmDiscard, markClean, setKeptRow } from './unsaved'
 
 export function clearProject(): void {
   // Designs a design host keeps waiting for a first body belong to the project that is going: none can land now.
@@ -74,6 +74,7 @@ export function clearProject(): void {
   history().clear()
   // The solids the designs' replays kept go with them: no undo can bring those designs back now.
   releaseKeptBodies()
+  setKeptRow(null)
   markClean()
 }
 

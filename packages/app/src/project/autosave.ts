@@ -10,7 +10,7 @@ import type { FileRef, Host } from '@slicerx/contracts'
 import { DEFAULT_MODEL, demoModel } from '../lib/demo-models'
 import { allPlates } from '../plate/plates'
 import { lockedSession, setLockedSession } from './locked-session'
-import { confirmDiscard, isDirty, markClean } from './unsaved'
+import { confirmDiscard, isDirty, keptRow, markClean, setKeptRow } from './unsaved'
 import { appStore, get, openNote, set, type AppState } from '../state/store'
 
 export const AUTOSAVE_DELAY_MS = 4000
@@ -300,6 +300,9 @@ export async function findRecovery(): Promise<Snapshot | null> {
   return found
 }
 
+/** The row of a saved or opened project: one for each name. Unsaved work an open kept has a row of its own (keepProject). */
+const recentId = (name: string): string => `recent:${name.toLowerCase()}`
+
 /** Recent projects, newest first. */
 export async function listRecent(): Promise<Snapshot[]> {
   const rows = await snapshotStore().list().catch(() => [] as Snapshot[])
@@ -314,7 +317,7 @@ export async function recordRecent(name: string, data: ArrayBuffer | Uint8Array,
   if (bytes.byteLength > MAX_SNAPSHOT_BYTES) return
   try {
     const store = snapshotStore()
-    await store.put({ id: `recent:${name.toLowerCase()}`, name, savedAt: Date.now(), objects, data: bytes })
+    await store.put({ id: recentId(name), name, savedAt: Date.now(), objects, data: bytes })
     for (const old of (await listRecent()).slice(MAX_RECENT)) await store.remove(old.id)
   } catch {
     // Storage can be full or blocked; recent projects are a convenience.
@@ -323,12 +326,24 @@ export async function recordRecent(name: string, data: ArrayBuffer | Uint8Array,
 
 /** A project was saved: the autosave is no longer the only copy. */
 export async function projectSaved(name: string, data: Uint8Array): Promise<void> {
+  // Work an open kept and Reopen brought back is in its file now, so its row goes.
+  const row = keptRow()
+  setKeptRow(null)
   await snapshotStore().remove(AUTOSAVE_ID).catch(() => undefined)
+  if (row) await snapshotStore().remove(row).catch(() => undefined)
   await recordRecent(name, data)
 }
 
 export async function discardRecovery(): Promise<void> {
   await snapshotStore().remove(AUTOSAVE_ID).catch(() => undefined)
+}
+
+/**
+ * The row unsaved work goes back to when it is kept again, or null for a new one. Not the autosave, which a keep clears,
+ * and not the row of the work on the plates: this open keeps that work there.
+ */
+function ownRow(snap: Snapshot): string | null {
+  return snap.dirty && snap.id !== AUTOSAVE_ID && snap.id !== recentId(snap.name) && snap.id !== keptRow() ? snap.id : null
 }
 
 /** Opens a stored project onto the plates. Unsaved work on them is kept first, as for any open (keepBeforeOpen). */
@@ -339,7 +354,7 @@ export async function openSnapshot(host: Host, snap: Snapshot): Promise<void> {
   if (!opened) return
   const { openModelBytes } = await import('../state/actions')
   // Work an open kept comes back as it was: the same project file for Save, and unsaved when it was.
-  await openModelBytes(host, opened.name, opened.data, undefined, { fresh: true, restore: { file: snap.file ?? null, dirty: snap.dirty === true } })
+  await openModelBytes(host, opened.name, opened.data, undefined, { fresh: true, restore: { file: snap.file ?? null, dirty: snap.dirty === true, row: ownRow(snap) } })
   set({ projectsDialog: null })
 }
 
@@ -355,6 +370,7 @@ let kept: { host: Host; snap: Snapshot; since: number } | null = null
  */
 export async function keepProject(): Promise<Snapshot | null> {
   const n = objectCount()
+  const row = keptRow()
   const { sx3mfBytes } = await import('../export/actions')
   const plain = await sx3mfBytes(allPlates(get()), {}, { offPage: true })
   if (plain.byteLength > MAX_SNAPSHOT_BYTES) return null
@@ -367,7 +383,8 @@ export async function keepProject(): Promise<Snapshot | null> {
   const snap: Snapshot = key
     ? { id: '', name: name.replace(/\.sx3mf$/i, '.sxlock'), savedAt: Date.now(), objects: n, data: await (await import('@slicerx/embed/sxlock')).resealSxlock(plain, key), locked: true, v: SNAPSHOT_VERSION, ...was }
     : { id: '', name, savedAt: Date.now(), objects: n, data: plain, v: SNAPSHOT_VERSION, ...was }
-  snap.id = `recent:${snap.name.toLowerCase()}`
+  // Unsaved work is in no file, so it never shares a row with a project of the same name, which would replace it.
+  snap.id = was.dirty ? (row ?? `${recentId(snap.name)}:${snap.savedAt}`) : recentId(snap.name)
   const store = snapshotStore()
   await store.put(snap)
   // It is a recent project now, so the autosave of the same work is not offered back as well.

@@ -117,6 +117,20 @@ export function beginOpen(): OpenScope {
   }
 }
 
+let kept: string | null = null
+
+/**
+ * The recent projects row whose unsaved work is on the plates again (Reopen), or null. Keeping that work once more
+ * writes the same row, and saving it removes the row (autosave.ts).
+ */
+export function keptRow(): string | null {
+  return kept
+}
+
+export function setKeptRow(id: string | null): void {
+  kept = id
+}
+
 const listeners = new Set<(unsaved: boolean) => void>()
 let reported = false
 

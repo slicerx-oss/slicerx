@@ -10,7 +10,7 @@ import { DEFAULT_MODEL, demoModel } from '../lib/demo-models'
 import { markOpenEnded, markOpenStage, markOpenStarted } from '../lib/open-mark'
 import { clearProject } from '../project/new'
 import { keepBeforeOpen, MAX_SNAPSHOT_BYTES, sayKept } from '../project/autosave'
-import { beginOpen, markClean, markDirty, OpenSuperseded, type OpenScope } from '../project/unsaved'
+import { beginOpen, markClean, markDirty, OpenSuperseded, setKeptRow, type OpenScope } from '../project/unsaved'
 import { isGcodeName, openGcodeRef } from '../workspaces/preview/gcode-file'
 import { identity, uid } from './actions'
 import { get, jobOpened, markStale, openNote, set, toast, type ModelSource, type PlateEntry } from './store'
@@ -165,6 +165,8 @@ async function addBytes(host: Host, name: string, data: ArrayBuffer, scope?: Ope
 export interface OpenRestore {
   file: FileRef | null
   dirty: boolean
+  /** The recent projects row the work came from, when it is a row of its own (keptRow). */
+  row?: string | null
 }
 
 /**
@@ -192,6 +194,7 @@ export async function openModelBytes(host: Host, name: string, data: ArrayBuffer
     scope?.finish()
     if (scope && opts.restore && !scope.superseded) {
       set({ projectFile: opts.restore.file })
+      setKeptRow(opts.restore.row ?? null)
       if (opts.restore.dirty) markDirty()
     }
     // A kept project brought back (Reopen, Recent projects) was opened before, so it says so rather than Added.
