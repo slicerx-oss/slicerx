@@ -18,7 +18,7 @@ import { edgeLines } from './edges'
 import { holeSpecFor, THREADS, type Head, type Purpose, type Thread } from './hole-sizes'
 import { customHoleProblem } from '@slicerx/cad-history'
 import { applyHole } from './holes'
-import { editing, saveStep } from './history/ops'
+import { editing, nowOf, saveStep } from './history/ops'
 import { editingNumber } from './history/step-number'
 import { bindNext } from './history/record'
 import { Choice, close, errorText, Message, Note, num, Num, PointerHint, Row, Shell, useProbe, ToolFooter } from './panel-kit'
@@ -49,9 +49,12 @@ export function HoleTool() {
   const edit = (() => {
     const ed = editing()
     const p = ed?.step.params
-    return ed && p?.op === 'hole.apply' ? { index: ed.index, objectId: ed.entry.id, partIndex: Math.max(0, ed.step.part), params: p } : null
+    if (!ed || p?.op !== 'hole.apply') return null
+    // the hole where it is now that the object may have moved
+    const now = nowOf(ed.step, ed.entry.transform)
+    return { index: ed.index, objectId: ed.entry.id, partIndex: Math.max(0, ed.step.part), params: p, hole: { ...p.hole, entry: now.point(p.hole.entry), axis: now.dir(p.hole.axis) } }
   })()
-  const [picked, setPicked] = useDraft<Picked | null>('picked', edit ? { objectId: edit.objectId, partIndex: edit.partIndex, hole: edit.params.hole } : null, follow((p, now) => p && { ...p, hole: { ...p.hole, entry: now.point(p.hole.entry), axis: now.dir(p.hole.axis) } }))
+  const [picked, setPicked] = useDraft<Picked | null>('picked', edit ? { objectId: edit.objectId, partIndex: edit.partIndex, hole: edit.hole } : null, follow((p, now) => p && { ...p, hole: { ...p.hole, entry: now.point(p.hole.entry), axis: now.dir(p.hole.axis) } }))
   useDraftObject(picked?.objectId)
   const [purpose, setPurpose] = useDraft<Purpose>('purpose', edit ? 'custom' : 'clearance')
   const [thread, setThread] = useDraft<Thread>('thread', 'M3')

@@ -14,7 +14,7 @@ import { cameraBus } from '../plate/tools'
 import { get, set, toast, useApp } from '../state/store'
 import { edgeLines } from './edges'
 import { applyThread } from './holes'
-import { editing, saveStep } from './history/ops'
+import { editing, nowOf, saveStep } from './history/ops'
 import { editingNumber } from './history/step-number'
 import { bindNext } from './history/record'
 import { close, errorText, Message, Note, num, Num, PointerHint, Row, Shell, useProbe, ToolFooter } from './panel-kit'
@@ -47,7 +47,10 @@ export function ThreadTool() {
   const edit = (() => {
     const ed = editing()
     const p = ed?.step.params
-    return ed && p?.op === 'thread.apply' ? { index: ed.index, objectId: ed.entry.id, partIndex: Math.max(0, ed.step.part), params: p } : null
+    if (!ed || p?.op !== 'thread.apply') return null
+    // the hole or rod where it is now that the object may have moved
+    const now = nowOf(ed.step, ed.entry.transform)
+    return { index: ed.index, objectId: ed.entry.id, partIndex: Math.max(0, ed.step.part), params: p, thread: { ...p.thread, start: now.point(p.thread.start), axis: now.dir(p.thread.axis) } }
   })()
   const [picked, setPicked] = useDraft<Picked | null>('picked', null, follow((p, now) => p && { ...p, target: { ...p.target, start: now.point(p.target.start), axis: now.dir(p.target.axis) } }))
   useDraftObject(picked?.objectId ?? edit?.objectId)
@@ -88,7 +91,7 @@ export function ThreadTool() {
   const sizes = picked?.target.sizes ?? []
   const lengthMm = length.trim() === '' ? undefined : num(length)
   const fit = { mm: fitMm, measured: fitMeasured, words: fitWords }
-  const target: ThreadTarget | null = picked?.target ?? (edit ? { ...edit.params.thread, suggested: edit.params.spec.size, sizes: [] } : null)
+  const target: ThreadTarget | null = picked?.target ?? (edit ? { ...edit.thread, suggested: edit.params.spec.size, sizes: [] } : null)
   const sized = picked && size ? threadSpecFor(picked.target, lengthMm === undefined ? { size } : { size, lengthMm }, fit) : null
 
   const apply = async () => {
