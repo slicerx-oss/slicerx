@@ -19,11 +19,17 @@ export function offeredConnections(choices: readonly ConnectionId[], added: Read
   })
 }
 
+/** The port an address names, also the usual one of http or https, which a URL reads as none. */
+export function typedPort(address: string): string | undefined {
+  return /^[a-z]+:\/\/[^/?#]*:(\d+)(?:[/?#]|$)/i.exec(address)?.[1]
+}
+
 /** `host:port` of an app's address, for a printer form whose connection goes through that app. */
 export function appHostPort(baseUrl: string): string {
   try {
     const u = new URL(baseUrl)
-    return u.port ? `${u.hostname}:${u.port}` : u.hostname
+    const port = u.port || typedPort(baseUrl)
+    return port ? `${u.hostname}:${port}` : u.hostname
   } catch {
     return ''
   }

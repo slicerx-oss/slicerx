@@ -17,6 +17,7 @@ describe('Spoolman address', () => {
     expect(spoolmanUrl('192.168.1.50')).toEqual({ url: 'http://192.168.1.50:7912' })
     expect(spoolmanUrl(' spoolman.local:8000/ ')).toEqual({ url: 'http://spoolman.local:8000' })
     expect(spoolmanUrl('http://10.0.0.4:7912')).toEqual({ url: 'http://10.0.0.4:7912' })
+    expect(spoolmanUrl('spoolman.local:80')).toEqual({ url: 'http://spoolman.local:80' })
   })
 
   it('refuses https, a path and an empty field', () => {

@@ -5,6 +5,8 @@
 // secrets store. A printer connection that goes through an app (BamBuddy) is offered only once that app
 // is added, so nothing new shows for anyone who never adds one.
 
+import { typedPort } from './gate'
+
 export type ConnectedAppId = 'spoolman' | 'bambuddy' | 'home-assistant'
 
 export interface ConnectedApp {
@@ -76,7 +78,7 @@ export const appKeyName = (id: ConnectedAppId): string => `app-${id}`
 
 /**
  * The address as the hub takes it: `scheme://host:port` with no trailing slash. A bare host gets
- * `http://` and the app's own port. https is refused for an app that only serves plain http.
+ * `http://` and the app's own port, and a port that is typed stays. https is refused for an app that only serves plain http.
  */
 export function appUrl(app: ConnectedApp, input: string): { url: string } | { error: string } {
   let t = input.trim().replace(/\/+$/, '')
@@ -91,7 +93,7 @@ export function appUrl(app: ConnectedApp, input: string): { url: string } | { er
     return { error: `That is not an address, like 192.168.1.50 or ${app.id}.local:${app.defaultPort}.` }
   }
   if (u.pathname !== '/' && u.pathname !== '') return { error: 'Use the server address only, without a path.' }
-  return { url: `${u.protocol}//${u.hostname}:${u.port || app.defaultPort}` }
+  return { url: `${u.protocol}//${u.hostname}:${u.port || typedPort(t) || app.defaultPort}` }
 }
 
 export { appForConnection, appHostPort, offeredConnections } from './gate'

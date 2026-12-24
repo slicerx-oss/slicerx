@@ -5,6 +5,7 @@
 // answers, the Filament dialog shows the spools and the grams left.
 import { Button, Input, Pill } from '@slicerx/ui'
 import { useCallback, useEffect, useState } from 'react'
+import { typedPort } from '../connected-apps/gate'
 import { useHost } from '../host'
 import type { BridgeServices } from '../link/bridge'
 import { toast, useApp } from '../state/store'
@@ -16,7 +17,7 @@ export const SPOOLMAN_PORT = 7912
 
 /**
  * The address as the bridge takes it: `http://host:port` with no trailing slash. A bare host gets
- * `http://` and Spoolman's port 7912. Spoolman serves plain http on a home network; https is refused.
+ * `http://` and Spoolman's port 7912, and a port that is typed stays. Spoolman serves plain http on a home network; https is refused.
  */
 export function spoolmanUrl(input: string): { url: string } | { error: string } {
   let t = input.trim().replace(/\/+$/, '')
@@ -31,7 +32,7 @@ export function spoolmanUrl(input: string): { url: string } | { error: string } 
     return { error: 'That is not an address, like 192.168.1.50 or spoolman.local:7912.' }
   }
   if (u.pathname !== '/' && u.pathname !== '') return { error: 'Use the server address only, without a path.' }
-  return { url: `http://${u.hostname}${u.port ? `:${u.port}` : `:${SPOOLMAN_PORT}`}` }
+  return { url: `http://${u.hostname}:${u.port || typedPort(t) || SPOOLMAN_PORT}` }
 }
 
 type Check = { state: 'idle' } | { state: 'busy' } | { state: 'ok'; spools: number } | { state: 'bad'; message: string }
