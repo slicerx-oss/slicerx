@@ -47,6 +47,20 @@ describe('project file', () => {
     expect(calls).toEqual(['dialog', 'write /p/box.sx3mf', 'dialog'])
   })
 
+  it('a project saved under another file type asks again, since Save writes only over a .sx3mf', async () => {
+    const { host, calls } = fakeHost()
+    set({ plate: [entry('a')] })
+    vi.mocked(host.files.save).mockImplementation(async () => {
+      calls.push('dialog')
+      return { id: '1', name: 'box.3mf', size: 3, path: '/p/box.3mf' }
+    })
+    expect(await saveProject(host)).toBe(true)
+    // The bar and the window title keep showing the file it was saved to.
+    expect(get().projectFile?.name).toBe('box.3mf')
+    expect(await saveProject(host)).toBe(true)
+    expect(calls).toEqual(['dialog', 'dialog'])
+  })
+
   it('a new project is one empty plate with no file and no undo', () => {
     set({ plate: [entry('a')], projectFile: { id: '1', name: 'x.sx3mf', size: 1, path: '/x.sx3mf' } })
     set({ plates: [...get().plates, { id: 'plate-2', name: 'Plate 2', objects: [entry('b')], settings: { sequence: 'by-layer' } }] })

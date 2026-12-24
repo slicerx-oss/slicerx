@@ -192,7 +192,8 @@ export async function saveProject(host: Host, opts: { as?: boolean } = {}): Prom
   const bytes = await sx3mfBytes(plates)
   const blob = new Blob([bytes as BlobPart], { type: 'application/vnd.slicerx.sx3mf' })
   const file = get().projectFile
-  const ref = !opts.as && file && host.files.saveTo ? await host.files.saveTo(file, blob) : await host.files.save(`${fileBase()}.sx3mf`, blob, { accept: ['.sx3mf'] })
+  // Only a .sx3mf is written over; a project saved under a name without that ending asks again.
+  const ref = !opts.as && file && /\.sx3mf$/i.test(file.name) && host.files.saveTo ? await host.files.saveTo(file, blob) : await host.files.save(`${fileBase()}.sx3mf`, blob, { accept: ['.sx3mf'] })
   if (!ref) return false
   // Paint above filament 16 saves for every reader that takes it; one slicer can't show it, and the toast says so on its
   // second line, where Details would hide it.

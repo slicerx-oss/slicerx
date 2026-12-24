@@ -628,7 +628,7 @@ export interface AppState {
   printerChooserOpen: boolean
   /** G-code overrides a person chose from a project, by key, as they chose them. An edit since makes the key untrusted again. */
   vouchedGcode: Record<string, SettingValue>
-  /** The .sx3mf file the project was opened from or last saved to, where Save writes without asking. */
+  /** The file the project was opened from or last saved to. Save writes over a .sx3mf without asking. */
   projectFile: FileRef | null
   /** Counts jobs opened as a new project (a fresh open, or a project onto an empty plate); Model's reveal plays on a change. */
   jobSeq: number
