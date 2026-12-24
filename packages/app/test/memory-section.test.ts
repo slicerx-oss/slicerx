@@ -354,6 +354,19 @@ describe('Settings > Memory > Sync with my account', () => {
     await waitFor(() => expect(screen.queryByTestId('memory-sync')).toBeNull())
   })
 
+  it('turning it on shows the notes the account already has', async () => {
+    const theirs = fact('cloud', 'printer', 'Has a Prusa MK4S at work', 60)
+    rows.set(theirs.id, { id: theirs.id, fact: theirs })
+    token = 'session-token'
+    bindMemoryAccount(null)
+    bindMemoryAccount(account)
+    mountAs(OPT_IN)
+    await screen.findByText(/No notes yet/)
+    fireEvent.click(await screen.findByTestId('memory-sync'))
+    await waitFor(async () => expect(await store.list()).toEqual([theirs]))
+    await waitFor(() => expect(screen.queryByText(theirs.text)).not.toBeNull(), { timeout: 3000 })
+  })
+
   it('Undo brings a note back for good when the account already has the deletion', async () => {
     await store.put(SEED[0]!)
     token = 'session-token'

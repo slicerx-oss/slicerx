@@ -33,28 +33,28 @@ export interface AppMemory {
   sync: MemorySync
 }
 
-/** A memory store that tells its listeners after each change made through it. */
-export type WatchedMemory = MemoryStore & { subscribe(listener: () => void): () => void }
+/** A memory store that tells its listeners after each change made through it, and after one a sync made under it (`changed`). */
+export type WatchedMemory = MemoryStore & { subscribe(listener: () => void): () => void; changed(): void }
 
 function watched(store: MemoryStore): WatchedMemory {
   const listeners = new Set<() => void>()
-  const changed = <T>(p: Promise<T>): Promise<T> =>
-    p.then((v) => {
-      // a listener that throws never fails the save, nor keeps the others from hearing of it
-      for (const l of listeners) {
-        try {
-          l()
-        } catch (e) {
-          console.error('memory listener failed', e)
-        }
+  const changed = (): void => {
+    // a listener that throws never fails the save, nor keeps the others from hearing of it
+    for (const l of listeners) {
+      try {
+        l()
+      } catch (e) {
+        console.error('memory listener failed', e)
       }
-      return v
-    })
+    }
+  }
+  const after = <T>(p: Promise<T>): Promise<T> => p.then((v) => (changed(), v))
   return {
     list: () => store.list(),
-    put: (f) => changed(store.put(f)),
-    remove: (id) => changed(store.remove(id)),
-    clear: () => changed(store.clear()),
+    put: (f) => after(store.put(f)),
+    remove: (id) => after(store.remove(id)),
+    clear: () => after(store.clear()),
+    changed,
     subscribe(listener) {
       listeners.add(listener)
       return () => void listeners.delete(listener)
@@ -216,8 +216,8 @@ export function appMemory(edition: Pick<EditionConfig, 'id' | 'ai'>, opts: AppMe
   const base = (opts.open ?? openMemoryStore)(edition.id)
   // The remote is the one bindMemoryAccount registers (each call carries the session token). With sync off the
   // wrapper still keeps a tombstone for each removal, so the first sync carries them.
-  const sync = startMemorySync(base, edition.id, { onError: (e) => console.warn('memory sync failed', e), ...opts.sync, enabled: opts.sync?.enabled ?? memorySyncOn })
-  const store = watched(sync.store)
+  const sync = startMemorySync(base, edition.id, { onError: (e) => console.warn('memory sync failed', e), onPulled: () => store.changed(), ...opts.sync, enabled: opts.sync?.enabled ?? memorySyncOn })
+  const store: WatchedMemory = watched(sync.store)
   current = { edition: edition.id, local, syncMode, store, sync }
   setMemoryProvider(local ? memoryProvider(store) : null)
   return current

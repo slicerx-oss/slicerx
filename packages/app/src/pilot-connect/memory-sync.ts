@@ -31,6 +31,8 @@ export interface SyncOptions {
   remote?: MemoryRemote | null
   kv?: MemoryKeyValue
   now?: () => number
+  /** Called after a sync changed the local store. */
+  onPulled?: () => void
 }
 
 export type SyncResult = { pulled: number; pushed: number }
@@ -209,6 +211,7 @@ export async function syncMemory(store: MemoryStore, edition: string, opts: Sync
       }
     }
   }
+  if (pulled) opts.onPulled?.()
   if (send.length) await remote.push(edition, send)
   // A deletion waits here until a pull shows the server has it (its tombstone, or a newer edit from another device that
   // wins), since the server skips a write it finds too far ahead of its own clock. It also goes once the fact is back
