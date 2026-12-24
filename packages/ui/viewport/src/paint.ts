@@ -308,6 +308,14 @@ export function slabRegion(up: V3, lo: number, hi: number): PaintRegion {
   }
 }
 
+/** A region given in another frame: `to` takes a point of the mesh's own frame there. It must keep lines straight. */
+export function regionThrough(region: PaintRegion, to: (p: V3) => V3): PaintRegion {
+  return {
+    classify: (t) => region.classify([to(t[0]), to(t[1]), to(t[2])]),
+    contains: (p) => region.contains(to(p)),
+  }
+}
+
 /**
  * Limits a region to points that pass `allowed` (the clipping plane of the painter: what Orca skips is not painted). A
  * triangle with no allowed sample point (corners and center) is outside, one with only some is partial.

@@ -11,7 +11,7 @@ import { planeContour } from './contour'
 import type { PaintBindings } from './gizmobindings'
 import { overlayOffset, type ObjectEntry } from './model'
 import {
-  autoDetail, cylinderRegion, decodeTree, decodedEntries, encodeTree, fillByAngle, fillConnected, forEachPaintedLeaf, forEachPaintedLeafOfText, gapFill, gridFor, isLeaf, LazyPaintMap, lazyPaintTexts, paintDab, paintedLeafCount, paintLeafAt, paintPatch, paintTextLeafCount, replaceEverywhere,
+  autoDetail, cylinderRegion, decodeTree, decodedEntries, encodeTree, fillByAngle, fillConnected, forEachPaintedLeaf, forEachPaintedLeafOfText, gapFill, gridFor, isLeaf, LazyPaintMap, lazyPaintTexts, paintDab, paintedLeafCount, paintLeafAt, paintPatch, paintTextLeafCount, regionThrough, replaceEverywhere,
   slabRegion, sphereRegion, stateAt, trianglePoints, withPointFilter,
   type PaintMap, type PaintNode, type PaintRecorder, type PaintRegion, type Tri, type V3,
 } from './paint'
@@ -338,16 +338,22 @@ export class Painter {
     mesh.updateWorldMatrix(true, false)
     const local = hit.entry.group.worldToLocal(hit.point.clone())
     const scale = mesh.matrixWorld.getMaxScaleOnAxis() || 1
-    const rLocal = s.radiusMm / scale
     const state = this.state()
     const b = this.bindings()
     const mesh2 = { positions: src.positions, indices: src.indices }
     let changed: number[] = []
     if (s.tool === 'brush') {
-      const c: V3 = [local.x, local.y, local.z]
       const dirLocal = hit.dir.clone().transformDirection(mesh.matrixWorld.clone().invert())
       const d: V3 = [dirLocal.x, dirLocal.y, dirLocal.z]
-      let region: PaintRegion = s.shape === 'sphere' ? sphereRegion(c, rLocal) : cylinderRegion(c, d, rLocal, false)
+      // The brush is round on the plate, as its cursor is, also where the part is scaled more along one axis.
+      const c: V3 = [hit.point.x, hit.point.y, hit.point.z]
+      const toWorld = hit.entry.group.matrixWorld
+      const at = new Vector3()
+      const round = s.shape === 'sphere' ? sphereRegion(c, s.radiusMm) : cylinderRegion(c, [hit.dir.x, hit.dir.y, hit.dir.z], s.radiusMm, false)
+      let region: PaintRegion = regionThrough(round, (p) => {
+        at.set(p[0], p[1], p[2]).applyMatrix4(toWorld)
+        return [at.x, at.y, at.z]
+      })
       if (this.clipPlane()) {
         const tmp = new Vector3()
         region = withPointFilter(region, (p) => !this.isClipped(mesh.localToWorld(tmp.set(p[0], p[1], p[2]))))

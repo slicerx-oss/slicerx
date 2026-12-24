@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The SlicerX contributors
 // The paint overlay is built in one pass into arrays of their final size. It must draw exactly what the earlier build
 // drew: the painted leaf pieces in leavesOf order, their state's color, and the face normals computeVertexNormals gives.
-import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshStandardMaterial } from 'three'
+import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import { decodeTree, encodeTree, forEachPaintedLeaf, forEachPaintedLeafOfText, lazyPaintTexts, leavesOf, paintedLeafCount, paintTextLeafCount, readPaintTexts, trianglePoints, type PaintNode, type Tri } from '../src/paint'
 import { Painter } from '../src/painter'
@@ -184,5 +184,43 @@ describe('paint slot colors', () => {
     expect(redraws).toBe(1)
     painter.setColors(['#0000ff'])
     expect(redraws).toBe(2)
+  })
+})
+
+describe('paint on a part scaled along one axis', () => {
+  // A 24 mm square, facing up at z = 0 or facing the front at y = 0, on a part four times as tall as its mesh.
+  const square = (at: (u: number, v: number) => [number, number, number]) => {
+    const P = new Float32Array([...at(-12, -12), ...at(12, -12), ...at(12, 12), ...at(-12, 12)])
+    const { e, mesh } = entry()
+    mesh.userData.source = { positions: P, indices: new Uint32Array([0, 1, 2, 0, 2, 3]) }
+    e.group.scale.set(1, 1, 4)
+    e.group.updateMatrixWorld(true)
+    return { e, mesh, painter: new Painter(() => e, new Group(), () => {}, () => {}, () => CONTROL_PRESETS['orcaslicer'].gizmo.paint) }
+  }
+  /** How far the paint reaches from the origin along each axis, on the plate. */
+  const reach = (painter: Painter, mesh: Mesh): Vector3 => {
+    painter.sync()
+    const pos = (mesh.children[0] as Mesh).geometry.getAttribute('position')
+    const far = new Vector3()
+    for (let i = 0; i < pos.count; i++) {
+      const p = mesh.localToWorld(new Vector3().fromBufferAttribute(pos, i))
+      far.max(new Vector3(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)))
+    }
+    return far
+  }
+
+  it.each(['sphere', 'circle'] as const)('the %s brush covers the radius its cursor shows', (shape) => {
+    const top = square((u, v) => [u, v, 0])
+    top.painter.update({ tool: 'brush', shape, radiusMm: 4 })
+    top.painter.apply({ entry: top.e, part: 0, point: new Vector3(), dir: new Vector3(0, 0, -1), face: 0 })
+    const a = reach(top.painter, top.mesh)
+    expect(Math.abs(a.x - 4)).toBeLessThan(0.5)
+    expect(Math.abs(a.y - 4)).toBeLessThan(0.5)
+    const front = square((u, v) => [u, 0, v])
+    front.painter.update({ tool: 'brush', shape, radiusMm: 4 })
+    front.painter.apply({ entry: front.e, part: 0, point: new Vector3(), dir: new Vector3(0, 1, 0), face: 0 })
+    const b = reach(front.painter, front.mesh)
+    expect(Math.abs(b.x - 4)).toBeLessThan(0.5)
+    expect(Math.abs(b.z - 4)).toBeLessThan(0.5)
   })
 })
