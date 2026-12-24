@@ -1725,13 +1725,17 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
       const gone = () => new ToolInputError(`edges.${n}: no flat face faces (${e.normal.join(', ')}) within ${SET_REACH_MM} mm of (${e.at.join(', ')}) any more; pick the edge again with slicerx_geom_edge_pick`, 'invalid_input')
       if ('design' in on) {
         const d = on.design
+        // the part with the nearest such face: another part's can be within reach too
+        let near: { k: number; f: NonNullable<ReturnType<typeof setFace>>; gap: number } | undefined
         for (const [k, mesh] of d.parts.entries()) {
           if (on.part !== undefined && k !== on.part) continue
           const f = setFace(partTriangles(bakeMesh(mesh, d.transform)), e.at, e.normal)
-          if (!f) continue
-          part ??= k
-          p = await engine('edge.pick', { mesh: item(d, k), triangle: f.triangle, at: f.at })
-          break
+          const gap = f ? len(sub(e.at, f.at)) : Infinity
+          if (f && (!near || gap < near.gap)) near = { k, f, gap }
+        }
+        if (near) {
+          part ??= near.k
+          p = await engine('edge.pick', { mesh: item(d, near.k), triangle: near.f.triangle, at: near.f.at })
         }
       } else {
         const f = setFace(triangles(on.stlPath), e.at, e.normal)
@@ -1768,7 +1772,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
 
   const fillet = defineTool({
     name: 'geom.fillet',
-    version: '1.7.2',
+    version: '1.7.3',
     source: 'command',
     permission: 'slice',
     description:
@@ -1791,7 +1795,7 @@ export function cadTools(deps: { files: CadFiles; designs?: DesignHost | undefin
 
   const chamfer = defineTool({
     name: 'geom.chamfer',
-    version: '1.7.2',
+    version: '1.7.3',
     source: 'command',
     permission: 'slice',
     description:
