@@ -65,7 +65,7 @@ function readFont(file: File): Promise<string> {
 }
 
 /** A shape step opened from the history, as the fields of the shape tool. */
-function shapeEdit(): { index: number; entryId: string; part: number; face: PickedFace; type: ShapeType; f: Record<string, string>; font: string | undefined; svg: { name: string; text: string } | null; operation: 'new' | 'join' | 'cut'; pattern: Pattern | undefined } | null {
+function shapeEdit(): { index: number; entryId: string; part: number; face: PickedFace; type: ShapeType; f: Record<string, string>; font: string | undefined; svg: { name: string; text: string } | null; operation: 'new' | 'join' | 'cut'; pattern: Pattern | undefined; shape: Exclude<ExtrudeInput['shape'], { type: 'sketch' }>; spec: ExtrudeInput['spec'] } | null {
   const ed = editing()
   const p = ed?.step.params
   if (!ed || p?.op !== 'shape.extrude' || p.shape.type === 'sketch') return null
@@ -96,6 +96,9 @@ function shapeEdit(): { index: number; entryId: string; part: number; face: Pick
     svg: sh.type === 'svg' ? { name: p.name ?? 'SVG outline', text: sh.svg } : null,
     operation,
     pattern: p.pattern,
+    // what the step has and this tool has no field for (extent, draft, polygon fit, text alignment) is kept from these
+    shape: sh,
+    spec: p.spec,
   }
 }
 
@@ -176,17 +179,21 @@ function ShapeTool({ textOnly, svgFirst }: { textOnly: boolean; svgFirst?: boole
       case 'slot':
         if (!pos(width) || !pos(height)) return 'Length and width must be more than 0 mm.'
         return num(width) > num(height) ? { type, lengthMm: num(width), widthMm: num(height) } : 'A slot is longer than it is wide.'
-      case 'polygon':
+      case 'polygon': {
         if (!Number.isInteger(num(sides)) || num(sides) < 3 || num(sides) > 64) return 'A polygon has 3 to 64 sides.'
-        return pos(diameter) ? { type, sides: num(sides), diameterMm: num(diameter), fit: 'circumscribed' } : 'The diameter must be more than 0 mm.'
+        const was = edit?.shape.type === type ? edit.shape : { fit: 'circumscribed' as const }
+        return pos(diameter) ? { ...was, type, sides: num(sides), diameterMm: num(diameter) } : 'The diameter must be more than 0 mm.'
+      }
       case 'svg':
         if (!svg) return 'Choose an SVG file.'
-        return pos(width) ? { type, svg: svg.text, widthMm: num(width) } : 'The width must be more than 0 mm.'
-      case 'text':
+        return pos(width) ? { ...(edit?.shape.type === type ? edit.shape : {}), type, svg: svg.text, widthMm: num(width) } : 'The width must be more than 0 mm.'
+      case 'text': {
         if (!text.trim()) return 'Type the text.'
-        return pos(size) ? { type, text: text.trim(), sizeMm: num(size), align: 'center' } : 'The letter height must be more than 0 mm.'
+        const was = edit?.shape.type === type ? edit.shape : { align: 'center' as const }
+        return pos(size) ? { ...was, type, text: text.trim(), sizeMm: num(size) } : 'The letter height must be more than 0 mm.'
+      }
     }
-  }, [type, width, height, corner, ends, diameter, sides, text, size, svg])
+  }, [type, width, height, corner, ends, diameter, sides, text, size, svg, edit])
   const placed = Number.isFinite(num(x)) && Number.isFinite(num(y)) && Number.isFinite(num(turn))
   const depthOk = Number.isFinite(num(distance)) && num(distance) > 0
   const pattern = patternFromFields(patternFields, num)
@@ -237,7 +244,7 @@ function ShapeTool({ textOnly, svgFirst }: { textOnly: boolean; svgFirst?: boole
         frame: face.frame,
         shape,
         placement: { center: [num(x), num(y)], rotationDeg: num(turn) },
-        spec: { distanceMm: num(distance), operation: op },
+        spec: { ...edit?.spec, distanceMm: num(distance), operation: op },
         ...(face.target ? { target: face.target } : {}),
         ...(font ? { fontBase64: font.base64, fontName: font.name } : {}),
         name: shape.type === 'text' ? shape.text.slice(0, 24) : shape.type === 'svg' ? (svg?.name.replace(/\.svg$/i, '').slice(0, 24) || 'SVG outline') : SHAPE_NAMES[shape.type],

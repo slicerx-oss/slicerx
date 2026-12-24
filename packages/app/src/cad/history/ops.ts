@@ -14,7 +14,7 @@ import { commitMade, partColors } from '../commit'
 import { objectsFor } from '../dimensions'
 import { currentValues } from '../value-table'
 import { bindFor } from '../values'
-import { BED_FRAME, direction, followField, followFor, followsOf, invert, madeName, mainNumber, multiply, point, recordedOnSketch, replayHistory, unstopped, withFound, withPlaced, type History, type Placed, type HistoryMesh, type Mat4, type ReplayRequest, type ReplayResult, type SketchItem, type Step, type StepParams, type StepStatus } from '@slicerx/cad-history'
+import { BED_FRAME, direction, followField, followFor, followsOf, invert, madeName, mainNumber, multiply, newSlot, point, recordedOnSketch, replayHistory, unstopped, withFound, withPlaced, type History, type Placed, type HistoryMesh, type Mat4, type ReplayRequest, type ReplayResult, type SketchItem, type Step, type StepParams, type StepStatus } from '@slicerx/cad-history'
 import { sessionFonts, takeBind } from './record'
 import { exactSolids, noteFallBack, noteQuietLofts } from './exact-flag'
 import { brandAccent, editionHasCad } from '../../edition'
@@ -286,10 +286,13 @@ export function editing(): { entry: PlateEntry; step: Step; index: number } | nu
  * Saves the open step with new params, given in the object's world now, and replays the steps after
  * it. The step keeps its place and id; it is no longer suppressed.
  */
-export async function saveEdit(host: Loader, params: StepParams, extra: Pick<Step, 'uses'> = {}): Promise<{ status: StepStatus[] }> {
+export async function saveEdit(host: Loader, given: StepParams, extra: Pick<Step, 'uses'> = {}): Promise<{ status: StepStatus[] }> {
   const ed = editing()
   if (!ed) throw new Error('No step is open for editing.')
   const h = ed.entry.history!
+  // no tool shows the filament a new body's step names, so the step keeps its own
+  const slot = newSlot(ed.step.params)
+  const params = slot !== undefined && given.op === ed.step.params.op && !('slot' in given) ? ({ ...given, slot } as StepParams) : given
   const before = h.steps.slice(0, ed.index)
   const { broken: _b, suppressed: _s, follow: _f, bind: old, ...was } = ed.step
   // a loft or sweep saved from its panel names the sketches it now copies from, which may differ from before
