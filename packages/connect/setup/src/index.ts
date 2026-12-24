@@ -3,14 +3,14 @@
 // First-run printer setup on top of sx-link: the `discover` and `addPrinter` halves of
 // PrinterSetupHost (packages/contracts/src/lookfeel.ts), plus a connection test. Credentials go to
 // the keychain through the link and never appear in a return value.
-import type { DiscoveredPrinter, PrinterConfig, PrinterSetupHost, TunnelKind } from '@slicerx/contracts'
+import type { DiscoveredPrinter, PrinterConfig, PrinterInfo, PrinterSetupHost, TunnelKind } from '@slicerx/contracts'
 // The tunnel module on its own: Node runs these tests with type stripping, which needs the module's own file.
 import { tunnelHost } from '@slicerx/contracts/tunnel'
 import type { LinkHost, PrinterTestResult } from '@slicerx/link-client'
 import { CONNECTION_METHODS, PRINTER_MODELS, brandById, connectionMethod, type ConnectionId, type PrinterModel } from '@slicerx/printer-catalog'
 
 /** What the setup functions need from the bridge. `LinkHost` satisfies it. */
-export type SetupLink = Pick<LinkHost, 'discover' | 'addPrinter' | 'removePrinter' | 'setSecret' | 'deleteSecret' | 'testPrinter' | 'authorizePrinter'> & Partial<Pick<LinkHost, 'probe' | 'setPrinterTunnel'>>
+export type SetupLink = Pick<LinkHost, 'discover' | 'addPrinter' | 'removePrinter' | 'setSecret' | 'deleteSecret' | 'testPrinter' | 'authorizePrinter'> & Partial<Pick<LinkHost, 'list' | 'probe' | 'setPrinterTunnel'>>
 
 /** A printer a scan or a probe found: what it announced, without signing in. */
 export interface FoundSetupPrinter {
@@ -155,6 +155,16 @@ function buildConfig(id: string, name: string, family: ConnectionId, c: SetupCon
   }
 }
 
+/** Whether a printer the bridge already has is the one at the end of `c`: the same connection to the same address and port. */
+function samePrinter(p: PrinterInfo, family: ConnectionId, c: SetupConnection): boolean {
+  const method = connectionMethod(family)
+  // Every printer behind a connected app is saved with that app's address, so the address does not tell them apart.
+  if (p.plugin !== method.plugin || method.requiresApp) return false
+  if (c.tunnel) return p.tunnel === c.tunnel && p.host === tunnelHost(c.address.trim())
+  const { host, port } = parseAddress(c.address)
+  return !p.tunnel && p.host?.toLowerCase() === host.toLowerCase() && (p.port ?? method.defaultPort) === (port ?? method.defaultPort)
+}
+
 /** A discovered printer as setup shows it. The port is left out when it is the connection's usual one. */
 export function foundPrinter(p: DiscoveredPrinter): FoundSetupPrinter {
   const usual = CONNECTION_METHODS.find((m) => m.plugin === p.plugin)?.defaultPort
@@ -174,9 +184,11 @@ export function foundPrinter(p: DiscoveredPrinter): FoundSetupPrinter {
 export function createPrinterSetup(link: SetupLink): PrinterSetup {
   const local: LocalPrinter[] = []
   const taken = new Set<string>()
-  const freshId = (base: string) => {
+  /** An id neither this setup nor the bridge uses. `same` finds the printer itself among the bridge's, and it keeps its id. */
+  const freshId = (base: string, saved: readonly PrinterInfo[], same: (p: PrinterInfo) => boolean) => {
+    const used = (id: string) => taken.has(id) || saved.some((p) => p.id === id && !same(p))
     let id = base
-    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`
+    for (let n = 2; used(id); n++) id = `${base}-${n}`
     taken.add(id)
     return id
   }
@@ -215,7 +227,10 @@ export function createPrinterSetup(link: SetupLink): PrinterSetup {
       const name = input.name?.trim() || model?.name || input.profileId
       const family = input.connection ? resolveFamily(input.connection.family) : 'export'
       if (!family) throw new SetupError('bad_request', `Unknown connection type ${input.connection?.family ?? ''}.`)
-      const printerId = freshId(slug(model?.id ?? name))
+      const conn = family === 'export' ? undefined : input.connection
+      // The bridge keeps its printers between sessions, and adding an id it has replaces that printer.
+      const saved = (await link.list?.()) ?? []
+      const printerId = freshId(slug(model?.id ?? name), saved, (p) => conn !== undefined && samePrinter(p, family, conn))
       if (family === 'export' || !input.connection) {
         local.push({ printerId, name, ...(model ? { modelId: model.id } : {}), nozzleMm: input.nozzleMm })
         return { printerId }
@@ -234,7 +249,8 @@ export function createPrinterSetup(link: SetupLink): PrinterSetup {
         })
       } catch (e) {
         taken.delete(printerId)
-        if (ref) await link.deleteSecret(ref).catch(() => undefined)
+        // A printer the bridge already had is still there and still needs its code.
+        if (ref && !saved.some((p) => p.id === printerId)) await link.deleteSecret(ref).catch(() => undefined)
         throw e
       }
       // The keychain refused the code: the printer is saved, and the code lasts until the bridge quits.

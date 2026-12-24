@@ -176,6 +176,57 @@ test('credentials go to the secret store under a per-printer name and are remove
   assert.equal((calls.at(-1) as [Record<string, unknown>])[0].serial, undefined)
 })
 
+/** A hub that outlives the setup objects made for each connection: adding an id it already has replaces that printer. */
+function savedHub() {
+  const printers = new Map<string, { host: string; port?: number; plugin: string }>()
+  const secrets = new Map<string, string>()
+  const state = { fail: false }
+  const link = {
+    list: async () => [...printers].map(([id, p]) => ({ id, ...p })),
+    setSecret: async (n: string, v: string) => void secrets.set(n, v),
+    deleteSecret: async (n: string) => void secrets.delete(n),
+    addPrinter: async (config: { id: string; host: string; port?: number; plugin: string }) => {
+      if (state.fail) throw new Error('refused')
+      printers.set(config.id, { host: config.host, plugin: config.plugin, ...(config.port === undefined ? {} : { port: config.port }) })
+      return {} as never
+    },
+  } as unknown as Parameters<typeof createPrinterSetup>[0]
+  return { printers, secrets, state, link }
+}
+
+test('a second printer of the same model added in a later session leaves the first one and its code alone', async () => {
+  const { printers, secrets, state, link } = savedHub()
+  const add = (address: string, credential: string) => createPrinterSetup(link).addPrinter({ profileId: 'bambu-a1', nozzleMm: 0.4, connection: { family: 'bambu', address, credential } })
+  await add('192.168.1.9', '11111111')
+  assert.equal((await add('192.168.1.10', '22222222')).printerId, 'bambu-a1-2')
+  assert.deepEqual([...printers].map(([id, p]) => [id, p.host]), [['bambu-a1', '192.168.1.9'], ['bambu-a1-2', '192.168.1.10']])
+  assert.equal(secrets.get('printer-bambu-a1'), '11111111')
+
+  state.fail = true
+  await assert.rejects(add('192.168.1.11', '33333333'), /refused/)
+  assert.deepEqual([...secrets], [['printer-bambu-a1', '11111111'], ['printer-bambu-a1-2', '22222222']])
+})
+
+test('the same printer added again in a later session keeps its id and takes the new code', async () => {
+  const { printers, secrets, state, link } = savedHub()
+  const add = (address: string, credential: string) => createPrinterSetup(link).addPrinter({ profileId: 'bambu-a1', nozzleMm: 0.4, connection: { family: 'bambu', address, credential } })
+  await add('192.168.1.9', '11111111')
+  await add('192.168.1.10', '22222222')
+  assert.equal((await add('192.168.1.10:8883', '44444444')).printerId, 'bambu-a1-2')
+  assert.equal(printers.size, 2)
+  assert.equal(secrets.get('printer-bambu-a1-2'), '44444444')
+  // The printer is still saved after a refused add, so it is not left without a code.
+  state.fail = true
+  await assert.rejects(add('192.168.1.10', '44444444'), /refused/)
+  assert.equal(secrets.get('printer-bambu-a1-2'), '44444444')
+
+  // Two Klipper printers can share one computer, each on its own port.
+  state.fail = false
+  const klipper = (address: string) => createPrinterSetup(link).addPrinter({ profileId: 'voron-2.4-350', nozzleMm: 0.4, connection: { family: 'moonraker', address } })
+  assert.equal((await klipper('192.168.1.20')).printerId, 'voron-2-4-350')
+  assert.equal((await klipper('192.168.1.20:7126')).printerId, 'voron-2-4-350-2')
+})
+
 test('a code the keychain refuses still saves the printer, and the result says it is kept for the session', async () => {
   const link = {
     discover: async () => [],
