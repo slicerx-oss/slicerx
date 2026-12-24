@@ -32,16 +32,24 @@ function overridesOf(meta: PlateMeta | undefined, p: PlateEntry): { slotOverride
   return o ? { slotOverrides: o } : {}
 }
 
+/** The compensation a test measures, at the value that prints the model as drawn. */
+const UNCOMPENSATED: Partial<Record<CalibrationRun['test'], Record<string, number>>> = { shrinkage: { filament_shrink: 100 }, tolerance: { xy_hole_compensation: 0 } }
+
 /**
  * What a calibration plate changes in its settings. A filament's own value of a printer setting
  * (`filament_retraction_length`) wins over the printer's in the engine, so one for a setting the test steps by height
  * would print every band alike: it is left out (`nil`).
+ * A test read against the drawn size prints without the compensation it measures: the last result would hide what is left to measure.
  */
 function calibrationConfig(run: CalibrationRun | undefined, config: Record<string, unknown>): Record<string, SettingValue> {
   const out: Record<string, SettingValue> = {}
   for (const key of new Set(run?.ranges.flatMap((r) => Object.keys(r.settings)))) {
     const own = config[`filament_${key}`]
     if (own !== undefined) out[`filament_${key}`] = Array.isArray(own) ? own.map(() => 'nil') : 'nil'
+  }
+  for (const [key, value] of Object.entries((run && UNCOMPENSATED[run.test]) ?? {})) {
+    const own = config[key]
+    if (own !== undefined) out[key] = Array.isArray(own) ? own.map(() => value) : value
   }
   return out
 }
