@@ -603,3 +603,31 @@ fn new_plates_take_the_parts_with_no_room_in_one_call() {
     want.sort();
     assert_eq!(on_plates, want, "{report}");
 }
+
+/// A plate in one filament with a second painted on prints a prime tower, so the layout keeps its room free, as with
+/// two parts in two filaments. So does one part in a mix of two filaments. Paint in the part's own filament needs none.
+#[test]
+fn a_painted_or_mixed_second_filament_keeps_the_prime_towers_room() {
+    let config = a1(&json!({
+        "enable_prime_tower": true, "print_sequence": "by layer", "mixed_filaments": ["32:1,2:1,1"],
+    }));
+    let keep_out = |name: &str, paint: Option<&str>, slot: u8| {
+        let mut block = part("block", [40.0, 40.0, 4.0], [100.0, 100.0]);
+        block["slotOverrides"] = json!({"cube.stl": slot});
+        let mut req = request(&config, &[block], Some("arrange"));
+        if let Some(t) = paint {
+            req["meshes"]["c"] =
+                json!({"file": fixture("cube.stl"), "paint": {"0": {"color": {"0": t, "1": t}}}});
+        }
+        let (out, _) = run(name, "arrange", &req);
+        assert!(out.status.success(), "{}", stderr(&out));
+        stdout_json(&out)["keepOut"].to_string()
+    };
+    assert!(!keep_out("paint-own", Some("4"), 1).contains("prime-tower"));
+    // Filament 31 is one a deleted mix left: the part prints in filament 1.
+    assert!(!keep_out("mix-left", None, 31).contains("prime-tower"));
+    for (name, paint, slot) in [("mix", None, 32), ("paint-second", Some("8"), 1)] {
+        let zones = keep_out(name, paint, slot);
+        assert!(zones.contains("prime-tower"), "{name}: {zones}");
+    }
+}

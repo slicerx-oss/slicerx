@@ -564,9 +564,12 @@ fn zones(
     (out, keep_out, kinds)
 }
 
-/// How many filaments the plate prints in: the slots of its parts, and the support filaments when support or a raft
-/// prints.
+/// How many filaments the plate prints in: the slots of its parts and the colors painted on them (both filaments of a
+/// mixed one), and the support filaments when support or a raft prints.
 fn tools(plate: &Plate, cfg: &PrintConfig) -> usize {
+    // The slice refuses a list of mixed filaments that does not read.
+    let mixes = crate::mixed::Mixes::of(cfg).unwrap_or_default();
+    let loaded = crate::session::filament_count(cfg);
     let mut used: Vec<u8> = plate
         .objects
         .iter()
@@ -575,8 +578,13 @@ fn tools(plate: &Plate, cfg: &PrintConfig) -> usize {
                 .parts
                 .iter()
                 .filter(|p| !p.triangles.is_empty())
-                .map(|p| o.slot_for(&p.name, p.slot))
+                .flat_map(|p| {
+                    let painted = p.paint.iter().map(|f| f.state);
+                    std::iter::once(mixes.part_slot(o.slot_for(&p.name, p.slot), loaded))
+                        .chain(painted.filter(|s| !mixes.left_on_mix(*s, loaded)))
+                })
         })
+        .flat_map(|s| mixes.expand(s))
         .collect();
     if cfg.enable_support || cfg.raw_number("raft_layers", 0.0) > 0.0 {
         for k in ["support_filament", "support_interface_filament"] {
