@@ -1177,12 +1177,12 @@ pub fn curves(loops: &[Loop]) -> Result<Vec<CurveProfile>> {
     if let Some(i) = c.issues.into_iter().next() {
         return Err(Error::invalid("sketch", i.message));
     }
-    if loops.iter().any(has_spline) {
+    if loops.iter().any(|l| !l.construction && has_spline(l)) {
         return Err(Error::invalid("sketch", "splines go on the mesh path for now"));
     }
     let mut rings = Vec::new();
     let mut paths = Vec::new();
-    for (l, lp) in loops.iter().enumerate() {
+    for (l, lp) in loops.iter().enumerate().filter(|(_, lp)| !lp.construction) {
         let r = flatten(l, lp).map_err(|i| Error::invalid("sketch", i.message))?;
         paths.push(exact_path(lp, &r)?);
         rings.push(r.pts);
@@ -2028,6 +2028,23 @@ mod tests {
                 .contains("\"construction\":true")
         );
         assert!(!serde_json::to_string(&l[1]).unwrap().contains("construction"));
+    }
+
+    #[test]
+    fn exact_curves_leave_construction_out() {
+        // a closed circle, an open line and a spline, all construction, in and across one square
+        let l = loops(json!([
+            { "type": "circle", "center": [20, 20], "diameterMm": 20, "construction": true },
+            { "points": [[0, 0], [40, 0], [40, 40], [0, 40]] },
+            { "start": [-5, 5], "segments": [{ "type": "line", "to": [45, 5] }], "construction": true },
+            { "type": "spline", "points": [[5, 5], [15, 8], [10, 15]], "construction": true },
+        ]));
+        for n in [2, 3, 4] {
+            let p = curves(&l[..n]).unwrap();
+            assert_eq!(p.len(), 1, "{n} loops");
+            assert!(p[0].holes.is_empty(), "{n} loops: {:?}", p[0].holes);
+            assert!(matches!(p[0].outer, CurveLoop::Pieces { .. }), "{n} loops");
+        }
     }
 
     #[test]
