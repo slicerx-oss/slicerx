@@ -11,6 +11,7 @@ import type { ProjectObject } from '../../src/project'
 import { defineSkill, type ToolContext } from '../../src/tool'
 import { buildVolume, pickObject, round, type BuildVolume } from '../common'
 import { fitsVolume } from '../printer_match/index'
+import { composeRotation, currentRotation, standingParts } from '../orientation_search/geometry'
 import { arr, cm3, geomRun, meshInfo, newObject, num, objectGeometry, partFromGeom, rec, toGeomMesh, type GeomMesh } from '../geom_common/index'
 
 export type ConnectorChoice = 'dovetail' | 'pins' | 'pin' | 'dowel' | 'none'
@@ -30,20 +31,25 @@ interface CutPart {
   extra: boolean
 }
 
-/** Parts from a split or cut response, named after the object: A, B, C... and connector pieces. */
-function partsFrom(obj: ProjectObject, slot: number, pieces: { mesh: unknown; rotateZ90?: boolean }[], extras: unknown[]): CutPart[] {
+/**
+ * Parts from a split or cut response, named after the object: A, B, C... and connector pieces. `toModel` takes a piece
+ * back to the object's own coordinates, since the parts take the object's place with its rotation and scale.
+ */
+function partsFrom(obj: ProjectObject, slot: number, pieces: { mesh: unknown; rotateZ90?: boolean }[], extras: unknown[], toModel: (piece: MeshPart) => MeshPart): CutPart[] {
   const out: CutPart[] = []
   const letter = (k: number): string => (k < 26 ? String.fromCharCode(65 + k) : String(k + 1))
   pieces.forEach((p, k) => {
     const part = partFromGeom(p.mesh, `${obj.name} ${letter(k)}`, slot)
     if (!part) return
     const o = newObject(`${obj.id}-${letter(k).toLowerCase()}`, part.name, [part])
+    o.mesh = async () => [toModel(part)]
     out.push({ obj: o, part, sizeMm: o.bboxMm, rotateZ90: p.rotateZ90 === true, extra: false })
   })
   extras.forEach((e, k) => {
     const part = partFromGeom(e, `${obj.name} connector ${k + 1}`, slot)
     if (!part) return
     const o = newObject(`${obj.id}-connector-${k + 1}`, part.name, [part])
+    o.mesh = async () => [toModel(part)]
     out.push({ obj: o, part, sizeMm: o.bboxMm, rotateZ90: false, extra: true })
   })
   return out
@@ -91,12 +97,15 @@ export function createCut() {
       const pieces = Math.max(1, Math.ceil(z / vol.z))
       const planeZ = i.planeZ ?? round(z / pieces, 0)
       const g = ctx.host.geom ? await objectGeometry(obj) : null
+      // Cut as it stands on the plate, turned and scaled: the height asked for and the build volume go by that.
+      const stands = g ? await standingParts(ctx.project, obj.id, g.parts) : null
+      const mesh = stands ? toGeomMesh(stands.parts) : null
       const citations = vol.source ? ctx.kb.cite(ctx.kb.get('printer', vol.source)?.sources.slice(0, 2) ?? []) : []
       if (i.mode === 'compare') {
         let geomParts: number | null = null
         let geomCuts: { axis: string; atMm: number }[] = []
-        if (g && scale < 1) {
-          const s = await geometrySplit(ctx, g.mesh, vol, null, undefined)
+        if (mesh && scale < 1) {
+          const s = await geometrySplit(ctx, mesh, vol, null, undefined)
           geomParts = s.pieces.length
           geomCuts = s.cuts
         }
@@ -112,17 +121,17 @@ export function createCut() {
           ...(citations.length ? { citations } : {}),
         }
       }
-      if (g) {
+      if (g && stands && mesh) {
         const connector = connectorSpec(i.connector)
         if (i.planeZ !== undefined && i.planeZ >= z) return { ok: false, summary: `A cut at z ${i.planeZ} is above the top of the model (${round(z, 1)} mm)` }
-        const s = await geometrySplit(ctx, g.mesh, vol, connector, i.planeZ)
-        const parts = partsFrom(obj, g.parts[0]?.slot ?? 1, s.pieces, s.extras)
+        const s = await geometrySplit(ctx, mesh, vol, connector, i.planeZ)
+        const parts = partsFrom(obj, g.parts[0]?.slot ?? 1, s.pieces, s.extras, stands.toModel)
         if (parts.filter((p) => !p.extra).length < 2) return { ok: false, summary: 'The cut produced fewer than 2 parts; nothing changed', output: { warnings: s.warnings } }
         const infos = await Promise.all(parts.map((p) => meshInfo(ctx, toGeomMesh([p.part]))))
         const fit = parts.map((p) => fitsVolume(p.sizeMm, vol))
         if (ctx.project?.replaceObjects) {
           await ctx.project.replaceObjects([obj.id], parts.map((p) => p.obj))
-          for (const p of parts) if (p.rotateZ90) ctx.project.setRotation?.(p.obj.id, [0, 0, 90], 'turned 90 deg to fit')
+          for (const p of parts) if (p.rotateZ90) ctx.project.setRotation?.(p.obj.id, composeRotation(currentRotation(ctx.project, p.obj.id), [0, 0, 90]), 'turned 90 deg to fit')
         }
         const notes = [...s.warnings]
         if (g.parts.length > 1) notes.push(`The ${g.parts.length} parts were cut as one body on the first part's filament slot.`)

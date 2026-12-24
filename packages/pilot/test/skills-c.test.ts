@@ -12,7 +12,7 @@ import { createScriptedClient } from '../src/provider/scripted'
 import type { PilotTool, ToolContext, ToolHost } from '../src/tool'
 import { create as batchC } from '../skills/batch-c'
 import { calibrationNotes } from '../skills/calibrate/index'
-import { connectorSpec } from '../skills/cut/index'
+import { connectorSpec, createCut } from '../skills/cut/index'
 import { checkText } from '../skills/emboss/index'
 import { boxFacePoint, holeSolid, meshVolume, partFromGeom, reachAlong, toGeomMesh, unrotate } from '../skills/geom_common/index'
 import { hollowSaving } from '../skills/hollow/index'
@@ -38,7 +38,7 @@ function toolsWith(parts: MeshPart[] | null, withGeom: boolean) {
   const host: ToolHost = { printers: env.sim, slicer: createEvalSlicer(() => project) }
   if (withGeom && geom) host.geom = geom
   const ctx: ToolContext = { host, sessionId: 's', callId: 'c', signal: new AbortController().signal, context: { machine: MACHINE }, today: '2026-09-30', project, kb, progress: () => undefined }
-  const tools = new Map([...batchC(createShared()), createOrient() as unknown as PilotTool<never>].map((t) => [t.name, t as unknown as PilotTool<Record<string, unknown>>]))
+  const tools = new Map([...batchC(createShared()), createOrient() as unknown as PilotTool<never>, createCut() as unknown as PilotTool<never>].map((t) => [t.name, t as unknown as PilotTool<Record<string, unknown>>]))
   const run = async (name: string, input: Record<string, unknown>) => {
     const t = tools.get(name)
     if (!t) throw new Error(`no tool ${name}`)
@@ -219,6 +219,19 @@ describe.skipIf(!geom)('tools with geometry', () => {
     const out = await t.run('text_to_part', { name: 'Plate', solids: [{ type: 'plate', sizeMm: [40, 20, 3] }], holes: [{ diameterMm: 3.4, atMm: [10, 10, 0] }] })
     expect(out.output).toMatchObject({ holesCut: true, watertight: true })
     expect(out.summary).toMatch(/1 hole/)
+  })
+  it('cut goes by the object as it was turned, and the parts stay turned', async () => {
+    const post = primMesh(primitives([{ type: 'box', sizeMm: [200, 40, 40] }]), 'post')
+    const t = toolsWith([post], true)
+    t.project.objects()[0]!.bboxMm = [200, 40, 40]
+    t.project.setRotation?.('part', [0, 90, 0])
+    const out = await t.run('cut', { mode: 'split', printerModel: 'A1 mini', planeZ: 100, connector: 'none' })
+    expect(out.output).toMatchObject({ parts: [{ sizeMm: [40, 40, 100], fits: true, watertight: true }, { sizeMm: [40, 40, 100], fits: true, watertight: true }] })
+    for (const o of t.project.objects()) {
+      const xs = ((await o.mesh?.()) ?? []).flatMap((p) => Array.from(p.positions).filter((_v, k) => k % 3 === 0))
+      expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(100, 3)
+    }
+    expect(t.project.plates().map((p) => p.items[0]?.rotate)).toEqual([[0, 90, 0], [0, 90, 0]])
   })
 })
 

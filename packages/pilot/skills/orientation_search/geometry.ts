@@ -191,6 +191,68 @@ export async function placedParts(project: PilotProject, obj: ProjectObject): Pr
   return transformParts(await obj.mesh(), currentRotation(project, obj.id))
 }
 
+/** A copy of the parts under a row-major 3x3. A mirror turns the triangles over, so they still face outward. */
+function mapParts(parts: MeshPart[], m: number[][]): MeshPart[] {
+  const [a, b, c] = m as [number[], number[], number[]]
+  const det = (a[0] ?? 0) * ((b[1] ?? 0) * (c[2] ?? 0) - (b[2] ?? 0) * (c[1] ?? 0)) - (a[1] ?? 0) * ((b[0] ?? 0) * (c[2] ?? 0) - (b[2] ?? 0) * (c[0] ?? 0)) + (a[2] ?? 0) * ((b[0] ?? 0) * (c[1] ?? 0) - (b[1] ?? 0) * (c[0] ?? 0))
+  return parts.map((p) => {
+    const positions = new Float32Array(p.positions.length)
+    for (let v = 0; v + 2 < positions.length; v += 3) {
+      const r = applyRot(m, [p.positions[v] ?? 0, p.positions[v + 1] ?? 0, p.positions[v + 2] ?? 0])
+      positions[v] = r[0]
+      positions[v + 1] = r[1]
+      positions[v + 2] = r[2]
+    }
+    const indices = det < 0 ? p.indices.map((_i, k) => p.indices[k % 3 === 0 ? k : k % 3 === 1 ? k + 1 : k - 1] ?? 0) : p.indices
+    const { normals: _stale, ...rest } = p
+    return { ...rest, positions, indices }
+  })
+}
+
+/** A part moved up by `dz`. A straight move, so exact normals still fit. */
+const lift = (p: MeshPart, dz: number): MeshPart => ({ ...p, positions: p.positions.map((x, k) => (k % 3 === 2 ? x + dz : x)) })
+
+function invert3(m: number[][]): number[][] {
+  const e = (i: number, j: number): number => m[i % 3]?.[j % 3] ?? 0
+  const minor = (i: number, j: number): number => e(i + 1, j + 1) * e(i + 2, j + 2) - e(i + 1, j + 2) * e(i + 2, j + 1)
+  const det = e(0, 0) * minor(0, 0) + e(0, 1) * minor(0, 1) + e(0, 2) * minor(0, 2)
+  return [0, 1, 2].map((i) => [0, 1, 2].map((j) => minor(j, i) / det))
+}
+
+export interface StandingParts {
+  /** The parts turned and scaled as the object is on its plate, the lowest point at Z 0. */
+  parts: MeshPart[]
+  /** Where the plate puts them in X and Y, mm. */
+  atMm: [number, number]
+  /** Takes a piece of `parts` back to the object's own coordinates, as modeled. */
+  toModel(piece: MeshPart): MeshPart
+}
+
+/**
+ * The object's parts as they stand on the plate, with its rotation and scale. Heights a person measures or asks for
+ * count from there. An object on no plate goes by its current rotation.
+ */
+export async function standingParts(project: PilotProject | undefined, objectId: string, parts: MeshPart[]): Promise<StandingParts> {
+  const on = project?.plates().find((p) => p.items.some((it) => it.objectId === objectId))?.index
+  const placed = project && on !== undefined ? firstCopy(await project.plate(on), objectId)?.transform : undefined
+  const t = placed ?? rotationMatrix(project ? currentRotation(project, objectId) : [0, 0, 0])
+  const m = [0, 1, 2].map((i) => [0, 1, 2].map((j) => t[j * 4 + i] ?? 0))
+  const atMm: [number, number] = [t[12] ?? 0, t[13] ?? 0]
+  const turned = m.some((row, i) => row.some((x, j) => Math.abs(x - (i === j ? 1 : 0)) > 1e-9))
+  const stood = turned ? mapParts(parts, m) : parts
+  const low = partsBox(stood).min[2]
+  if (!turned && Math.abs(low) < 1e-6) return { parts, atMm, toModel: (piece) => piece }
+  const back = invert3(m)
+  return {
+    parts: stood.map((p) => lift(p, -low)),
+    atMm,
+    toModel: (piece) => {
+      const up = lift(piece, low)
+      return turned ? (mapParts([up], back)[0] ?? up) : up
+    },
+  }
+}
+
 /** Axis-aligned size of the parts. */
 export function partsBox(parts: MeshPart[]): { min: Vec3; max: Vec3; size: Vec3 } {
   const min: Vec3 = [Infinity, Infinity, Infinity]

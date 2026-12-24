@@ -155,7 +155,9 @@ export function createMemoryProject(name: string, machine: PilotMachine, objects
     replaceObjects(ids, reps) {
       replaced.push(...ids)
       objs = [...objs.filter((o) => !ids.includes(o.id)), ...reps]
-      plates = reps.map((r, k) => ({ index: k + 1, items: [{ objectId: r.id, copies: 1 }] }))
+      // The parts of a turned object are turned as it was.
+      const rotate = plates.flatMap((p) => p.items).find((it) => ids.includes(it.objectId))?.rotate
+      plates = reps.map((r, k) => ({ index: k + 1, items: [{ objectId: r.id, copies: 1, ...(rotate ? { rotate } : {}) }] }))
     },
   }
 }

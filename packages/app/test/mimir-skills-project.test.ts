@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
 // mimir's skills on the app's own project, where plates hold several objects, each with its placement and settings: a
-// print schedule reads one copy's time and changes nothing.
+// print schedule reads one copy's time and changes nothing, and a cut goes by the object as it stands.
 import type { MeshHandle, SliceRequest } from '@slicerx/contracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { evalKb } from '../../pilot/evals/harness'
+import { createCut } from '../../pilot/skills/cut/index'
 import { createSchedule } from '../../pilot/skills/schedule/index'
 import { createShared } from '../../pilot/src/shared'
 import type { PilotTool, ToolContext, ToolHost } from '../../pilot/src/tool'
 import { NO_MARGINS, setMarginSource } from '../src/plate/arrange'
 import { history } from '../src/plate/history'
 import { boxMesh } from '../src/plate/mesh-ops'
-import { compose, dropToBed, type Vec3 } from '../src/plate/transform'
+import { bounds, compose, dropToBed, sizeOf, type Vec3 } from '../src/plate/transform'
 import { appStore, get, type PlateEntry } from '../src/state/store'
 import { appProject } from '../src/workspaces/mimir/project'
+import { liveEngine, wasmGeom } from './geom-engine'
 
 vi.mock('../src/state/profile-sync', async (load) => ({ ...(await load<typeof import('../src/state/profile-sync')>()), profileReady: async () => {} }))
 
+const engine = liveEngine ? await wasmGeom() : null
+const geom = { run: (op: string, input: unknown) => engine!.call(op, input) }
 const handle = (id: string): MeshHandle => ({ id, hash: id, name: id, triangles: 12, bboxMm: [1, 1, 1], openEdges: 0, parts: [] })
 
 /** A box standing at x, y, turned and scaled as given. */
@@ -49,6 +53,8 @@ async function run(tool: unknown, input: Record<string, unknown>, host: Record<s
   return t.run(t.input.parse(input), ctx)
 }
 
+const sizes = (e: PlateEntry): number[] => sizeOf(bounds(e.parts, e.transform)!).map((v) => Math.round(v * 10) / 10)
+
 beforeEach(() => {
   setMarginSource(() => NO_MARGINS)
   appStore.setState({ plate: [], plates: [{ id: 'plate-1', name: 'Plate 1', objects: [], settings: {} }], activePlate: 'plate-1', selection: null, selectedIds: [], historyEdit: null, objectSettings: {}, timeline: { bodies: [], items: [], marker: 0 }, bed: { ...get().bed, widthMm: 256, depthMm: 256, heightMm: 256 }, printerSlots: [], toast: null })
@@ -76,5 +82,30 @@ describe('a print schedule', () => {
     // with its own settings
     expect(s.requests[0]!.plate.objects[0]!.settings).toEqual({ wall_loops: 6 })
     expect(JSON.stringify(out.output)).not.toMatch(/failed/)
+  })
+})
+
+describe.skipIf(!engine)('a cut of an object as it stands', () => {
+  const pieces = () => get().plate.map(sizes)
+
+  it('cuts a post turned upright at the height asked for', async () => {
+    appStore.setState({ plate: [entry('post', [200, 40, 40], [128, 128], {}, { rotation: [0, 90, 0] })] })
+    const out = await run(createCut(), { mode: 'split', printerModel: 'A1 mini', planeZ: 120, connector: 'none' }, { geom, slicer: slicer() })
+    expect(out.summary).toMatch(/^2 /)
+    expect(pieces()).toEqual([[40, 40, 120], [40, 40, 80]])
+  })
+
+  it('cuts a scaled object at the height it has on the plate', async () => {
+    appStore.setState({ plate: [entry('post', [20, 20, 100], [128, 128], {}, { scale: [2, 2, 2] })] })
+    await run(createCut(), { mode: 'split', printerModel: 'A1 mini', planeZ: 150, connector: 'none' }, { geom, slicer: slicer() })
+    expect(pieces()).toEqual([[40, 40, 150], [40, 40, 50]])
+  })
+
+  it('splits an object scaled over the bed size into parts that fit', async () => {
+    appStore.setState({ plate: [entry('post', [20, 20, 100], [128, 128], {}, { scale: [2, 2, 2] })] })
+    const out = await run(createCut(), { mode: 'split', printerModel: 'A1 mini', connector: 'none' }, { geom, slicer: slicer() })
+    expect(out.ok).not.toBe(false)
+    expect(get().plate).toHaveLength(2)
+    expect(pieces().reduce((h, s) => h + s[2]!, 0)).toBeCloseTo(200, 1)
   })
 })
