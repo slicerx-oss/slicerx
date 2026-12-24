@@ -256,6 +256,9 @@ pub(crate) fn assign(
         let mut start = u32::try_from(points.len()).unwrap_or(u32::MAX);
         let mut owner = plan.as_ref().map_or_else(|| owner_at(first), |(o, _)| *o);
         push_point(&mut points, &mut zs, &mut flows, first, z_of(range.start));
+        // The owner at the last point, when it changed only there: the next segment says whether the path goes on
+        // into that object or turns back at its boundary.
+        let mut at_a: Option<u16> = None;
         for (k, w) in pts.windows(2).enumerate() {
             let [a, b] = w else { continue };
             let (za, zb) = (z_of(range.start + k), z_of(range.start + k + 1));
@@ -263,7 +266,24 @@ pub(crate) fn assign(
                 Some((_, per)) => per.get_mut(k).map(std::mem::take).unwrap_or_default(),
                 None => crossings(*a, *b, &owner_at, Some(here)),
             };
-            // A support cut can fall on the segment's end point: the piece ends there, with no point added.
+            if let Some(next) = at_a.take()
+                && !cuts
+                    .first()
+                    .is_some_and(|&(q, _, o)| o == owner && turns_back(*a, q))
+            {
+                let end = u32::try_from(points.len()).unwrap_or(u32::MAX);
+                if end > start + 1 {
+                    paths.push(PathInfo {
+                        start,
+                        end,
+                        owner,
+                        ..*p
+                    });
+                }
+                start = end - 1;
+                owner = next;
+            }
+            // A cut can fall on the segment's end point: the piece ends there, with no point added.
             let mut at_b = None;
             for (q, t, next) in cuts {
                 if q == *b {
@@ -299,7 +319,9 @@ pub(crate) fn assign(
                 owner = next;
             }
             push_point(&mut points, &mut zs, &mut flows, *b, zb);
-            if let Some(next) = at_b {
+            if plan.is_none() {
+                at_a = at_b;
+            } else if let Some(next) = at_b {
                 let end = u32::try_from(points.len()).unwrap_or(u32::MAX);
                 if end > start + 1 {
                     paths.push(PathInfo {
@@ -340,7 +362,17 @@ pub(crate) fn assign(
     }
 }
 
-/// Where the owner changes along `a`-`b`: each crossing point, its share of the segment and the owner after it.
+/// How near a change of owner is found, mm.
+const CHANGE_MM: f64 = 0.001;
+
+/// True when a change of owner at `q` is the one at `a`, the point before it, undone: no farther than changes are found
+/// to.
+fn turns_back(a: Point, q: Point) -> bool {
+    seg_dist(mm(q), mm(a), mm(a)) <= 2.0 * CHANGE_MM
+}
+
+/// Where the owner changes along `a`-`b`: each crossing point, its share of the segment and the owner after it. A
+/// change found only at `b` is given there.
 /// `here`, the slices `owner_at` reads, lets a long segment no outline comes near skip the sampling ([`steady`]);
 /// None samples every segment.
 fn crossings(
@@ -385,7 +417,7 @@ fn crossings(
             continue;
         }
         let (mut lo, mut hi) = (prev.0, t);
-        while (hi - lo) * len > 0.001 {
+        while (hi - lo) * len > CHANGE_MM {
             let mid = f64::midpoint(lo, hi);
             if owner_at(at(mid)) == prev.1 {
                 lo = mid;
@@ -394,8 +426,8 @@ fn crossings(
             }
         }
         let q = at(hi);
-        if q != a && q != b {
-            out.push((q, hi, o));
+        if q != a {
+            out.push((q, if q == b { 1.0 } else { hi }, o));
         }
         prev = (t, o);
     }
@@ -601,10 +633,6 @@ fn support_cuts(pts: &[Point], r: &Reach, whole: u16, width: f64, min_held: f64)
         }
         for (q, t, next) in crossings(*a, *b, &under, None) {
             parts.push((s0 + t * len, next, Some((k, q, t))));
-        }
-        // A change found only at the end point (crossings leaves those out) starts there.
-        if parts.last().is_some_and(|s| s.1 != end) {
-            parts.push((s0 + len, end, Some((k, *b, 1.0))));
         }
     }
     // How long the path passes under each object; one under for less than `min_held` that is not the longest
@@ -1011,6 +1039,36 @@ mod tests {
         );
         assert_eq!(l.path_points(&l.paths[1]).first().copied(), Some(cut));
         assert!((length(&l) - before).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_line_with_a_point_on_the_seam_is_cut_there() {
+        let here = vec![square(0, 0.0, 0.0, 10.0, 10.0), square(1, 10.0, 0.0, 20.0, 10.0)];
+        let owners = |points: &[(f64, f64)]| {
+            let mut l = layer(points, Feature::SparseInfill);
+            let before = length(&l);
+            assign(&mut l, &here, &|_| None, 2.5);
+            assert!((length(&l) - before).abs() < 1e-6);
+            l.paths
+                .iter()
+                .map(|p| (p.owner, l.path_points(p).len()))
+                .collect::<Vec<_>>()
+        };
+        // A point on the seam is the object's that starts there: into it, the change is at the point itself.
+        assert_eq!(owners(&[(2.0, 5.0), (10.0, 5.0), (18.0, 5.0)]), [(0, 2), (1, 2)]);
+        // So it is at a point a hair past the seam, nearer than a change is found to, either way.
+        assert_eq!(
+            owners(&[(2.0, 5.0), (10.0005, 5.0), (18.0, 5.0)]),
+            [(0, 2), (1, 2)]
+        );
+        assert_eq!(
+            owners(&[(18.0, 5.0), (9.9995, 5.0), (2.0, 5.0)]),
+            [(1, 2), (0, 2)]
+        );
+        // A line that only touches the seam stays with its object, and so does one that ends on it.
+        let touch = owners(&[(2.0, 5.0), (10.0, 5.0), (2.0, 8.0)]);
+        assert!(touch.iter().all(|p| p.0 == 0), "{touch:?}");
+        assert_eq!(owners(&[(2.0, 5.0), (10.0, 5.0)]), [(0, 2)]);
     }
 
     #[test]
