@@ -181,6 +181,59 @@ fn obj_objects_are_bodies_and_split_into_objects() {
     assert_eq!(m.parts.len(), 2);
 }
 
+/// `box_obj` with each quad under its own `g` line, from group number `n` on.
+fn box_obj_by_face(first: usize, lo: f64, hi: f64, n: usize) -> String {
+    let mut k = n;
+    box_obj(first, lo, hi, None)
+        .lines()
+        .map(|l| {
+            if l.starts_with("f ") {
+                k += 1;
+                format!("g face{k}\n{l}\n")
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn obj_groups_that_are_patches_of_one_surface_stay_one_solid() {
+    let auto = |obj: &str| {
+        let m = import_obj(obj.as_bytes(), "cube", None, &opts()).unwrap();
+        auto::auto_import(auto::objects_of(&m), &m.unit, &auto::AutoOptions::default()).unwrap()
+    };
+    let r = auto(&box_obj_by_face(1, 0.0, 20.0, 0));
+    assert_eq!(r.objects.len(), 1);
+    assert_eq!(r.objects[0].name, "cube");
+    assert_eq!(r.objects[0].parts.len(), 1);
+    let mesh = &r.objects[0].parts[0].mesh;
+    assert!(mesh.edge_report().is_watertight());
+    assert!((mesh.volume() - 8000.0).abs() < 1e-6);
+    assert_eq!(r.objects[0].repair.repair.holes_filled, 0);
+    // each group with corners of its own, as some exporters write them
+    let mut own = String::new();
+    let shared = box_obj(1, 0.0, 20.0, None);
+    let corners: Vec<&str> = shared.lines().filter(|l| l.starts_with("v ")).collect();
+    for (k, f) in shared.lines().filter(|l| l.starts_with("f ")).enumerate() {
+        own += &format!("g face{k}\n");
+        for i in f.split(' ').skip(1) {
+            own += &format!("{}\n", corners[i.parse::<usize>().unwrap() - 1]);
+        }
+        own += "f -4 -3 -2 -1\n";
+    }
+    let r = auto(&own);
+    assert_eq!(r.objects.len(), 1);
+    assert!((r.objects[0].parts[0].mesh.volume() - 8000.0).abs() < 1e-6);
+    // two such boxes apart are still two bodies
+    let two = box_obj_by_face(1, 0.0, 10.0, 0) + &box_obj_by_face(9, 20.0, 30.0, 6);
+    let r = auto(&two);
+    assert_eq!(r.objects.len(), 2);
+    for o in &r.objects {
+        assert!((o.parts[0].mesh.volume() - 1000.0).abs() < 1e-6);
+    }
+}
+
 #[test]
 fn too_many_colors_merge_to_the_limit() {
     let mut obj = String::new();

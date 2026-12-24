@@ -4,8 +4,11 @@
 // indices are resolved against the vertex list length before use
 #![allow(clippy::indexing_slicing)]
 
+use super::auto::find;
 use super::{ImportOptions, ImportedModel, RawBody, RawGroup, RawModel, mean_color};
 use crate::error::{Error, Result};
+use crate::vec3::V3;
+use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 
 pub type MtlLoader<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
@@ -37,6 +40,57 @@ fn materials(text: &str) -> HashMap<String, [u8; 3]> {
             }
             _ => {}
         }
+    }
+    out
+}
+
+/// The bodies of a file whose `g` lines are its only names, with the ones that are patches of one surface as one body:
+/// two groups with an edge in common that is open in both. Closed groups stay apart. The body all the groups make takes
+/// the file's `name`, one that some of them make its first group's.
+fn join_patches(bodies: Vec<RawBody>, positions: &[V3], name: &str) -> Vec<RawBody> {
+    if bodies.len() < 2 {
+        return bodies;
+    }
+    // some exporters give each group corners of its own: the same place is the same corner
+    let mut places: FxHashMap<[u64; 3], u32> = FxHashMap::default();
+    let corner: Vec<u32> = positions
+        .iter()
+        .zip(0u32..)
+        .map(|(p, i)| *places.entry(p.map(|c| (c + 0.0).to_bits())).or_insert(i))
+        .collect();
+    let mut parent: Vec<usize> = (0..bodies.len()).collect();
+    let mut open: FxHashMap<(u32, u32), usize> = FxHashMap::default();
+    for (i, body) in bodies.iter().enumerate() {
+        let mut edges: FxHashMap<(u32, u32), usize> = FxHashMap::default();
+        for (tri, _) in body.groups.iter().flat_map(|g| &g.faces) {
+            let at = tri.map(|v| corner[v as usize]);
+            for (from, to) in [(at[0], at[1]), (at[1], at[2]), (at[2], at[0])] {
+                if from != to {
+                    *edges.entry((from.min(to), from.max(to))).or_default() += 1;
+                }
+            }
+        }
+        for (edge, _) in edges.into_iter().filter(|(_, faces)| *faces == 1) {
+            let other = *open.entry(edge).or_insert(i);
+            let (one, two) = (find(&mut parent, i), find(&mut parent, other));
+            parent[one.max(two)] = one.min(two);
+        }
+    }
+    let mut out: Vec<RawBody> = Vec::new();
+    let mut place: HashMap<usize, usize> = HashMap::new();
+    for (i, mut body) in bodies.into_iter().enumerate() {
+        let at = *place.entry(find(&mut parent, i)).or_insert(out.len());
+        match out.get_mut(at).and_then(|o| o.groups.first_mut()) {
+            Some(first) => {
+                for g in &mut body.groups {
+                    first.faces.append(&mut g.faces);
+                }
+            }
+            None => out.push(body),
+        }
+    }
+    if let [whole] = out.as_mut_slice() {
+        name.clone_into(&mut whole.name);
     }
     out
 }
@@ -165,6 +219,10 @@ pub fn import_obj(
             mtl_missing.join(", ")
         ));
     }
-    raw.bodies = bodies;
+    raw.bodies = if has_objects {
+        bodies
+    } else {
+        join_patches(bodies, &raw.positions, name)
+    };
     raw.finish(opts)
 }

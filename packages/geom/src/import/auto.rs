@@ -718,7 +718,7 @@ fn repair_sentence(r: &ObjectRepair) -> Option<String> {
     Some(format!("Repaired: {}.", bits.join(", ")))
 }
 
-fn find(p: &mut [usize], mut x: usize) -> usize {
+pub(super) fn find(p: &mut [usize], mut x: usize) -> usize {
     while p[x] != x {
         p[x] = p[p[x]];
         x = p[x];
