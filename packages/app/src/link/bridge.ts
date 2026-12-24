@@ -266,6 +266,13 @@ async function connect(host: Host, code?: string, again = false): Promise<boolea
         if (!requested) lost(host, bridge)
       }) ?? null
     set((s) => ({ bridgeStatus: { state: 'on', ...(bridge.hubKey ? { hubKey: bridge.hubKey } : {}) }, linkEpoch: s.linkEpoch + 1, fleetRefresh: Date.now() }))
+    // Spools read before this connection are read again through it. The old list stays until then, so a print that starts
+    // meanwhile still records what it uses.
+    if (get().spools !== null) {
+      void import('../inventory/spools').then((m) => {
+        if (live?.bridge === bridge) void m.loadSpools(host)
+      })
+    }
     toast(again ? 'Reconnected to the printer bridge' : 'Connected to the printer bridge', 'ok')
     return true
   } catch (e) {

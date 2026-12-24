@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
-import { describe, expect, it } from 'vitest'
-import { filterSpools, parseSpools, shortfalls, spoolFor, spoolVendors, type Spool } from '../src/inventory/spools'
+import type { Host } from '@slicerx/contracts'
+import { act, cleanup, render, screen } from '@testing-library/react'
+import { createElement } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { filterSpools, parseSpools, shortfalls, spoolFor, spoolVendors, useSpools, type Spool } from '../src/inventory/spools'
+import { connectBridge, disconnectBridge, resetBridge, setBridgeConnector, type ConnectedBridge } from '../src/link/bridge'
+import { get, set } from '../src/state/store'
 
 const spool = (id: number, remainingG: number): Spool => ({ id, material: 'PLA', vendor: 'Acme', name: `Red ${id}`, color: '#ff0000', remainingG, initialG: 1000 })
 
@@ -49,5 +54,44 @@ describe('spool filters', () => {
     expect(filterSpools(list, 'Acme', 'blue').map((s) => s.id)).toEqual([3])
     expect(filterSpools(list, '', 'petg zeta').map((s) => s.id)).toEqual([2])
     expect(filterSpools(list, 'Zeta', 'red')).toEqual([])
+  })
+})
+
+describe('the spools and the printer bridge', () => {
+  afterEach(async () => {
+    cleanup()
+    // connecting loads the card and print watchers without waiting for them
+    await vi.dynamicImportSettled()
+    resetBridge()
+    setBridgeConnector(null)
+    set({ spools: null })
+  })
+
+  it('a panel on screen before the bridge connects gets its spools once it does', async () => {
+    set({ spools: null })
+    const host = { printers: { callTool: async () => [] }, capabilities: { printers: 'sim', secureStorage: false } } as unknown as Host
+    const bridge = { printers: { callTool: async () => [spool(12, 640)] }, approvals: {}, setup: {}, close: () => undefined } as unknown as ConnectedBridge
+    setBridgeConnector({ automatic: false, connect: async () => bridge })
+    const Panel = () => createElement('p', null, `spools: ${useSpools(host).map((s) => s.id).join(', ')}`)
+    await act(async () => void render(createElement(Panel)))
+    expect(screen.getByText('spools:')).toBeTruthy()
+    await act(async () => void (await connectBridge(host, 'ABCD1234')))
+    await screen.findByText('spools: 12', undefined, { timeout: 45_000 })
+    await act(async () => disconnectBridge(host))
+  })
+
+  it('spools read before stay while a new connection reads them again, with no panel on screen', async () => {
+    set({ spools: [spool(12, 640)] })
+    let answer: (list: Spool[]) => void = () => undefined
+    const callTool = vi.fn(() => new Promise<Spool[]>((r) => (answer = r)))
+    const host = { capabilities: { printers: 'sim', secureStorage: false } } as unknown as Host
+    const bridge = { printers: { callTool }, approvals: {}, setup: {}, close: () => undefined } as unknown as ConnectedBridge
+    setBridgeConnector({ automatic: false, connect: async () => bridge })
+    await connectBridge(host, 'ABCD1234')
+    await vi.waitFor(() => expect(callTool).toHaveBeenCalledWith('spoolman', 'list_spools', {}), { timeout: 45_000 })
+    expect(get().spools).toEqual([spool(12, 640)])
+    answer([spool(12, 600)])
+    await vi.waitFor(() => expect(get().spools).toEqual([spool(12, 600)]))
+    disconnectBridge(host)
   })
 })
