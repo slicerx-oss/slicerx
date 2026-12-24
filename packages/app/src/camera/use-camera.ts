@@ -78,7 +78,10 @@ export function useCamera(printer: Pick<PrinterInfo, 'id' | 'name'> | null, qual
         if (s.onStatus) offStatus = s.onStatus(setStatus)
         else setStatus({ state: 'live' })
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'The camera did not start'))
+      .catch((e: unknown) => {
+        // A canceled open fails after the view moved on: the message is not about the camera it shows now.
+        if (!abort.signal.aborted) setError(e instanceof Error ? e.message : 'The camera did not start')
+      })
     return () => {
       abort.abort()
       offProblem?.()
