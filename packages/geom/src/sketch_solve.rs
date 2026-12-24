@@ -186,9 +186,10 @@ pub struct Solved {
 
 const TOL: f64 = 1e-9;
 const MAX_ITER: usize = 60;
-const VARS: usize = 8;
+// two arcs tangent where both end read the most: two centers, two starts and the joint
+const VARS: usize = 10;
 
-// forward-mode dual number: a value and its gradient over the (at most 8) parameters of one constraint
+// forward-mode dual number: a value and its gradient over the (at most `VARS`) parameters of one constraint
 #[derive(Debug, Clone, Copy)]
 struct D {
     v: f64,
@@ -1520,6 +1521,48 @@ mod tests {
         // the center sits square above both ends
         assert!((r.points[2][0] - r.points[1][0]).abs() < 1e-6, "{:?}", r.points);
         assert!((r.points[2][0] - r.points[3][0]).abs() < 1e-6, "{:?}", r.points);
+    }
+
+    #[test]
+    fn two_arcs_tangent_where_both_end() {
+        // an S curve: a clockwise arc is kept counterclockwise, so the joint is the end of both arcs
+        let mut s = Sketch {
+            points: vec![
+                [10.0, 10.0],
+                [10.0, 0.0],
+                [20.0, 10.0],
+                [30.0, 10.5],
+                [30.0, 20.0],
+            ],
+            entities: vec![
+                Entity::Arc {
+                    center: 0,
+                    start: 1,
+                    end: 2,
+                },
+                Entity::Arc {
+                    center: 3,
+                    start: 4,
+                    end: 2,
+                },
+            ],
+            constraints: vec![C::Tangent { a: 0, b: 1 }],
+        };
+        let r = solve(&s, None).unwrap();
+        assert_eq!((r.status, r.dof), (Status::Ok, 7));
+        // both centers in line with the joint
+        let [ca, _, p, cb, _] = r.points[..] else {
+            panic!("{:?}", r.points);
+        };
+        let cross = (ca[0] - p[0]) * (cb[1] - p[1]) - (ca[1] - p[1]) * (cb[0] - p[0]);
+        assert!(cross.abs() < 1e-6, "{:?}", r.points);
+        // and it still solves with a dimension on it
+        s.constraints.push(C::Radius {
+            circle: 1,
+            value: 8.0,
+        });
+        let r = solve(&s, None).unwrap();
+        assert_eq!((r.status, r.dof), (Status::Ok, 6));
     }
 
     #[test]
