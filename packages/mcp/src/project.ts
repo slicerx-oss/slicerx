@@ -392,6 +392,11 @@ export class McpProject implements PilotProject {
     return cfg
   }
 
+  /** The settings the project's profiles and overrides set, the ones they set to the schema's default too. */
+  chosenKeys(): Set<string> {
+    return new Set([...this.layers().flatMap((p) => Object.keys(p.config)), ...Object.keys(this.projectOverrides)])
+  }
+
   /**
    * Whether every G-code setting of a slice config is the text SlicerX ships for this project's profiles: the
    * defaults and the SlicerX and maker profiles, with no override, plate setting or other profile changing one.

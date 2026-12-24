@@ -93,17 +93,22 @@ export function perFilament(summary: Pick<SliceSummary, 'filament_mm' | 'filamen
   return { filamentMm, filamentG }
 }
 
-/** Keys that differ from the schema defaults: what profiles and overrides chose, which is all an engine with its own defaults needs. */
-export function explicitKeys(config: PrintConfig): Record<string, SettingValue> {
+/**
+ * What profiles and overrides chose, which is all an engine with its own defaults needs: the keys in `chosen`, and
+ * every other key that differs from the schema default. A chosen value that equals the default goes too, since the
+ * engine does not read every missing key as the schema default (smart_layer, wall_generator, the support gaps).
+ */
+export function explicitKeys(config: PrintConfig, chosen: ReadonlySet<string> = new Set()): Record<string, SettingValue> {
   const defaults = defaultConfig()
-  return Object.fromEntries(Object.entries(config).filter(([k, v]) => !sameValue(defaults[k], v)))
+  return Object.fromEntries(Object.entries(config).filter(([k, v]) => chosen.has(k) || !sameValue(defaults[k], v)))
 }
 
 /**
  * `trustGcode` says whether a request's custom G-code is the text SlicerX ships, so the engine's normal G-code
- * checks apply instead of the strict ones. Without it every request gets the strict checks.
+ * checks apply instead of the strict ones. Without it every request gets the strict checks. `chosen` gives the keys the
+ * open project's profiles and overrides set (explicitKeys).
  */
-export function createNodeSlicerHost(backend: SlicerBackend, outDir: string, trustGcode?: (config: Record<string, SettingValue>) => boolean): NodeSlicerHost {
+export function createNodeSlicerHost(backend: SlicerBackend, outDir: string, trustGcode?: (config: Record<string, SettingValue>) => boolean, chosen?: () => ReadonlySet<string>): NodeSlicerHost {
   const meshes = new Map<string, StoredMesh>()
   const slices = new Map<string, StoredSlice>()
 
@@ -156,7 +161,7 @@ export function createNodeSlicerHost(backend: SlicerBackend, outDir: string, tru
         plate: { bed: req.plate.bed, objects: jobObjects(req, dir) },
         modelPath: join(dir, 'plate.stl'),
         config: req.config,
-        explicitConfig: explicitKeys(req.config),
+        explicitConfig: explicitKeys(req.config, chosen?.()),
         profileNames: [],
         overrides: {},
         outDir: dir,
@@ -210,7 +215,7 @@ export function createNodeSlicerHost(backend: SlicerBackend, outDir: string, tru
         plate: { bed: req.plate.bed, objects },
         modelPath,
         config: req.config,
-        explicitConfig: explicitKeys(req.config),
+        explicitConfig: explicitKeys(req.config, chosen?.()),
         profileNames: [],
         overrides: {},
         outDir: dir,

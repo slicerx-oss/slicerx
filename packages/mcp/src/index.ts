@@ -175,7 +175,7 @@ export async function createContext(opts: SlicerxMcpOptions = {}): Promise<Serve
   }
 
   const project: ProjectRef = { current: undefined }
-  const nodeSlicer = createNodeSlicerHost(slicer ?? createStubSlicer(), outDir, (config) => project.current?.gcodeIsShipped(config) ?? false)
+  const nodeSlicer = createNodeSlicerHost(slicer ?? createStubSlicer(), outDir, (config) => project.current?.gcodeIsShipped(config) ?? false, () => project.current?.chosenKeys() ?? new Set())
   const kb = createKb()
   const policy = { allowDirs: opts.allowDirs?.map((d) => resolve(d)), outDir, allowUrls: opts.allowUrls ?? true, samplesDir: store.paths.samplesDir }
   const profileStore = createProfileStore(resolve(opts.profilesDir ?? join(homedir(), '.config', 'slicerx', 'profiles')), localBroker)
