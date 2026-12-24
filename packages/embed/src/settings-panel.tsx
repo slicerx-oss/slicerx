@@ -133,8 +133,12 @@ export function SettingsPanel({ config, easy: easyIn, mode: modeIn = 'easy', onC
                     inputMode="decimal"
                     defaultValue={String(v ?? '')}
                     onBlur={(e) => {
-                      const n = Number(e.currentTarget.value)
-                      if (Number.isFinite(n)) setO(d.key, Math.min(d.max ?? Infinity, Math.max(d.min ?? -Infinity, n)))
+                      const text = e.currentTarget.value.trim()
+                      // left as it was: an override here would pin the setting against the Easy controls
+                      if (text === String(v ?? '')) return
+                      const n = Number(text)
+                      if (text !== '' && Number.isFinite(n)) setO(d.key, Math.min(d.max ?? Infinity, Math.max(d.min ?? -Infinity, n)))
+                      else e.currentTarget.value = String(v ?? '')
                     }}
                   />
                 )}
