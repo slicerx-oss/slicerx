@@ -120,6 +120,14 @@ describe('reading IGES files', () => {
     expect(read.triangles).toBe(328)
   })
 
+  it('reads a file whose sequence numbers are padded with spaces instead of zeros', () => {
+    const zeros = file('assembly.igs')
+    const padded = new TextDecoder('latin1').decode(zeros).replace(/^(.{73})(0+)(?=\d)/gm, (_, body: string, pad: string) => body + ' '.repeat(pad.length))
+    expect(padded.split('\n')[0]!.slice(72).trimEnd()).toBe('S      1')
+    expect(cadFormat(text(padded), 'x')).toBe('iges')
+    expect(toObj(readIges(occt, text(padded), 'assembly.igs'))).toEqual(toObj(readIges(occt, zeros, 'assembly.igs')))
+  })
+
   it('sews a file of loose surfaces into a closed solid, converts inches and says both', () => {
     const read = readIges(occt, file('bracket-inch.iges'), 'bracket-inch.iges')
     expect(read.unit).toBe('inch')

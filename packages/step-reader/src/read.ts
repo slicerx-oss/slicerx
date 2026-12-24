@@ -135,8 +135,9 @@ function igesKind(bytes: Uint8Array): 'iges' | 'compressed' | null {
   const first = igesRecords(latin1.decode(bytes.subarray(0, 4096)))[0] ?? ''
   if (first.length < 73) return null
   const section = first[72]
-  // The start section comes first; some writers leave it out and begin with the global section.
-  if ((section === 'S' || section === 'G') && /^\s*\d{7}\s*$/.test(first.slice(73, 80))) return 'iges'
+  // The start section comes first; some writers leave it out and begin with the global section. The record number is
+  // right aligned, and padded with zeros or with spaces.
+  if ((section === 'S' || section === 'G') && /^\s*\d+\s*$/.test(first.slice(73, 80))) return 'iges'
   if (section === 'C') return 'compressed'
   return null
 }
