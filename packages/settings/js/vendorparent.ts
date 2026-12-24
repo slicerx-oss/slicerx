@@ -9,7 +9,7 @@ import speedsJson from '@slicerx/profiles/process-speeds.json'
 import { listFilamentFamilies, loadVendorFile, resolveFilamentRaw } from './filaments'
 import { importFlat } from './import'
 import { listPrinterProfiles, printerConfig, printerProfile, processConfig } from './profiles'
-import { hasResolved, resolvedProfile } from './resolved'
+import { hasResolved, resolvedProcessNamed, resolvedProfile } from './resolved'
 
 export interface VendorParent {
   /** The profile's name, as the preset names it. */
@@ -91,7 +91,11 @@ export async function vendorParent(kind: SettingSection, name: string): Promise<
   }
   if (kind === 'process') {
     const at = processForProfile(name)
-    if (!at) return undefined
+    if (!at) {
+      // Makers name the presets of other nozzles by their own layer height: `0.30mm Standard @BBL X1C 0.6 nozzle`.
+      const other = await resolvedProcessNamed(name)
+      return other ? { name, config: other.process, printerId: other.printerId, nozzle: other.nozzle } : undefined
+    }
     const resolved = hasResolved(at.printerId) ? await resolvedProfile(at.printerId, at.tier, at.nozzle) : undefined
     const config = resolved?.process ?? processConfig(at.tier, at.nozzle ?? 0.4, at.printerId)
     return config ? { name, config, printerId: at.printerId, ...(at.nozzle ? { nozzle: at.nozzle } : {}) } : undefined

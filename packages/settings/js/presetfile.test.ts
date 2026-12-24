@@ -6,7 +6,10 @@ import { describe, expect, it } from 'vitest'
 import { BundleError, importPresetFiles, presetKind, readPresetBundle } from './presetfile'
 import { importPrusaIni, prusaProjectSettings, readPrusaConfig } from './prusa'
 import { buildReport, countDefaulted, reportText, settingLabel } from './report'
+import { listPrinterProfiles } from './profiles'
+import { resolvedNozzles, resolvedProfile } from './resolved'
 import { presetFixture, unzipForTest } from './testkit'
+import { vendorParent } from './vendorparent'
 
 const enc = new TextEncoder()
 const entries = (files: Record<string, string | Uint8Array>) => new Map(Object.entries(files).map(([k, v]) => [k, typeof v === 'string' ? enc.encode(v) : v]))
@@ -111,6 +114,24 @@ describe('preset bundles', () => {
     expect(p!.report.parent).toEqual({ name: 'Generic TPU', found: true })
     expect(p!.report.defaulted).toBe(0)
     expect(p!.values).toMatchObject({ filament_type: ['TPU'], filament_max_volumetric_speed: [3.2], nozzle_temperature: [235] })
+  })
+
+  it('finds the maker process preset of every nozzle SlicerX ships one for', async () => {
+    const [p] = await importPresetFiles([{ path: 'x.json', kind: 'process', json: { name: 'My 0.6', inherits: '0.30mm Standard @BBL X1C 0.6 nozzle', print_settings_id: 'My 0.6', wall_loops: '4' } }])
+    expect(p!.report.parent).toEqual({ name: '0.30mm Standard @BBL X1C 0.6 nozzle', found: true })
+    expect(p!.values).toMatchObject({ layer_height: 0.3, wall_loops: 4 })
+    let names = 0
+    for (const { id } of listPrinterProfiles()) {
+      for (const nozzle of await resolvedNozzles(id)) {
+        const shipped = await resolvedProfile(id, '', nozzle)
+        const name = shipped?.orca?.process
+        if (!name) continue
+        names++
+        const parent = await vendorParent('process', name)
+        expect(parent?.config['layer_height'], `${name} for ${id} ${nozzle}`).toBe(shipped.process['layer_height'])
+      }
+    }
+    expect(names).toBeGreaterThan(100)
   })
 })
 

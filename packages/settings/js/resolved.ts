@@ -4,7 +4,7 @@
 // extruder variant applied), as shipped data in packages/profiles/resolved/<brand>.json: only the keys that differ from the
 // schema defaults, and no G-code text (packages/profiles/gcode.json has ours). scripts/gen-resolved.ts writes the files.
 import type { PrintConfig } from '@slicerx/contracts/settings'
-import { printerProfile } from './profiles'
+import { listPrinterProfiles, printerProfile } from './profiles'
 
 /**
  * Nozzles the catalog offers for a printer (`<printer id> <size>`) that the maker's stock profiles have no machine preset
@@ -111,4 +111,20 @@ export async function resolvedProfile(printerId: string, tier: string, nozzle?: 
     process: process as unknown as PrintConfig,
     tier: used,
   }
+}
+
+/**
+ * The printer, nozzle size and settings of a maker process preset by its name (`0.30mm Standard @BBL X1C 0.6 nozzle`), when
+ * it is the one a printer's nozzle starts from. The other quality tiers are stored without their names, so they are not
+ * found. Loads the brands' files one by one until the name is found.
+ */
+export async function resolvedProcessNamed(name: string): Promise<{ printerId: string; nozzle: number; process: PrintConfig } | undefined> {
+  for (const p of listPrinterProfiles()) {
+    const top = (await load(p.brand))?.models[p.id]
+    if (!top) continue
+    for (const [size, part] of [[String(p.defaultNozzle), top] as const, ...Object.entries(top.nozzles ?? {})]) {
+      if (part.orca?.process === name) return { printerId: p.id, nozzle: Number(size), process: part.process[part.base] as unknown as PrintConfig }
+    }
+  }
+  return undefined
 }
