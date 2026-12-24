@@ -5,7 +5,7 @@
 // scaling, arranging, plates and object settings all come back the same way. Snapshots share
 // meshes by reference, so a step costs a few arrays, not geometry.
 import { lockedSession, resumeLockedSession } from '../project/locked-session'
-import { appStore, fullPlate, isCadTool, markStale, type AppState } from '../state/store'
+import { appStore, fullPlate, get, isCadTool, markStale, type AppState } from '../state/store'
 
 /** What one step restores. */
 export type Snapshot = Pick<AppState, 'plate' | 'selection'> & Partial<Pick<AppState, 'selectedIds' | 'plates' | 'activePlate' | 'objectSettings' | 'slotSetup' | 'mixes' | 'flush' | 'timeline' | 'rollback'>>
@@ -31,6 +31,8 @@ export interface History {
 function snap(s: AppState): Snapshot {
   const out: Record<string, unknown> = {}
   for (const k of KEYS) if (k in s) out[k] = s[k as keyof AppState]
+  // an object rolled back to look at a step or change it is kept whole: restoring closes the step
+  out['plate'] = fullPlate(s)
   return out as Snapshot
 }
 
@@ -49,6 +51,20 @@ export function quietly<T>(fn: () => T): T {
   } finally {
     quiet--
   }
+}
+
+/** What closes a history step open for editing or looked at: the object goes back to how it is, and the tool the step opened closes with it. */
+const stepClosed = (s: AppState): Partial<AppState> => ({ plate: fullPlate(s), historyEdit: null, ...(isCadTool(s.objectTool) ? { objectTool: null } : {}) })
+
+/**
+ * Closes a history step open for editing or looked at, outside undo, before its object leaves the shown plate: a step
+ * left open would slice the object with whatever plate is shown, and put it there when it closes. With `ids`, only
+ * when the step's object is one of them and on the plate.
+ */
+export function closeStep(ids?: ReadonlySet<string>): void {
+  const open = get().historyEdit
+  if (!open || (ids && (open.hidden || !ids.has(open.objectId)))) return
+  quietly(() => appStore.setState(stepClosed))
 }
 
 let step: object | null = null
@@ -147,8 +163,7 @@ export function createHistory(store = appStore, limit = 100): History {
     try {
       // A history step open for editing closes first: the object goes back to how it is, and the tool it opened
       // closes with it. That tool's panel is keyed to the step, so left open it would mount again with nothing to edit.
-      const open = store.getState().historyEdit
-      if (open) store.setState((s) => ({ plate: fullPlate(s), historyEdit: null, ...(isCadTool(s.objectTool) ? { objectTool: null } : {}) }))
+      if (store.getState().historyEdit) store.setState(stepClosed)
       const current = store.getState()
       to.push(taken(current))
       // A restored plate must not show the other plate's toolpaths while its own slice is absent.

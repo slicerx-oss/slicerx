@@ -10,7 +10,7 @@ import { selectedEntry } from './select'
 import { bake } from './mesh-ops'
 import { primitive, type PrimitiveShape } from './mesh-ops'
 import { bounds, compose, decompose, identity, multiply, type Mat4, type Trs, type Vec3 } from './transform'
-import { inStep } from './history'
+import { closeStep, inStep } from './history'
 import { removeObjects } from './remove'
 
 type Loader = { loadParts(name: string, parts: MeshPart[]): Promise<MeshHandle> }
@@ -86,6 +86,7 @@ async function loadVolumeMesh(host: Loader, e: PlateEntry, role: VolumeRole, par
  * way to bring a custom shape in as a cutter or a support blocker. The other object leaves the plate.
  */
 export async function useObjectAsVolume(host: Loader, role: VolumeRole, sourceId: string, targetId?: string, options: VolumeCreation = {}): Promise<string> {
+  closeStep(new Set([sourceId]))
   const target = need(targetId)
   const src = get().plate.find((p) => p.id === sourceId)
   if (!src || src.id === target.id) throw new Error('Pick a different object.')

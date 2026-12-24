@@ -13,6 +13,7 @@ import { lockedSession, resumeLockedSession } from '../project/locked-session'
 import { get, markStale, selectedIds, set, toast, type PlateEntry, type PlateVolumeEntry } from '../state/store'
 import { bedCircle, boxInBed } from './bed-shape'
 import { arrange, currentMargins, MARGIN_SAFETY_MM, printSizeOf } from './arrange'
+import { closeStep } from './history'
 import { placedLifted } from './lift'
 import { sourceId } from './object-settings'
 import { bounds, compose, identity, type Box, type Mat4 } from './transform'
@@ -67,6 +68,7 @@ export function copySelection(): number {
 
 /** Copy, then remove the originals in one step. */
 export function cutSelection(): number {
+  closeStep(new Set(selectedIds(get())))
   const n = copySelection()
   if (n === 0) return 0
   const ids = new Set(selectedIds(get()))

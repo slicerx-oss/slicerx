@@ -7,8 +7,8 @@ import { hotendMapConfig, nozzleMapConfig } from '../filament/nozzle-map'
 import { mixConfig } from '@slicerx/settings/mixed'
 import { usedMixes } from './paint-states'
 import { allPlates } from './all-plates'
-import { get, markStale, selectedIds, set, type AppState, type PlateEntry, type PlateMeta, type PlateSettings } from '../state/store'
-import { quietly } from './history'
+import { fullPlate, get, markStale, selectedIds, set, type AppState, type PlateEntry, type PlateMeta, type PlateSettings } from '../state/store'
+import { closeStep, quietly } from './history'
 import { plateTower } from './tower'
 import type { Mat4 } from './transform'
 
@@ -29,10 +29,11 @@ const newId = () => `plate-${Date.now().toString(36)}${(++seq).toString(36)}`
 
 /** Shows another plate. Not an edit: undo does not step back through plate switches. */
 export function switchPlate(id: string): void {
-  const s = get()
-  if (id === s.activePlate) return
-  const target = s.plates.find((p) => p.id === id)
+  if (id === get().activePlate) return
+  const target = get().plates.find((p) => p.id === id)
   if (!target) return
+  closeStep()
+  const s = get()
   quietly(() =>
     set({
       plates: s.plates.map((p) => (p.id === s.activePlate ? { ...p, objects: s.plate } : p.id === id ? { ...p, objects: [] } : p)),
@@ -70,7 +71,7 @@ export function duplicatePlate(id: string = get().activePlate): string | null {
   const s = get()
   const src = s.plates.find((p) => p.id === id)
   if (!src) return null
-  const objects = id === s.activePlate ? s.plate : src.objects
+  const objects = id === s.activePlate ? fullPlate(s) : src.objects
   const ids = new Map(objects.map((o) => [o.id, `obj_${Date.now().toString(36)}c${(++seq).toString(36)}`]))
   const volId = () => `vol_${Date.now().toString(36)}c${(++seq).toString(36)}`
   // where a design host landed an object, and the designs that landing moved over, stay with the original, as a paste's
@@ -105,6 +106,7 @@ export function duplicatePlate(id: string = get().activePlate): string | null {
 
 /** Removes a plate with its objects. The last plate cannot go. */
 export function removePlate(id: string): boolean {
+  if (id === get().activePlate && get().plates.length > 1) closeStep()
   const s = get()
   if (s.plates.length <= 1) return false
   const i = s.plates.findIndex((p) => p.id === id)
@@ -174,8 +176,9 @@ export interface NewPlateLayout {
 export function moveToNewPlates(layouts: readonly NewPlateLayout[]): { id: string; name: string; count: number }[] {
   const made: { id: string; name: string; count: number }[] = []
   for (const layout of layouts) {
-    const s = get()
     const ids = new Set(Object.keys(layout.transforms))
+    closeStep(ids)
+    const s = get()
     const rank = new Map((layout.order ?? []).map((id, i) => [id, i]))
     const moving = s.plate.filter((p) => ids.has(p.id))
     if (moving.length === 0) continue

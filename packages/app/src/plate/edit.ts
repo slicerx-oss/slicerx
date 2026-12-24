@@ -15,7 +15,7 @@ import { arrangesInEngine, engineArrange } from './engine-arrange'
 import { byObjectConfig } from './sequence-check'
 import { checkNow, checkRows, offerCheck } from './engine-check'
 import { wordsOf } from '@slicerx/ui/heimdall-words'
-import { inStep, quietly } from './history'
+import { closeStep, inStep, quietly } from './history'
 import { objectOverrides, partOverridesOf } from './object-settings'
 import { clonedName } from './parts'
 import { moveToNewPlates, switchPlate, type NewPlateLayout } from './plates'
@@ -502,6 +502,7 @@ export async function splitSelectedToParts(host: Loader): Promise<number> {
 
 /** Split to objects: each connected piece becomes its own object, left where it was, with what the object set for it. */
 export async function splitSelectedToObjects(host: Loader): Promise<number> {
+  closeStep(new Set(selectedIds()))
   const src = selectedEntry()
   if (!src) return 0
   if (src.history?.exact) throw new Error('Splitting into mesh objects would remove the required exact history. The design is unchanged.')
@@ -572,6 +573,7 @@ function mergedChoices(objs: readonly PlateEntry[], parts: MeshPart[]): Pick<Pla
 /** Merge the selected objects into the first one, as parts, each with its filament, settings, paint and volumes. */
 export async function mergeSelected(host: Loader): Promise<boolean> {
   const ids = selectedIds()
+  closeStep(new Set(ids))
   const plate = get().plate
   const objs = ids.map((id) => plate.find((p) => p.id === id)).filter((p): p is PlateEntry => Boolean(p))
   const first = objs[0]
