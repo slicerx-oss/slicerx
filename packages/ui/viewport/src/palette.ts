@@ -285,11 +285,15 @@ export function contrastRatio(a: string, b: string): number {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
 }
 
-/** Keeps pure black and white inside a range real filament reaches, so shading still reads. */
+/**
+ * Keeps black and white inside a range real filament reaches, so shading still reads: black shows as #1d1d21 and white as
+ * #ebebe6. A color nearly as dark or as light moves only part of that way, so a navy stays blue and a pale yellow yellow.
+ */
 export function displayHex(hex: string): string {
-  const [r, g, b] = hexToRgb(hex)
-  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b
-  if (l < 26) return '#1d1d21'
-  if (l > 240) return '#ebebe6'
+  const rgb = hexToRgb(hex)
+  const l = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+  const moved = (by: [number, number, number], t: number) => '#' + rgb.map((v, i) => Math.min(255, Math.max(0, Math.round(v + (by[i] as number) * t))).toString(16).padStart(2, '0')).join('')
+  if (l < 26) return moved([29, 29, 33], 1 - l / 26)
+  if (l > 240) return moved([-20, -20, -25], (l - 240) / 15)
   return hex
 }

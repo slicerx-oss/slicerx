@@ -3,7 +3,7 @@
 import { BufferAttribute, BufferGeometry, EdgesGeometry, IcosahedronGeometry, SphereGeometry, TorusKnotGeometry } from 'three'
 import { describe, expect, it } from 'vitest'
 import { creasedGeometry, featureEdges, weldVertices } from '../src/model'
-import { displayHex } from '../src/palette'
+import { displayHex, hexToRgb } from '../src/palette'
 
 // Unit cube, 8 shared corners, 12 outward-wound triangles.
 const P = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1])
@@ -166,5 +166,14 @@ describe('displayHex', () => {
     expect(displayHex('#000000')).toBe('#1d1d21')
     expect(displayHex('#ffffff')).toBe('#ebebe6')
     expect(displayHex('#ff9016')).toBe('#ff9016')
+  })
+
+  it('keeps the hue of a color as dark as black or as light as white', () => {
+    for (const hex of ['#0000ff', '#00008b', '#000080']) {
+      const [r, g, b] = hexToRgb(displayHex(hex))
+      expect(b - Math.max(r, g), hex).toBeGreaterThan(80)
+    }
+    const [r, g, b] = hexToRgb(displayHex('#ffff66'))
+    expect(Math.min(r, g) - b).toBeGreaterThan(80)
   })
 })
