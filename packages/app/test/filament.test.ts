@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { MeshHandle } from '@slicerx/contracts'
+import { matchSlots, type MeshHandle } from '@slicerx/contracts'
 import { deltaE2000, extruderCount, flushInputs, flushMatrix, flushValues, flushVolume, FLUSH_MAX, measuredFlush, minFlushFor, parseHex, printerMinFlush, loadFlushData, variantIndex } from '../src/filament/flush'
 import { materialType, resetSlots, slotFinish, resolveSlots, setFlushManual, setSlot, slotOverridesFor, swapPlateSlots } from '../src/filament/slots'
 import { flushPlan, slotConfig } from '../src/filament/slot-config'
@@ -108,6 +108,16 @@ describe('slots', () => {
     expect(materialType('PETG-CF')).toBe('PETG')
     expect(materialType('Support for ABS')).toBe('ABS')
     expect(materialType(undefined)).toBe('PLA')
+  })
+
+  it('reads every nylon as nylon, and matches it to the slot that holds it', () => {
+    for (const nylon of ['PAHT-CF', 'PA6-CF', 'PA6-GF', 'PPA-CF', 'PA12-CF']) {
+      const printerSlots = [{ id: 'A1', material: 'PLA', color: '#ffffff' }, { id: 'A2', material: nylon, color: '#000000' }]
+      set({ plate: [entry('a', [2])], printerSlots })
+      const used = resolveSlots(get()).filter((r) => r.used)
+      expect(used, nylon).toMatchObject([{ index: 2, type: 'PA' }])
+      expect(matchSlots(used, printerSlots), nylon).toEqual({ 2: 'A2' })
+    }
   })
 
   it('takes values from the person, then the printer, then the model, then a default', () => {

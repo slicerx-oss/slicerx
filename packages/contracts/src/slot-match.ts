@@ -46,6 +46,21 @@ export const NEAR_COLOR = 40
 export const baseMaterial = (m: string | undefined): string => (m ?? '').toUpperCase().split(/[^A-Z0-9]+/)[0] ?? ''
 
 /**
+ * The material family with every nylon as "PA": printers name nylon spools PAHT-CF, PA6-CF, PPA-CF and so on, where the
+ * filament of a plate may only say "PA".
+ */
+export const materialFamily = (m: string | undefined): string => {
+  const base = baseMaterial(m)
+  return /^(PA\d+|PAHT|PPA)$/.test(base) ? 'PA' : base
+}
+
+/** Whether a slot holds the material a filament names. A filament that only says "PA" takes any nylon. */
+export function sameMaterial(filament: string | undefined, slot: string | undefined): boolean {
+  const want = baseMaterial(filament)
+  return want === baseMaterial(slot) || want === materialFamily(slot)
+}
+
+/**
  * Loaded slots that can take over when the mapped one runs dry: another slot with the same material and a close
  * color, not already mapped to a filament of this print. The printer's own auto refill (Bambu AMS) works the same way, so
  * this shows what it will find. Different material or color does not qualify; a change like that would show in the print.
@@ -69,7 +84,7 @@ export function matchSlots(filaments: readonly MapFilament[], slots: readonly Ma
   const pairs: { f: number; s: string; d: number; order: number }[] = []
   slots.forEach((s, order) => {
     if (!s.material) return
-    for (const f of filaments) if (baseMaterial(s.material) === baseMaterial(f.type)) pairs.push({ f: f.index, s: s.id, d: colorDistance(s.color, f.color) + (s.id === EXTERNAL_SLOT ? NEAR_COLOR : 0), order })
+    for (const f of filaments) if (sameMaterial(f.type, s.material)) pairs.push({ f: f.index, s: s.id, d: colorDistance(s.color, f.color) + (s.id === EXTERNAL_SLOT ? NEAR_COLOR : 0), order })
   })
   pairs.sort((a, b) => a.d - b.d || a.f - b.f || a.order - b.order)
   const out: Record<number, string> = {}

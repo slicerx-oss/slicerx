@@ -3,7 +3,7 @@
 // The send card's spool strip, as data: every slot the printer reports, in its units' order, each with what it holds.
 // Nothing here invents a slot: a slot the printer does not report is not on the strip, and an empty one says so and
 // can't be picked. A loaded spool of another material than the plate was sliced for can't be picked either.
-import { baseMaterial, EXTERNAL_SLOT, type FilamentSlot, type PrinterLive } from '@slicerx/contracts'
+import { EXTERNAL_SLOT, sameMaterial, type FilamentSlot, type PrinterLive } from '@slicerx/contracts'
 import { colorName } from '../../filament/rail'
 import { slotGroups } from '../../features/fleet/hud'
 import { EXTERNAL_MARK, EXTERNAL_SPOOL, PICKED_SPOOL, SLOT_LABEL } from './send-words'
@@ -54,7 +54,7 @@ export function spoolUnits(slots: readonly FilamentSlot[], live: PrinterLive | u
         color,
         colorWord: color ? colorName(color) : '',
         empty,
-        other: !empty && material !== null && baseMaterial(s.material) !== baseMaterial(material),
+        other: !empty && material !== null && !sameMaterial(material, s.material),
         ...(feed !== undefined ? { feeds: Number(feed) } : {}),
       }
     }),

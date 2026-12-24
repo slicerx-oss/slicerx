@@ -120,9 +120,11 @@ async function sendNow(host: Host, printer: PrinterInfo): Promise<void> {
   const ending = printEnding(printer.plugin)
   const st0 = get()
   const filaments = resolveSlots(st0).filter((r) => r.used).map((r) => ({ index: r.index, color: r.color, type: r.type }))
+  // A filament that follows the printer is matched by its spool's own material, so of two nylons it gets its own.
+  const matching = filaments.map((f) => ({ ...f, type: (st0.slotSetup[f.index] ? undefined : st0.printerSlots[f.index - 1]?.material) || f.type }))
   // A printer that follows a slot map starts from the loaded slot of the same material and closest color; one that
   // does not takes filament N from slot N, which is what the sheet shows.
-  let auto = ending === '.gcode.3mf' ? matchSlots(filaments, st0.printerSlots) : slotMapFor(filaments.map((f) => f.index), st0.printerSlots)
+  let auto = ending === '.gcode.3mf' ? matchSlots(matching, st0.printerSlots) : slotMapFor(filaments.map((f) => f.index), st0.printerSlots)
   const isU1 = ['snapmaker', 'moonraker'].includes(printer.plugin ?? '') && /\bU1\b/i.test(printer.model)
   const toolheadNeeds = toolheadNeedsForPlate(s.result.stats.filamentG, plateSliceConfig(st0, st0.plates.find((p) => p.id === st0.activePlate)), resolveSlots(st0))
   let toolheads: ToolheadPlan | undefined

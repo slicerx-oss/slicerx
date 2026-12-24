@@ -3,7 +3,7 @@
 // Filament slots. A slot is what the plate calls "filament 1, 2, 3": a material, a brand and a color.
 // Where a slot's values come from, first match wins: what the person set, what the connected printer
 // reports for its AMS or MMU, the color and type the model file carries, a default (PLA).
-import { COLOR_SLOT_MAX, type FilamentSlot, type PlateObject } from '@slicerx/contracts'
+import { COLOR_SLOT_MAX, materialFamily, type FilamentSlot, type PlateObject } from '@slicerx/contracts'
 import type { FlushSettings } from './flush-defaults'
 import { allPlates } from '../plate/plates'
 import { appStore, get, set, type AppState, type PlateEntry, type PlateMeta } from '../state/store'
@@ -49,10 +49,10 @@ const defaultColors = () => defaultSlotColors(brandAccent())
 
 const TYPES = ['PLA', 'PETG', 'PET', 'ABS', 'ASA', 'PC', 'PA', 'TPU', 'PVA', 'HIPS', 'PP', 'PPS', 'PEEK', 'BVOH', 'EVA']
 
-/** "PLA Basic" gives "PLA"; anything unrecognized gives "PLA", the safe default. */
+/** "PLA Basic" gives "PLA" and any nylon ("PAHT-CF", "PA6-GF") "PA"; anything unrecognized gives "PLA", the safe default. */
 export function materialType(material: string | undefined): string {
   if (!material) return 'PLA'
-  const words = material.toUpperCase().split(/[^A-Z0-9]+/)
+  const words = material.toUpperCase().split(/[^A-Z0-9]+/).map(materialFamily)
   return words.find((w) => TYPES.includes(w)) ?? 'PLA'
 }
 

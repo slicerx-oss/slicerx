@@ -230,6 +230,28 @@ describe('the Print sheet on a Bambu Lab printer', () => {
   })
 })
 
+describe('the Print sheet with nylon loaded', () => {
+  it('starts a filament that follows the printer from its own slot, whatever the other slots hold', async () => {
+    const bambu = { id: 'a1', name: 'A1', vendor: 'Bambu Lab', model: 'A1', plugin: 'bambu-lan', nozzleCount: 1 } as never
+    const blob = new Blob([gcode()], { type: 'text/x-gcode' })
+    const host = { kind: 'web', printers: { status: async () => ({ state: 'idle', slots: [] }) }, approvals: {}, slicer: { exportGcode: async () => ({ blob, bytes: blob.size, sha256: 'x' }) } } as unknown as Host
+    const part = { ...obj('n', 'bracket', 60), handle: { id: 'n', hash: 'n', name: 'n', triangles: 12, bboxMm: [20, 20, 20], openEdges: 0, parts: [{ name: 'body', slot: 2, triangles: 12 }] } } as PlateEntry
+    const before = get().printerSlots
+    for (const other of ['PLA', 'PA6-CF']) {
+      const printerSlots = [{ id: 'A1', material: other, color: '#000000' }, { id: 'A2', material: 'PAHT-CF', color: '#000000' }]
+      set({ slice: { status: 'done', stale: false, result: { id: 'r1', layerCount: 100, warnings: [], stats: { timeS: 1487, filamentG: [0, 7.29], filamentMm: [0, 2403], cost: 0, toolChanges: 0 } } } as never, plate: [part], printerSlots, approval: null, printSheet: null })
+      const done = sendToPrinter(host, bambu)
+      await vi.waitFor(() => expect(get().printSheet?.check).toBeTruthy(), { timeout: 45_000 })
+      const ask = get().printSheet!
+      expect(ask.auto, other).toEqual({ 2: 'A2' })
+      expect(ask.filaments, other).toMatchObject([{ index: 2, type: 'PA' }])
+      ask.resolve(null)
+      await done
+    }
+    set({ plate: [], printerSlots: before, printSheet: null })
+  })
+})
+
 describe("mimir's printer.queue on a Bambu Lab printer", () => {
   it('gets the same .gcode.3mf the Print sheet sends, for the plate it sliced', async () => {
     const text = gcode()
