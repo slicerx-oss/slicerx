@@ -28,7 +28,8 @@ export const stepValue = (b: PilotSheetBind, value: number): number => Math.roun
 
 /**
  * Edits the steps a row is bound to, in order. `before` is the row's size before this edit: an edit the design keeps
- * with a step broken is put back to it, last step first, and reads as refused. When putting it back fails too, the
+ * with a step broken is put back to it, last step first, and reads as refused. So are the steps changed before one that
+ * refuses the edit. When putting it back fails too, the
  * design keeps what it then holds and the row says the edit was kept, showing the size the person typed. Without
  * `before` nothing is put back, and the edit reads as refused as it always has.
  */
@@ -48,13 +49,16 @@ export async function editRow(
     if (!input.success) return { parse: input.error.issues[0]?.message ?? 'That value does not fit this step.' }
     return edit.run(input.data, {} as never)
   }
+  /** An edit the step at `i` refused: the steps changed before it go back too, or the row shows the size they now hold. */
+  const back = async (i: number, out: Extract<RowEdit, { ok: false }>): Promise<RowEdit> =>
+    before === undefined || (await putBack(binds.slice(0, i).reverse(), before, step)) ? out : { ...out, value }
   const done: string[] = []
   for (const [i, b] of binds.entries()) {
     try {
       const out = await step(b, value)
-      if ('parse' in out) return { ok: false, reason: 'refused', summary: out.parse }
+      if ('parse' in out) return await back(i, { ok: false, reason: 'refused', summary: out.parse })
       if (out.ok === false) {
-        if (!isKeptEdit(out.summary)) return refused(out.summary)
+        if (!isKeptEdit(out.summary)) return await back(i, refused(out.summary))
         // the sheet's note reads a kept edit as refused, as the row does once it is put back
         if (before === undefined) return refused(out.summary, false)
         // the design kept this edit with a step broken: put back each step this row changed, last first
@@ -62,7 +66,7 @@ export async function editRow(
       }
       done.push(out.summary)
     } catch (e) {
-      return refused(e instanceof Error ? e.message : String(e))
+      return await back(i, refused(e instanceof Error ? e.message : String(e)))
     }
   }
   return { ok: true, summary: done.join('; ') }

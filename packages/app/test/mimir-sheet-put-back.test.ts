@@ -84,6 +84,20 @@ describe('a sheet edit the design keeps with a step broken', () => {
     expect(out).toMatchObject({ ok: false, reason: 'refused', summary: 'The part that step works on is no longer there, so the step was not made.' })
   })
 
+  it('puts back the steps before one that refuses the edit', async () => {
+    const d = design({ 3: 2, 5: 4 }, (step, v) => step === 5 && v === 4.5)
+    const out = await editRow(d.tools, two, 'radius', 4.5, 4)
+    expect(d.calls).toEqual([[3, 2.25], [5, 4.5], [3, 2]])
+    expect(d.values).toEqual({ 3: 2, 5: 4 })
+    expect(out).toEqual({ ok: false, reason: 'refused', summary: 'The part that step works on is no longer there, so the step was not made.', detail: expect.any(String) })
+  })
+
+  it('shows the typed size when a step before the refused one cannot be put back', async () => {
+    const d = design({ 3: 2, 5: 4 }, (step, v) => (step === 5 && v === 4.5) || (step === 3 && v === 2))
+    expect(await editRow(d.tools, two, 'radius', 4.5, 4)).toMatchObject({ ok: false, reason: 'refused', value: 4.5 })
+    expect(d.values).toEqual({ 3: 2.25, 5: 4 })
+  })
+
   it('without the old size puts nothing back and reads as refused, as before', async () => {
     const d = design({ 3: 4 })
     expect(await editRow(d.tools, one, 'radius', 6)).toMatchObject({ ok: false, reason: 'refused', summary: MAIN_ROW })
