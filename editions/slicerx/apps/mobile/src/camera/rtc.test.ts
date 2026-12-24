@@ -3,7 +3,8 @@
 import { feedsFor, type PairedCamera } from './feed'
 import type { RtcApi, RtcChannel, RtcPeer } from './webrtc'
 
-function fakeApi(state: 'connected' | 'failed') {
+/** `track` is the URL of a video track, which the answer brings as it is applied. */
+function fakeApi(state: 'connected' | 'failed', track?: string) {
   const made: { pc: RtcPeer; channel: { cb?: (e: { data: unknown }) => void }; closed: () => boolean }[] = []
   class Peer implements RtcPeer {
     localDescription: { sdp?: string } | null = null
@@ -11,6 +12,7 @@ function fakeApi(state: 'connected' | 'failed') {
     connectionState = 'new'
     private ch: { cb?: (e: { data: unknown }) => void } = {}
     private shut = false
+    private onTrack: ((e: unknown) => void) | null = null
     constructor() {
       made.push({ pc: this, channel: this.ch, closed: () => this.shut })
     }
@@ -27,9 +29,12 @@ function fakeApi(state: 'connected' | 'failed') {
       this.localDescription = d
     }
     async setRemoteDescription() {
+      if (track) this.onTrack?.({ streams: [{ toURL: () => track }] })
       this.connectionState = state
     }
-    addEventListener() {}
+    addEventListener(type: string, cb: (e: never) => void) {
+      if (type === 'track') this.onTrack = cb as (e: unknown) => void
+    }
     close() {
       this.shut = true
     }
@@ -82,6 +87,16 @@ it('away from home, a direct path carries JPEG pictures from the data channel', 
   expect(got).toEqual(['data:image/jpeg;base64,QUJD'])
   feed.close()
   expect(made[0]?.closed()).toBe(true)
+})
+
+it('away from home, an H.264 camera shows its video track, which came before the viewer listened', async () => {
+  const { api } = fakeApi('connected', 'stream-1')
+  const cam = camera(true, async () => ({ stream: 9, sdp: 'v=0 answer' }))
+  const feed = await feedsFor({ ...stillsOnly, camera: () => cam }, api).open('bay-1', { quality: 'low' })
+  const got: (string | undefined)[] = []
+  feed.onFrame((f) => got.push(f.rtcStream))
+  expect(got).toEqual(['stream-1'])
+  feed.close()
 })
 
 it('falls back to sealed JPEG through the relay when the direct path fails', async () => {

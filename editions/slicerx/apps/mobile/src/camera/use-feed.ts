@@ -47,7 +47,8 @@ export function useFeedFrom(feeds: CameraFeeds | null, printerId: string, enable
           recycle = setTimeout(() => live && setRound((n) => n + 1), Math.max(1000, feed.capMs - 5000))
         }
         const offFrame = feed.onFrame((f) => {
-          lastAt.current = Date.now()
+          // A video track is one frame for the whole stream, so only its end makes it stale.
+          lastAt.current = f.rtcStream ? 0 : Date.now()
           setView((v) => ({ ...v, frame: f, mode: feed.mode, loading: false, stale: false, unavailable: false }))
         })
         const offStats = feed.onStats((s) => setView((v) => ({ ...v, stats: s })))

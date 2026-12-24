@@ -51,8 +51,11 @@ export function rtcFeeds(camera: PairedCamera, api: RtcApi, o: { now?: () => num
       let closed = false
       let stream = -1
       let count = 0
+      // A video track arrives once, with the answer, before the caller can listen: kept for whoever does.
+      let track: FeedFrame | null = null
       const emitFrame = (f: FeedFrame) => {
         count++
+        track = f.rtcStream ? f : null
         for (const cb of frames) cb(f)
       }
       const end = () => {
@@ -114,6 +117,7 @@ export function rtcFeeds(camera: PairedCamera, api: RtcApi, o: { now?: () => num
         },
         onFrame: (cb) => {
           frames.add(cb)
+          if (track) cb(track)
           return () => void frames.delete(cb)
         },
         onStats: (cb) => {
