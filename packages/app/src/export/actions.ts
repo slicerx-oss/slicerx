@@ -8,7 +8,7 @@ import { loadSettings, type SettingsApi } from '../adapters/load'
 import { exportPlateGcode } from '../calibration/gcode'
 import { slotConfig } from '../filament/slot-config'
 import { currentHotends, currentMap, mapExtruders, mapHotends, masterExtruder, pickedMap } from '../filament/nozzle-map'
-import { usedSlots } from '../filament/slots'
+import { slotOverridesFor, usedSlots } from '../filament/slots'
 import { activeMeta, allPlates, projectBase, switchPlate } from '../plate/plates'
 import { printBlock } from '../plate/heimdall'
 import { heldBodies } from '../plate/timeline'
@@ -109,6 +109,22 @@ async function printMarks(plates: readonly PlateMeta[]): Promise<Pick<ProjectInp
 }
 
 /**
+ * A plate's objects with its filament swaps in the parts' own filaments: the file has no place for a plate's swap, so
+ * each part is written on the filament it prints in.
+ */
+function withSwaps(p: PlateMeta): PlateMeta {
+  if (!p.settings.slotMap) return p
+  return {
+    ...p,
+    objects: p.objects.map((o) => {
+      const { slotOverrides: _own, ...rest } = o
+      const slotOverrides = slotOverridesFor(p, o)
+      return slotOverrides ? { ...rest, slotOverrides } : rest
+    }),
+  }
+}
+
+/**
  * Builds the .sx3mf bytes for plates. `offPage` writes them in the project worker, so a big project no longer holds
  * the page for seconds; without a worker, or when it fails, the page writes them. `withoutHistory` writes the plates as
  * they show with no design history (a Vault upload): the upload check refuses the history's binary meshes and the
@@ -120,7 +136,7 @@ export async function sx3mfBytes(plates: readonly PlateMeta[], extra: Partial<Pi
   const settings = extra.settings ?? orcaSettings(api!, {}, await railFilaments(api!))
   // a project saved rolled back keeps the bodies made after the marker
   const held = extra.gcode || opts.withoutHistory ? [] : heldBodies(s)
-  const written = held.length ? plates.map((p) => ({ ...p, objects: [...p.objects, ...held.filter((h) => h.plate === p.id).map((h) => h.entry)] })) : plates
+  const written = (held.length ? plates.map((p) => ({ ...p, objects: [...p.objects, ...held.filter((h) => h.plate === p.id).map((h) => h.entry)] })) : plates).map(withSwaps)
   // the mimir plans its designs were built from, when a plan is open; none adds no part, and an upload carries none
   const plans = extra.gcode || opts.withoutHistory ? undefined : projectPlans(written.flatMap((p) => p.objects))
   const input: ProjectInput = {
