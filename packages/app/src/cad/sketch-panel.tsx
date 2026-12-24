@@ -946,19 +946,29 @@ function SketchEditor({ plane, onRestart, init }: { plane: Plane; onRestart: () 
   // a point drag pulls it toward the cursor as far as the constraints let it
   const dragAbort = useRef<AbortController | null>(null)
   const lastDrag = useRef(0)
+  // whether the drag has made its undo step: the first frame that moves the drawing starts it, the later ones join it
+  const dragStep = useRef(false)
+  const dragged = (next: Entity[]): void => {
+    const l = live.current
+    if (JSON.stringify(next) === JSON.stringify(l.sketch)) return
+    mergeNext.current = dragStep.current
+    dragStep.current = true
+    l.sketch = next
+    setSketch(next)
+  }
   const dragTo = (ref: HandleRef, to: V2): void => {
     const l = live.current
     // the frames of one drag are one undo step
     const t = performance.now()
-    if (t - lastDrag.current < DRAG_GAP_MS) mergeNext.current = true
+    if (t - lastDrag.current >= DRAG_GAP_MS) dragStep.current = false
     lastDrag.current = t
     const moved = moveHandle(l.sketch, ref, to)
     const e = l.sketch[ref.e]
     const key = ref.at === 'start' ? `${ref.e}:start` : ref.at === 'to' ? `${ref.e}:to:${ref.seg}` : ref.at === 'center' ? `${ref.e}:center` : ref.at === 'point' ? (e?.kind === 'chain' && e.smooth ? fitKey(ref.e, undefined, ref.i + 1) : fitKey(ref.e, ref.seg, ref.i)) : null
-    if (!l.constraints.length || key === null) return setSketch(moved)
+    if (!l.constraints.length || key === null) return dragged(moved)
     const { solver, map } = toSolver(moved, l.constraints)
     const point = map.point.get(key)
-    if (point === undefined) return setSketch(moved)
+    if (point === undefined) return dragged(moved)
     dragAbort.current?.abort()
     const ac = (dragAbort.current = new AbortController())
     const met = (s: Solved) => s.status === 'ok' || s.status === 'redundant'
@@ -969,10 +979,7 @@ function SketchEditor({ plane, onRestart, init }: { plane: Plane; onRestart: () 
       .then(
         (s) => {
           if (ac.signal.aborted) return
-          const next = met(s) ? fromSolver(moved, s, map) : moved
-          mergeNext.current = true
-          l.sketch = next
-          setSketch(next)
+          dragged(met(s) ? fromSolver(moved, s, map) : moved)
         },
         () => undefined,
       )

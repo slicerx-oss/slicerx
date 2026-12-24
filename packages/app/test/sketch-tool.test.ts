@@ -13,7 +13,7 @@ import { openSketch, requestFinish, sketchById } from '../src/cad/sketches'
 import { DEFAULT_UNITS, type LengthUnit } from '../src/cad/units'
 import { setGeomProvider } from '../src/geom/client'
 import { HostContext } from '../src/host'
-import { setCameraBus, type CadView } from '../src/plate/tools'
+import { probeHandler, setCameraBus, type CadView } from '../src/plate/tools'
 import { get, set } from '../src/state/store'
 import { boxEngine, HOST } from './tool-edit'
 
@@ -50,6 +50,38 @@ afterEach(() => {
   setCameraBus(null)
   setGeomProvider(null)
   set({ objectTool: null, timeline: { bodies: [], items: [], marker: 0 }, units: DEFAULT_UNITS, namedValues: [] })
+})
+
+describe('a drag of a point', () => {
+  const corners = () => ((sketchMode()?.loops ?? []) as SketchLoop[]).map((l) => ('segments' in l ? [l.start, ...l.segments.map((s) => ('to' in s ? s.to : null))] : null))
+  const rect = [[[50, 50], [80, 50], [80, 70], [50, 70], [50, 50]]]
+
+  it('is an undo step of its own in a sketch with constraints', async () => {
+    show()
+    await waitFor(() => expect(probeHandler()).not.toBeNull())
+    act(() => probeHandler()!({ objectId: null, partIndex: null, triangle: null, point: null, bed: [100, 100] } as never))
+    await key('r')
+    event('click', [50, 50])
+    event('click', [80, 70])
+    await waitFor(() => expect(corners()).toEqual(rect))
+    await wait(150)
+    await key('Escape')
+    // the first frames come faster than the solver answers, so the first solve is dropped
+    event('drag', [48, 48], { handle: 0 })
+    event('drag', [46, 46], { handle: 0 })
+    await wait(50)
+    event('drag', [45, 45], { handle: 0 })
+    await wait(150)
+    event('release', [45, 45], { handle: 0 })
+    expect(corners()[0]![0]).toEqual([45, 45])
+    await key('z', { ctrlKey: true })
+    expect(corners()).toEqual(rect)
+    await key('z', { ctrlKey: true })
+    expect(corners()).toEqual([])
+    await key('z', { ctrlKey: true, shiftKey: true })
+    await key('z', { ctrlKey: true, shiftKey: true })
+    expect(corners()[0]![0]).toEqual([45, 45])
+  })
 })
 
 describe('a dimension that follows a named value', () => {
