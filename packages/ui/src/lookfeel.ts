@@ -100,7 +100,14 @@ export function lookToVars(look: LookSpec): Record<string, string> {
 }
 
 export const LOOK_EVENT = 'sx-look'
-const ALL_VAR_NAMES = Object.keys(lookToVars(PRESETS.slicerx.look)).concat(['--f-display'])
+const LOOK_VAR_NAMES = Object.keys(lookToVars(PRESETS.slicerx.look))
+/** The elements whose title font a look replaced. On any other it is the theme's, and stays. */
+const plainTitles = new WeakSet<HTMLElement>()
+
+function removeLook(target: HTMLElement): void {
+  for (const name of LOOK_VAR_NAMES) target.style.removeProperty(name)
+  if (plainTitles.delete(target)) target.style.removeProperty('--f-display')
+}
 
 /**
  * Applies a preset's look at runtime, with no reload: sets the variables on the element (the
@@ -111,9 +118,10 @@ const ALL_VAR_NAMES = Object.keys(lookToVars(PRESETS.slicerx.look)).concat(['--f
 export function applyPreset(preset: LookAndFeelPreset, el?: HTMLElement): void {
   const target = el ?? (typeof document !== 'undefined' ? document.documentElement : undefined)
   if (!target) return
-  for (const name of ALL_VAR_NAMES) target.style.removeProperty(name)
+  removeLook(target)
   for (const [k, v] of Object.entries(lookToVars(preset.look))) target.style.setProperty(k, v)
-  reapplyVisualTokens(target, ALL_VAR_NAMES)
+  if (!preset.look.displayFont) plainTitles.add(target)
+  reapplyVisualTokens(target, LOOK_VAR_NAMES)
   target.dataset['look'] = preset.id
   target.dataset['density'] = preset.look.density
   target.dataset['hairlines'] = preset.look.hairlines
@@ -125,8 +133,8 @@ export function applyPreset(preset: LookAndFeelPreset, el?: HTMLElement): void {
 export function clearPreset(el?: HTMLElement): void {
   const target = el ?? (typeof document !== 'undefined' ? document.documentElement : undefined)
   if (!target) return
-  for (const name of ALL_VAR_NAMES) target.style.removeProperty(name)
-  reapplyVisualTokens(target, ALL_VAR_NAMES)
+  removeLook(target)
+  reapplyVisualTokens(target, LOOK_VAR_NAMES)
   for (const key of ['look', 'density', 'hairlines', 'gradient']) delete target.dataset[key]
 }
 

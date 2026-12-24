@@ -47,6 +47,13 @@ describe('edition visual colors', () => {
     expect(el.style.getPropertyValue('--stage-a1')).toBe('')
   })
 
+  it('leaves the theme its title font, which a look only replaces when it drops the display font', () => {
+    const el = element()
+    applyTheme(createTheme({ fonts: { ...subban.fonts, display: 'system-ui' } }), el)
+    applyPreset(preset, el)
+    expect(el.style.getPropertyValue('--f-display')).toBe('system-ui')
+  })
+
   it('includes overrides in server-rendered variables without changing the default theme', () => {
     const before = themeToVars(subban)
     const themed = createTheme({ visuals: { '--stage-a1': '#abcdef', '--glyph-picked-line': '#123456' } })

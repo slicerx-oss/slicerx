@@ -5,7 +5,7 @@
 // load on demand from ./first-run.tsx.
 import type { CommandSpec, LayoutSpec, LookAndFeelChoice, LookAndFeelPreset, LookId } from '@slicerx/contracts'
 import { ASSISTANT_NAME } from '@slicerx/pilot/name'
-import { applyPreset, resolvePreset } from '@slicerx/ui'
+import { applyPreset, resolvePreset, useTheme } from '@slicerx/ui'
 import { useEffect, useMemo } from 'react'
 import { useEdition } from '../edition'
 import { usePhoneLayout } from '../lib/phone-layout'
@@ -67,16 +67,14 @@ function systemDark(): boolean {
  */
 export function useApplyLook(): void {
   const preset = usePreset()
-  const scheme = useApp((s) => s.scheme)
   const follow = useApp((s) => s.themeFollowsSystem)
   const density = useApp((s) => s.appearance.density)
   const accent = useApp((s) => s.appearance.accent)
-  // the theme changes with the appearance too: contrast and color vision rebuild it, so the accent is set again after
-  const contrast = useApp((s) => s.appearance.contrast)
-  const vision = useApp((s) => s.appearance.colorVision)
+  // a new theme, font, contrast or color vision sets the theme's own spacing and corners, so the look goes on again after
+  const { theme } = useTheme()
   useEffect(() => {
     applyPreset(withAppearance(preset, density, accent))
-  }, [preset, scheme, density, accent, contrast, vision])
+  }, [preset, theme, density, accent])
   useEffect(() => {
     if (!follow || typeof window === 'undefined' || !window.matchMedia) return
     const m = window.matchMedia('(prefers-color-scheme: dark)')
