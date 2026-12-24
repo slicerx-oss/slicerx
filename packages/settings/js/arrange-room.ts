@@ -6,7 +6,7 @@
 // call: the app's geometry worker, the server's sx-geom.
 import type { SettingValue } from '@slicerx/contracts'
 import { MARGIN_SAFETY_MM } from './margin-safety'
-import { marginFlag as flag, marginNumber as num, marginText as text, objectPrintMargins, settingNumber, skirtSettings, type FirstLayerShape, type PrintSize } from './print-margins'
+import { marginFlag as flag, marginNumber as num, marginText as text, objectPrintMargins, settingNumber, skirtSettings, widthMm, type FirstLayerShape, type PrintSize } from './print-margins'
 
 type Pt = [number, number]
 
@@ -148,7 +148,8 @@ export function towerRoomOf(cfg: Record<string, SettingValue>, tools: number, pl
   if (bed) {
     const skirt = skirtSettings(cfg)
     const skirted = skirt.loops > 0 && (skirt.height > 0 || skirt.shield)
-    const spacing = Math.max(num(cfg['line_width'], 0), num(cfg['nozzle_diameter'], 0.4) * 1.2)
+    const nozzle = num(cfg['nozzle_diameter'], 0.4)
+    const spacing = Math.max(widthMm(cfg['line_width'], nozzle, 0), nozzle * 1.2)
     const edge = 1 + (skirted ? skirt.distance + skirt.loops * spacing : 0)
     const r = towerReach(width, depth, angle, brim)
     const inside = (v: number, lo: number, hi: number) => (hi < lo ? v : Math.min(hi, Math.max(lo, v)))

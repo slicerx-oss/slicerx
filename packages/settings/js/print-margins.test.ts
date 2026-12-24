@@ -131,3 +131,19 @@ describe('a skirt of its own with a minimum length, at the bed edge and the keep
     expect(objectPrintMargins({ ...cfg, print_sequence: 'by object', min_skirt_length: 0 }).reach(size, undefined, hull)).toBeCloseTo(one, 9)
   })
 })
+
+describe('a skirt with a line width in percent of the nozzle', () => {
+  const skirted = (line_width: string): Record<string, SettingValue> => ({ nozzle_diameter: [0.4], line_width, brim_type: 'no_brim', skirt_loops: 1, skirt_distance: 2, min_skirt_length: 0 })
+
+  it('reaches as far as with the same width in mm', () => {
+    expect(reach(skirted('150%'))).toBeCloseTo(reach(skirted('0.6')), 9)
+    expect(reach(skirted('150%'))).toBeCloseTo(2.6, 9)
+    // a width under the 1.2 nozzles kept per loop
+    expect(reach(skirted('110%'))).toBeCloseTo(2.48, 9)
+  })
+
+  it('leaves the prime tower where the same width in mm does', () => {
+    const tower = (line_width: string) => towerRoomOf({ ...skirted(line_width), enable_prime_tower: true }, 2, { origin: [0, 0], size: { widthMm: 250, depthMm: 210 } }).towerRoom
+    expect(tower('150%')).toEqual(tower('0.6'))
+  })
+})

@@ -400,7 +400,7 @@ function skirtOf(cfg: Record<string, SettingValue>, grow: number, perimeterMm?: 
   const { loops, distance, shield } = skirtSettings(cfg)
   if (loops === 0 && !shield) return 0
   const nozzle = marginNumber(cfg['nozzle_diameter'], 0.4)
-  const spacing = Math.max(marginNumber(cfg['line_width'], 0), nozzle * 1.2)
+  const spacing = Math.max(widthMm(cfg['line_width'], nozzle, 0), nozzle * 1.2)
   // `printed`: the skirt round the brim the first layer prints, which for an automatic brim is the one in `grow`.
   const kind = marginText(cfg['brim_type']) || 'auto_brim'
   const brim = kind === 'no_brim' || (printed && kind === 'auto_brim') ? 0 : Math.max(0, marginNumber(cfg['brim_width'], 0))
