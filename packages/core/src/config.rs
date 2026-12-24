@@ -1361,10 +1361,13 @@ impl PrintConfig {
         if let Some(x) = get("enable_pressure_advance") {
             c.enable_pressure_advance = flag(x).ok_or_else(|| bad("enable_pressure_advance"))?;
         }
-        if let Some(Value::String(s)) = get("brim_type")
-            && s == "no_brim"
-        {
-            c.brim_width = 0.0;
+        if let Some(Value::String(s)) = get("brim_type") {
+            if s == "no_brim" {
+                c.brim_width = 0.0;
+            } else if let Some(width) = c.raw.get("brim_width").and_then(num) {
+                // Over settings with no brim, the width they carry counts again.
+                c.brim_width = width;
+            }
         }
         if let Some(Value::String(s)) = get("sparse_infill_pattern") {
             match InfillPattern::from_key(s) {
@@ -3413,6 +3416,27 @@ mod tests {
         assert_eq!(c.gcode_flavor, GcodeFlavor::Klipper);
         assert_eq!(c.wall_loops, 3);
         assert!(c.brim_width.abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_brim_type_over_no_brim_brings_the_brim_width_back() {
+        let plate =
+            PrintConfig::from_value(&serde_json::json!({"brim_type": "no_brim", "brim_width": 5})).unwrap();
+        assert!(plate.brim_width.abs() < 1e-9);
+        for kind in [
+            "outer_only",
+            "outer_and_inner",
+            "inner_only",
+            "brim_ears",
+            "painted",
+        ] {
+            let mut c = plate.clone();
+            c.apply_value(&serde_json::json!({"brim_type": kind})).unwrap();
+            assert!((c.brim_width - 5.0).abs() < 1e-9, "{kind}: {}", c.brim_width);
+            c.apply_value(&serde_json::json!({"brim_type": "no_brim"}))
+                .unwrap();
+            assert!(c.brim_width.abs() < 1e-9, "{kind}: {}", c.brim_width);
+        }
     }
 
     #[test]

@@ -226,3 +226,29 @@ fn a_copy_away_from_the_edge_keeps_its_whole_brim() {
         "the back copy's brim reaches the edge"
     );
 }
+
+/// A plate without a brim, one of its two parts with a brim type of its own: that part gets the plate's brim width,
+/// the other none.
+#[test]
+fn a_parts_own_brim_type_prints_on_a_plate_without_a_brim() {
+    let mesh = slab(20.0, 20.0, 2.0);
+    let req: SliceRequest = serde_json::from_value(json!({
+        "plate": {"objects": [
+            {"id": "a", "mesh": "m", "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 80, 128, 0, 1]},
+            {"id": "b", "mesh": "m", "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 180, 128, 0, 1],
+             "settings": {"brim_type": "outer_only"}},
+        ]},
+        "config": {
+            "printable_area": ["0x0", "256x0", "256x256", "0x256"],
+            "skirt_loops": 0, "brim_type": "no_brim", "brim_width": 5,
+        },
+        "options": {"flavor": "marlin2"},
+    }))
+    .unwrap();
+    let run = common::run_request(&req, &move |_: &str| Ok(mesh.clone())).unwrap();
+    let pts = first_layer_brim(&run);
+    assert!(!pts.is_empty(), "no brim on the first layer");
+    let b = bounds(&pts);
+    assert!(b[0] > 164.0 && b[0] < 167.0, "{b:?}");
+    assert!(b[2] > 193.0 && b[2] < 196.0, "{b:?}");
+}
