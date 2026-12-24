@@ -10,7 +10,7 @@ import { after, describe, it } from 'node:test'
 import type { JobFile } from '@slicerx/contracts'
 import { queuePlates, type QueueTarget } from './queue.ts'
 import { isStale, listJobs } from './scan.ts'
-import { buildRequest, jobName, sliceModel } from './slice.ts'
+import { buildRequest, describe as logLine, jobName, sliceModel } from './slice.ts'
 
 const work = await mkdtemp(join(tmpdir(), 'sx-farm-test-'))
 after(() => rm(work, { recursive: true, force: true }))
@@ -31,6 +31,15 @@ describe('requests', () => {
     assert.deepEqual(r['config'], { layer_height: 0.2 })
     assert.deepEqual(r['options'], { flavor: 'klipper' })
     assert.equal(buildRequest('a.stl', { config: {}, bed })['options'], undefined)
+  })
+})
+
+describe('log line', () => {
+  it('carries minutes that round up to a full hour', () => {
+    const line = (timeS: number) => logLine('x', { layerCount: 1, wallMs: 1, gcodeBytes: 1024, previewBytes: 1, stats: { timeS, filamentG: [1] }, warnings: [] })
+    assert.match(line(3580), / 1 h 0 min,/)
+    assert.match(line(7190), / 2 h 0 min,/)
+    assert.match(line(3569), / 0 h 59 min,/)
   })
 })
 
