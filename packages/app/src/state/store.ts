@@ -66,7 +66,15 @@ export interface NornState {
    */
   pick: { feature: number; layer: number; gcodeLine: number; screen: [number, number]; objectId: string | null } | null
   /** The slice as it was before the first change made from Preview, until the person keeps or undoes the change. */
-  before: { timeS: number; grams: number; preview: PreviewBuffers; overrides: Record<string, SettingValue>; objectSettings: Record<string, Record<string, SettingValue>> } | null
+  before: {
+    timeS: number
+    grams: number
+    preview: PreviewBuffers
+    overrides: Record<string, SettingValue>
+    objectSettings: Record<string, Record<string, SettingValue>>
+    /** What was changed from Preview since: the plate's keys, and each object's by its source id. Undo puts back only these; all of them when absent. */
+    changed?: { key: string; object?: string }[]
+  } | null
   /** Draw the old paths as a faint layer under the new ones. */
   ghost: boolean
 }

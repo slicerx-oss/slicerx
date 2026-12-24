@@ -11,14 +11,37 @@ import { loadSettings, settingsIfLoaded, type SettingsApi } from '../adapters/lo
 import { resolveConfig } from '../adapters/config'
 import { useHost } from '../host'
 import { formatDuration, formatGrams } from '../lib/preview-stats'
-import { objectOverrides, setObjectSetting } from '../plate/object-settings'
+import { objectOverrides, setObjectSetting, sourceId } from '../plate/object-settings'
 import { slicePlate } from '../state/actions'
-import { get, markStale, set, useApp } from '../state/store'
+import { get, markStale, set, useApp, type AppState, type NornState } from '../state/store'
 import { Field } from '../workspaces/prepare/expert-settings'
 import { diffText, settingsFor } from './norn-map'
 import './norn.css'
 
 const CARD_W = 300
+
+/** `now` with one key as it was in `was`, or without it when it was not set there. */
+function putBack(now: Record<string, SettingValue>, was: Record<string, SettingValue> | undefined, key: string): Record<string, SettingValue> {
+  const { [key]: _changed, ...rest } = now
+  return was && key in was ? { ...rest, [key]: was[key]! } : rest
+}
+
+/** The settings with every change made from Preview taken back. What was changed elsewhere since stays. */
+function withoutChanges(s: Pick<AppState, 'overrides' | 'objectSettings'>, before: NonNullable<NornState['before']>): Pick<AppState, 'overrides' | 'objectSettings'> {
+  if (!before.changed) return { overrides: before.overrides, objectSettings: before.objectSettings }
+  let overrides = s.overrides
+  const objectSettings = { ...s.objectSettings }
+  for (const { key, object } of before.changed) {
+    if (object === undefined) {
+      overrides = putBack(overrides, before.overrides, key)
+      continue
+    }
+    const own = putBack(objectSettings[object] ?? {}, before.objectSettings[object], key)
+    if (Object.keys(own).length) objectSettings[object] = own
+    else delete objectSettings[object]
+  }
+  return { overrides, objectSettings }
+}
 
 function NornCard({ schema }: { schema: SettingsApi }) {
   const host = useHost()
@@ -38,7 +61,10 @@ function NornCard({ schema }: { schema: SettingsApi }) {
   const change = (key: string, value: SettingValue | undefined) => {
     const s = get()
     // The first change from Preview keeps the slice as it is now, for the comparison.
-    const before = s.norn.before ?? (s.slice.status === 'done' && s.preview ? { timeS: s.slice.result.stats.timeS, grams: s.slice.result.stats.filamentG.reduce((a, b) => a + b, 0), preview: s.preview, overrides: s.overrides, objectSettings: s.objectSettings } : null)
+    const first = s.norn.before ?? (s.slice.status === 'done' && s.preview ? { timeS: s.slice.result.stats.timeS, grams: s.slice.result.stats.filamentG.reduce((a, b) => a + b, 0), preview: s.preview, overrides: s.overrides, objectSettings: s.objectSettings } : null)
+    // Undo takes back this key and no other.
+    const changed = { key, ...(entry && own ? { object: sourceId(entry) } : {}) }
+    const before = first && { ...first, changed: [...(first.changed ?? []), changed] }
     if (entry && own) {
       setObjectSetting(entry.id, key, value)
       set({ norn: { ...get().norn, before } })
@@ -102,7 +128,7 @@ export function NornBar() {
   const now = fresh ? { timeS: slice.result.stats.timeS, grams: slice.result.stats.filamentG.reduce((a, b) => a + b, 0) } : null
   const keep = () => set((s) => ({ norn: { ...s.norn, before: null, ghost: false } }))
   const undo = () => {
-    set((s) => ({ overrides: before.overrides, objectSettings: before.objectSettings, norn: { ...s.norn, before: null, ghost: false } }))
+    set((s) => ({ ...withoutChanges(s, before), norn: { ...s.norn, before: null, ghost: false } }))
     markStale()
     // As with a change: without Auto slice, putting the settings back slices again too.
     if (!get().autoSlice) void slicePlate(host)

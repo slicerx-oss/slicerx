@@ -3,16 +3,17 @@
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { FEATURE, type Host, type PreviewBuffers, type SliceResult } from '@slicerx/contracts'
 import { settingDef } from '@slicerx/settings'
 import { HostContext } from '../src/host'
 import { formatDuration, formatGrams } from '../src/lib/preview-stats'
-import { NornBar } from '../src/norn/norn-layer'
+import { NornBar, NornLayer } from '../src/norn/norn-layer'
 import { diffText, FEATURE_SETTINGS, settingsFor } from '../src/norn/norn-map'
 import { layersAfterSlice } from '../src/state/actions'
 import { Field } from '../src/workspaces/prepare/expert-settings'
-import { get, set } from '../src/state/store'
+import { setObjectSetting } from '../src/plate/object-settings'
+import { get, set, type PlateEntry } from '../src/state/store'
 
 describe('norn', () => {
   it('maps every toolpath feature to settings that exist', () => {
@@ -57,6 +58,42 @@ describe('norn before and after bar', () => {
     flushSync(() => button(el, 'Undo change').click())
     expect(get().overrides).toEqual({ wall_loops: 2 })
     expect(get().norn).toMatchObject({ before: null, ghost: false })
+    el.remove()
+  })
+
+  it('Undo takes back what was changed from the toolpath and leaves the settings changed elsewhere since', async () => {
+    const plate = ['a', 'b'].map((id) => ({ id, name: id, parts: [], colors: [] }) as unknown as PlateEntry)
+    const pick = { feature: FEATURE.outerWall, layer: 0, gcodeLine: 0, screen: [0, 0] as [number, number], objectId: 'a' }
+    set({ autoSlice: true, plate, overrides: { wall_loops: 2 }, objectSettings: {}, preview, slice: { status: 'done', result: result(3600, 20), stale: false }, norn: { pick, ghost: false, before: null } })
+    const el = document.createElement('div')
+    document.body.append(el)
+    flushSync(() => createRoot(el).render(createElement(HostContext.Provider, { value: host }, createElement(NornLayer))))
+    const walls = await vi.waitFor(() => {
+      const input = el.querySelector<HTMLInputElement>('#norn-wall_loops')
+      expect(input).not.toBeNull()
+      return input!
+    })
+    const type = (input: HTMLInputElement, value: string) => flushSync(() => {
+      input.focus()
+      input.value = value
+      input.blur()
+    })
+    type(walls, '5')
+    expect(get().objectSettings).toEqual({ a: { wall_loops: 5 } })
+    flushSync(() => button(el, 'Whole plate').click())
+    type(el.querySelector<HTMLInputElement>('#norn-wall_loops')!, '4')
+    expect(get().overrides).toEqual({ wall_loops: 4 })
+    // Then the sidebar: a brim for the plate, and an infill of its own for each object.
+    flushSync(() => {
+      set((s) => ({ overrides: { ...s.overrides, brim_width: 8 } }))
+      setObjectSetting('a', 'sparse_infill_density', 40)
+      setObjectSetting('b', 'sparse_infill_density', 30)
+    })
+    flushSync(() => button(el, 'Undo change').click())
+    expect(get().overrides).toEqual({ wall_loops: 2, brim_width: 8 })
+    expect(get().objectSettings).toEqual({ a: { sparse_infill_density: 40 }, b: { sparse_infill_density: 30 } })
+    expect(get().norn.before).toBeNull()
+    set({ plate: [], overrides: {}, objectSettings: {}, norn: { pick: null, ghost: false, before: null } })
     el.remove()
   })
 
