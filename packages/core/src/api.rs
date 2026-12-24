@@ -1849,6 +1849,7 @@ pub fn request_config_report(
     let given = with_bambu_tower_keys(&req.config);
     if !given.is_null() {
         if listed {
+            config.gaps_follow_layer_height(&given, |key| given.get(key).is_some());
             report.invalid = config.apply_value_lenient(&crate::config::plate_value(&given))?;
             if !given.as_object().is_some_and(crate::config::names_wall_generator) {
                 config.stock_walls();

@@ -525,6 +525,48 @@ fn box_stl(lo: [f64; 3], hi: [f64; 3]) -> String {
     s
 }
 
+/// The G-code `sx slice <model> --config` writes with `config`, without its comments.
+fn plain_moves(name: &str, model: &[u8], config: &serde_json::Value) -> String {
+    let dir = temp_dir(format!("sx-cli-gaps-{}-{}", std::process::id(), rand_tag()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, preset) = (dir.join(name), dir.join("config.json"));
+    std::fs::write(&file, model).unwrap();
+    std::fs::write(&preset, config.to_string()).unwrap();
+    let out = sx()
+        .arg("slice")
+        .arg(&file)
+        .arg("--config")
+        .arg(&preset)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.starts_with(';'))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A `--config` with a layer height and no support gaps prints supports one layer off the part, as `auto` does.
+#[test]
+fn a_config_file_without_support_gaps_follows_its_layer_height() {
+    let with = |gap: Option<serde_json::Value>| {
+        let mut c = serde_json::json!({"layer_height": 0.08, "enable_support": true});
+        if let Some(g) = gap {
+            c["support_top_z_distance"] = g.clone();
+            c["support_bottom_z_distance"] = g;
+        }
+        c
+    };
+    // A post with a plate on top that reaches past it.
+    let stl = box_stl([0.0, 0.0, 0.0], [6.0, 6.0, 2.0]) + &box_stl([0.0, 0.0, 2.0], [16.0, 6.0, 3.0]);
+    let bare = plain_moves("post.stl", stl.as_bytes(), &with(None));
+    let auto = plain_moves("post.stl", stl.as_bytes(), &with(Some("auto".into())));
+    let wide = plain_moves("post.stl", stl.as_bytes(), &with(Some(0.2.into())));
+    assert_ne!(auto, wide, "the gap makes no difference to this part");
+    assert!(bare == auto, "no gaps given prints other moves than auto");
+}
+
 /// `sx slice --request` of two boxes, `twoa` and `twob`, each `[lo, hi]` in its own file, centered on the bed (no
 /// transforms) or where its file places it (identity transforms), with `twob_settings` as twob's own settings.
 fn two_boxes(

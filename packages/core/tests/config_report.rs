@@ -393,3 +393,31 @@ fn an_unusable_value_of_one_of_several_objects_is_named_with_its_object() {
         );
     }
 }
+
+#[test]
+fn support_gaps_follow_the_layer_height_with_and_without_the_report() {
+    for (config, want) in [
+        (json!({ "layer_height": 0.08 }), (0.08, 0.08)),
+        (
+            json!({ "layer_height": 0.08, "support_top_z_distance": 0.2 }),
+            (0.2, 0.08),
+        ),
+        (json!({ "layer_height": 0.28 }), (0.2, 0.2)),
+        (json!({ "wall_loops": 3 }), (0.2, 0.2)),
+    ] {
+        for listed in [false, true] {
+            let req: SliceRequest = serde_json::from_value(json!({
+                "plate": { "objects": [{ "id": "a", "mesh": "c" }] },
+                "config": config,
+                "options": { "configReport": listed }
+            }))
+            .expect("request");
+            let c = sx_core::api::request_config(&req).expect("config");
+            assert_eq!(
+                (c.support.top_z_distance, c.support.bottom_z_distance),
+                want,
+                "{config}, report {listed}"
+            );
+        }
+    }
+}

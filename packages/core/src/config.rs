@@ -782,20 +782,26 @@ impl PrintConfig {
         let v = plate_value(v);
         let v = v.as_ref();
         let mut c = Self::default();
-        // a new layer height gets matching gaps unless the request supplies them.
-        if v.get("layer_height").is_some() {
-            for key in ["support_top_z_distance", "support_bottom_z_distance"] {
-                if v.get(key).is_none() {
-                    c.raw.insert(key.to_owned(), Value::String("auto".to_owned()));
-                }
-            }
-        }
+        c.gaps_follow_layer_height(v, |key| v.get(key).is_some());
         c.apply_value(v)?;
         if !v.as_object().is_some_and(names_wall_generator) {
             c.stock_walls();
         }
         c.check()?;
         Ok(c)
+    }
+
+    /// Before `v` is applied: when it sets a layer height, the support Z gaps no settings give (`given` false for the
+    /// key) follow that height instead of keeping the schema's default.
+    pub(crate) fn gaps_follow_layer_height(&mut self, v: &Value, given: impl Fn(&str) -> bool) {
+        if v.get("layer_height").is_none() {
+            return;
+        }
+        for key in ["support_top_z_distance", "support_bottom_z_distance"] {
+            if !given(key) {
+                self.raw.insert(key.to_owned(), Value::String("auto".to_owned()));
+            }
+        }
     }
 
     /// The wall generator for a config whose layers name none: the one its printer's presets use, classic on a

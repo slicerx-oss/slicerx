@@ -1312,6 +1312,7 @@ fn layered_config(args: &[String], model: &str, bytes: &[u8], object: &Value) ->
     let mut skipped = None;
     let mut preset = None;
     let mut project_tower = false;
+    let mut of_project = false;
     let sets_chamber = |v: &Value| v.get(sx_core::chamber::KEY).is_some();
     let is_3mf = Path::new(model)
         .extension()
@@ -1320,6 +1321,7 @@ fn layered_config(args: &[String], model: &str, bytes: &[u8], object: &Value) ->
         && !has(args, "--no-project-settings")
         && let Some(project) = sx_core::api::project_config(bytes, model)?
     {
+        of_project = project.skipped.is_none();
         skipped = project.skipped;
         project_tower = ["wipe_tower_x", "wipe_tower_y"]
             .iter()
@@ -1356,6 +1358,15 @@ fn layered_config(args: &[String], model: &str, bytes: &[u8], object: &Value) ->
         }
         if sets_chamber(&value) {
             chamber_from = Some("preset");
+        }
+        // As in a request, support gaps no settings give follow the layer height. A project prints with its own, or
+        // the 0.2 mm its settings leave out.
+        if !of_project && value.get("layer_height").is_some() {
+            for key in ["support_top_z_distance", "support_bottom_z_distance"] {
+                if value.get(key).is_none() && object.get(key).is_none() {
+                    config.apply_value(&json!({ key: "auto" }))?;
+                }
+            }
         }
         // A preset for the whole plate: the per-feature filament names a plate's settings leave unread go.
         report.merge(read_config_value(
