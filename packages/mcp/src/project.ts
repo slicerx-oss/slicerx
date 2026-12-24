@@ -795,7 +795,7 @@ export class McpProject implements PilotProject {
     if (at.size > 0) this.nested.set(plateIndex, { key: this.nestKey(plateIndex), at })
   }
 
-  /** Takes an empty plate out; the plates after it move up one, with their layouts. */
+  /** Takes a plate out; the plates after it move up one, with their layouts. */
   private dropPlate(index: number): void {
     this.layout = this.layout.filter((p) => p.index !== index).map((p) => (p.index > index ? { ...p, index: p.index - 1 } : p))
     const shifted = [...this.nested].filter(([i]) => i !== index).map(([i, n]) => [i > index ? i - 1 : i, n] as const)
@@ -1354,7 +1354,7 @@ export class McpProject implements PilotProject {
       if (!target || moveTo === index) throw new ToolInputError(`No other plate ${moveTo} to move the objects to`)
       for (const item of plate.items) addItem(target, item.objectId, item.copies)
     }
-    this.layout = this.layout.filter((p) => p !== plate).map((p) => (p.index > index ? { ...p, index: p.index - 1 } : p))
+    this.dropPlate(index)
   }
 
   /** Moves every copy of an object to one plate. */
