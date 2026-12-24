@@ -70,7 +70,16 @@ export async function serveLanThroughBridge(host: Pick<PairHost, 'handlePipe'>, 
     for (const cb of [...pipeFor(conn).frames]) cb(frame)
   })
   const offClosed = bridge.onClosed(ended)
-  const r = await bridge.listen(true, port)
+  const detach = () => {
+    offFrame()
+    offClosed()
+    for (const conn of [...pipes.keys()]) ended(conn)
+  }
+  // A listener that did not start leaves nothing behind, or the next try would answer every phone twice.
+  const r = await bridge.listen(true, port).catch((e: unknown) => {
+    detach()
+    throw e
+  })
   const urls =
     r.port === undefined
       ? []
@@ -83,9 +92,7 @@ export async function serveLanThroughBridge(host: Pick<PairHost, 'handlePipe'>, 
     port: r.port,
     urls,
     async stop() {
-      offFrame()
-      offClosed()
-      for (const conn of [...pipes.keys()]) ended(conn)
+      detach()
       await bridge.listen(false).catch(() => undefined)
     },
   }
