@@ -663,6 +663,22 @@ describe("a project's flush volumes and tower spot", () => {
     expect(get().tower.auto).toBe(true)
   })
 
+  it('slices with a flush volume and multiplier set by hand over the file\'s, and the rest as the file has them', async () => {
+    const { host } = capture()
+    await openModelBytes(host, 'flush.3mf', project(H2D_FLUSH))
+    twoSlots()
+    const { setFlush, setFlushManual } = await import('../src/filament/slots')
+    setFlushManual('1>2', 640)
+    expect(slotConfig(get())['flush_volumes_matrix']).toEqual([100, 640, 104, 105, 116, 640, 120, 121])
+    expect(slotConfig(get())['flush_multiplier']).toEqual([1.2, 0.8])
+    setFlush({ multiplier: 1.5 })
+    expect(slotConfig(get())['flush_multiplier']).toBe(1.5)
+    // set back, the file's values again
+    setFlush({ manual: {}, multiplier: 1 })
+    expect(slotConfig(get())['flush_volumes_matrix']).toEqual([100, 101, 104, 105, 116, 117, 120, 121])
+    expect(slotConfig(get())['flush_multiplier']).toEqual([1.2, 0.8])
+  })
+
   it('a tower the person moved stays theirs', async () => {
     const { host } = capture()
     await openModelBytes(host, 'flush.3mf', project(H2D_FLUSH))

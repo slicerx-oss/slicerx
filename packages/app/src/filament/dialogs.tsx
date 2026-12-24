@@ -11,6 +11,8 @@ import { useMemo, useState } from 'react'
 import { Swatch } from '../parts'
 import { get, set, useApp } from '../state/store'
 import { clampFlush, FLUSH_DEFAULTS, FLUSH_LIMIT, flushMatrix, pairKey } from './flush'
+import { ownMultiplier } from '@slicerx/settings/flush-defaults'
+import { keptFlush } from '@slicerx/settings/slot-settings'
 import { brandList, productsFor, typeList, typesFor } from './presets'
 import { useResolvedSlots } from './use-slots'
 import { normalizeColor, resetSlots, setFlush, setFlushManual, setSlot } from './slots'
@@ -270,6 +272,7 @@ function TravelSlope({ slot }: { slot: number }) {
 export function FlushDialog() {
   const open = useApp((s) => s.flushOpen)
   const flush = useApp((s) => s.flush)
+  const projectFlush = useApp((s) => s.projectFlush)
   const slots = useResolvedSlots()
   const top = slots.reduce((n, r) => (r.used ? Math.max(n, r.index) : n), 0)
   const list = slots.slice(0, Math.max(2, top))
@@ -288,6 +291,11 @@ export function FlushDialog() {
     const [dataset, mins] = (nozzleKeys[shown] ?? '0|').split('|')
     return flushMatrix(colorKey ? colorKey.split(',') : [], FLUSH_DEFAULTS, (mins ?? '').split(',').map(Number), Number(dataset))
   }, [colorKey, planKey, shown])
+  // An opened project's own values while its filaments are as the file has them, as the slice takes them.
+  const kept = projectFlush ? keptFlush(projectFlush, list, nozzleKeys.length) : null
+  const volume = (i: number, j: number): number => kept?.[(shown * list.length + i) * list.length + j] ?? matrix[i]![j]!
+  const fileMultiplier = kept && projectFlush ? [projectFlush.multiplier].flat().map(Number) : []
+  const multiplier = ownMultiplier(flush) ? flush.multiplier : (fileMultiplier[shown] ?? fileMultiplier[0] ?? flush.multiplier)
   const close = () => set({ flushOpen: false })
   const hasManual = Object.keys(flush.manual).length > 0
   return (
@@ -300,7 +308,7 @@ export function FlushDialog() {
       splitFooter
       footer={
         <>
-          <Button variant="ghost" disabled={!hasManual && flush.multiplier === 1} onClick={() => setFlush({ manual: {}, multiplier: 1 })}>
+          <Button variant="ghost" disabled={!hasManual && !ownMultiplier(flush)} onClick={() => setFlush({ manual: {}, multiplier: 1, multiplierSet: false })}>
             Back to auto
           </Button>
           <Button variant="primary" onClick={close}>
@@ -351,7 +359,7 @@ export function FlushDialog() {
                         max={FLUSH_LIMIT}
                         inputMode="numeric"
                         aria-label={`From filament ${from.index} to ${to.index}, mm3`}
-                        value={typed ?? matrix[i]![j]!}
+                        value={typed ?? volume(i, j)}
                         onChange={(e) => setFlushManual(key, e.target.value === '' ? undefined : clampFlush(Number(e.target.value)))}
                       />
                     </td>
@@ -362,8 +370,8 @@ export function FlushDialog() {
           </tbody>
         </table>
       </div>
-      <Field htmlFor="flush-mult" label="Flush multiplier" aside={<span className="sx-mono">{flush.multiplier.toFixed(2)}</span>} hint="Scales every value. Raise it if the new color still shows the old one.">
-        <Range id="flush-mult" min={0.5} max={3} step={0.05} value={flush.multiplier} onChange={(v) => setFlush({ multiplier: v })} />
+      <Field htmlFor="flush-mult" label="Flush multiplier" aside={<span className="sx-mono">{multiplier.toFixed(2)}</span>} hint="Scales every value. Raise it if the new color still shows the old one.">
+        <Range id="flush-mult" min={0.5} max={3} step={0.05} value={multiplier} onChange={(v) => setFlush({ multiplier: v, multiplierSet: true })} />
       </Field>
     </Dialog>
   )

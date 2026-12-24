@@ -4,8 +4,8 @@
 // project's own while its slots are as the file has them) and the plate's tower spot. The app's slot config and the
 // MCP server's project slices build them here, so a project's plate slices the same in both.
 import type { SettingValue } from '@slicerx/contracts/settings'
-import { extruderCount, flushInputs, flushValues, FLUSH_DEFAULTS, printerMinFlush, variantIndex } from './flush'
-import type { FlushSettings } from './flush-defaults'
+import { extruderCount, flushInputs, flushValues, printerMinFlush, variantIndex } from './flush'
+import { ownMultiplier, pairKey, type FlushSettings } from './flush-defaults'
 import { settingDef } from './schema'
 
 /** The flush volumes a project was saved with, and the filaments they were worked out for. */
@@ -122,7 +122,7 @@ export function flushPlanFor(cfg: Record<string, SettingValue | undefined>, slot
   })
   const { mins, dataset } = nozzles[0]!
   const own = Number(Array.isArray(cfg['flush_multiplier']) ? cfg['flush_multiplier'][0] : cfg['flush_multiplier'])
-  const multiplier = flush.multiplier !== FLUSH_DEFAULTS.multiplier ? flush.multiplier : Number.isFinite(own) && own > 0 ? own : flush.multiplier
+  const multiplier = ownMultiplier(flush) ? flush.multiplier : Number.isFinite(own) && own > 0 ? own : flush.multiplier
   return { mins, dataset, multiplier, nozzles }
 }
 
@@ -154,7 +154,8 @@ export interface SlotSettingsInput {
 export function slotSettings(i: SlotSettingsInput): Record<string, SettingValue> {
   const { list, tower } = i
   const plan = flushPlanFor(i.cfg, list.length, i.flush, i.nozzleVolume)
-  // an opened project's own matrix while its slots are as the file has them
+  // an opened project's own matrix while its slots are as the file has them, under the values set by hand
+  const n = list.length
   const kept = i.projectFlush ? keptFlush(i.projectFlush, list.map((r) => ({ color: r.color, type: r.type })), plan.nozzles.length) : null
   // A hand placed tower is a plate spot; the engine reads wipe_tower_x and wipe_tower_y on the machine.
   const [ox, oy] = tower.auto ? [0, 0] : i.origin
@@ -163,8 +164,8 @@ export function slotSettings(i: SlotSettingsInput): Record<string, SettingValue>
     filament_type: list.map((r) => r.type),
     filament_vendor: list.map((r) => r.brand || '(Undefined)'),
     // One n by n block per nozzle, in nozzle order (Orca's get_flush_volumes_matrix reads block extruder_id).
-    flush_volumes_matrix: kept ?? plan.nozzles.flatMap((z) => flushValues(list.map((r) => r.color), i.flush, z.mins, z.dataset)),
-    flush_multiplier: kept && i.projectFlush ? i.projectFlush.multiplier : plan.multiplier,
+    flush_volumes_matrix: kept?.map((v, k) => i.flush.manual[pairKey((Math.floor(k / n) % n) + 1, (k % n) + 1)] ?? v) ?? plan.nozzles.flatMap((z) => flushValues(list.map((r) => r.color), i.flush, z.mins, z.dataset)),
+    flush_multiplier: kept && i.projectFlush && !ownMultiplier(i.flush) ? i.projectFlush.multiplier : plan.multiplier,
     // The engine picks the tower's spot unless the person placed it.
     prime_tower_auto_position: tower.auto,
     ...(tower.auto ? {} : { wipe_tower_x: towerMm(tower.x + ox), wipe_tower_y: towerMm(tower.y + oy) }),
