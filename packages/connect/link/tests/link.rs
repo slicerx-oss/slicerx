@@ -954,6 +954,43 @@ async fn a_delivery_can_be_declined() {
     assert_eq!(r["error"]["code"], "not_found");
 }
 
+/// Once its file is on the printer, a delivery no longer waits for approval, started or not.
+#[tokio::test]
+async fn an_uploaded_delivery_is_not_listed_as_waiting() {
+    let (_link, mocks, mut ws) = inbox_rig().await;
+    let data = vec![b'G'; 3000];
+    let id = mocks.offer(offer("lantern.gcode", &data)).await;
+    let _ = next_inbox_event(&mut ws).await;
+    let upload = json!({ "printerId": "bay-4", "name": "lantern.gcode", "sha256": sha_hex(&data) });
+    let request = json!({
+        "id": "req-1", "sessionId": "s", "tool": "cloud.deliver", "permission": "start", "title": "Send lantern.gcode to Bay 4?", "lines": [],
+        "printerId": "bay-4", "paramsHash": sx_permit::hash_params(&json!({})),
+        "actions": [{ "action": "printer.upload", "target": "bay-4", "paramsHash": sx_permit::hash_params(&upload) }],
+        "expiresAt": "2099-01-01T00:00:00.000Z",
+    });
+    let _ = call(&mut ws, 3, "approvals.register", json!({ "request": request })).await;
+    let token = call(
+        &mut ws,
+        4,
+        "approvals.grant",
+        json!({ "requestId": "req-1", "bedClear": true }),
+    )
+    .await["result"]
+        .clone();
+    let list = call(&mut ws, 5, "inbox.list", json!({})).await;
+    assert_eq!(list["result"][0]["deliveryId"], id.as_str(), "{list}");
+    let up = call(
+        &mut ws,
+        6,
+        "upload",
+        json!({ "printerId": "bay-4", "deliveryId": id, "token": token }),
+    )
+    .await;
+    assert_eq!(up["result"]["name"], "lantern.gcode", "{up}");
+    let list = call(&mut ws, 7, "inbox.list", json!({})).await;
+    assert_eq!(list["result"], json!([]), "{list}");
+}
+
 #[tokio::test]
 async fn the_inbox_needs_a_safe_address_and_a_token() {
     use sx_link::InboxConfig;

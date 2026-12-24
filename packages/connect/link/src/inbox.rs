@@ -191,11 +191,12 @@ impl Inbox {
             .await;
     }
 
-    /// The pending deliveries, without their data.
+    /// The deliveries still waiting for approval, without their data.
     pub(crate) async fn list(&self) -> Vec<Value> {
         let map = self.deliveries.lock().await;
         let mut v: Vec<(Instant, Value)> = map
             .iter()
+            .filter(|(_, d)| d.stage == Stage::AwaitingApproval)
             .map(|(id, d)| (d.at, describe(id, d, "awaiting_approval")))
             .collect();
         v.sort_by_key(|(t, _)| *t);
