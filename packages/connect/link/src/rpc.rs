@@ -644,6 +644,16 @@ pub(crate) async fn handle_connection(bridge: Arc<Bridge>, stream: TcpStream) {
             let _ = tx.send(Message::Close(None));
             break;
         }
+        // A print on its way to one printer never holds a pause or a stop of another: a call that can
+        // take minutes runs beside the ones after it, and its reply goes out when it is done.
+        if is_long(&method) && permitted(&conn, &method).is_ok() {
+            let (bridge, tx) = (bridge.clone(), tx.clone());
+            tokio::spawn(async move {
+                let out = long_call(&bridge, &method, &params).await;
+                let _ = tx.send(reply(&id, out));
+            });
+            continue;
+        }
         let out = dispatch(&bridge, &mut conn, &tx, &method, params).await;
         let _ = tx.send(reply(&id, out));
     }
@@ -873,6 +883,50 @@ pub(crate) fn str_arg(params: &Value, key: &str) -> Rpc<String> {
     arg(params, key)
 }
 
+/// Whether this connection's role, and its partner key when it has one, may call `method`.
+fn permitted(conn: &Conn, method: &str) -> Rpc<()> {
+    if !roles::allowed(conn.role, method) {
+        return Err(RpcError::new(
+            "forbidden",
+            format!(
+                "{method} is for the {} app; this connection paired with the agent code",
+                crate::app_name()
+            ),
+        ));
+    }
+    if conn.partner.is_some() && !roles::partner_allowed(method) {
+        return Err(RpcError::new(
+            "forbidden",
+            format!(
+                "{method} is not open to partner apps; a person does it in the {} app",
+                crate::app_name()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Calls that send a file to a printer, wait for one that is on its way, or wait for a person at the
+/// printer (`long_call`).
+fn is_long(method: &str) -> bool {
+    matches!(
+        method,
+        "print.local" | "upload" | "start" | "files.start" | "printers.authorize"
+    )
+}
+
+/// The calls `is_long` names. They need nothing of the connection but its permission.
+async fn long_call(b: &Arc<Bridge>, method: &str, p: &Value) -> Rpc<Value> {
+    match method {
+        "print.local" => hub_rpc::print_local(b, p).await,
+        "upload" => upload_call(b, p).await,
+        "start" => hub_rpc::start_with_token(b, p).await,
+        "files.start" => crate::device::call(b, method, p).await,
+        "printers.authorize" => authorize_printer(b, p).await,
+        other => Err(RpcError::new("bad_request", format!("unknown method {other}"))),
+    }
+}
+
 #[allow(clippy::too_many_lines)] // One flat table from method name to handler.
 async fn dispatch(
     b: &Arc<Bridge>,
@@ -901,24 +955,7 @@ async fn dispatch(
     if conn.role == Role::Agent && method == "inbox.list" {
         return Ok(Value::Array(Vec::new()));
     }
-    if !roles::allowed(conn.role, method) {
-        return Err(RpcError::new(
-            "forbidden",
-            format!(
-                "{method} is for the {} app; this connection paired with the agent code",
-                crate::app_name()
-            ),
-        ));
-    }
-    if conn.partner.is_some() && !roles::partner_allowed(method) {
-        return Err(RpcError::new(
-            "forbidden",
-            format!(
-                "{method} is not open to partner apps; a person does it in the {} app",
-                crate::app_name()
-            ),
-        ));
-    }
+    permitted(conn, method)?;
     match method {
         "plugins" => Ok(hub_rpc::plugins(b, &p)),
         "printers.add" => {
@@ -944,7 +981,6 @@ async fn dispatch(
             hub_rpc::save(b).await;
             Ok(json!({ "removed": true }))
         }
-        "print.local" => hub_rpc::print_local(b, &p).await,
         m if m.starts_with("bed.") => hub_rpc::bed_call(b, m, &p).await,
         "queue.start" => {
             let words = match (&conn.partner, &conn.client) {
@@ -1074,7 +1110,6 @@ async fn dispatch(
             }
             Ok(out)
         }
-        "printers.authorize" => authorize_printer(b, &p).await,
         "discover" => discover(b, &p).await,
         "probe" => probe(b, &p).await,
         "camera.open" => camera_open(b, conn, tx, &p).await,
@@ -1144,7 +1179,7 @@ async fn dispatch(
         "watch.evidence" => crate::guard::evidence_call(b, &p).await,
         m if m.starts_with("adjust") => crate::adjust::call(b, m, &p).await,
         method @ ("files.list" | "history.list" | "issues.list" | "objects.list" | "objects.skip" | "jog"
-        | "home" | "files.start") => crate::device::call(b, method, &p).await,
+        | "home") => crate::device::call(b, method, &p).await,
         "cameras.discover" => discover_cameras(b, &p).await,
         "camera.webrtc" => {
             let id = str_arg(&p, "printerId")?;
@@ -1236,8 +1271,6 @@ async fn dispatch(
             )
         }
         "prepareUpload" => prepare_upload_call(b, &p).await,
-        "upload" => upload_call(b, &p).await,
-        "start" => hub_rpc::start_with_token(b, &p).await,
         "pause" | "resume" | "cancel" => {
             let id = str_arg(&p, "printerId")?;
             let token: ApprovalToken = arg(&p, "token")?;

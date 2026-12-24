@@ -3613,6 +3613,64 @@ async fn home_sends_g28_only_while_idle_and_asks_about_a_finished_plate() {
     assert_eq!(g28(mock_log(&mocks).await), 2);
 }
 
+#[tokio::test]
+async fn a_pause_does_not_wait_for_an_upload_to_another_printer() {
+    let link = hub(None).await;
+    let mocks = common::Mocks::start("moonraker", &[]).await;
+    let slow = common::Mocks::start("moonraker", &[]).await;
+    let mut app = paired(&link).await;
+    add_bay4(&mut app, &mocks).await;
+    let cfg = json!({ "id": "bay-5", "name": "Bay 5", "plugin": "moonraker", "host": "127.0.0.1", "port": slow.port("moonraker"), "pollMs": 50 });
+    let r = call(&mut app, 3, "printers.add", json!({ "config": cfg })).await;
+    assert_eq!(r["result"]["id"], "bay-5", "{r}");
+    mocks.set_state("moonraker", "printing").await;
+    until_bay4(&mut app, "printing").await;
+    slow.set_upload_delay("moonraker", 4000).await;
+
+    // The app sends a print to Bay 5, and on the same connection the person pauses Bay 4.
+    let (plate, _) = file("plate.gcode", 61);
+    app.send(Message::text(
+        json!({ "id": 10, "method": "print.local", "params": { "printerId": "bay-5", "file": plate, "bedClear": true } })
+            .to_string(),
+    ))
+    .await
+    .unwrap();
+    let asked = tokio::time::Instant::now();
+    let pause = card(
+        "p-1",
+        "printer.pause",
+        "printer.pause",
+        &json!({ "printerId": "bay-4" }),
+    );
+    let r = call(&mut app, 11, "approvals.register", json!({ "request": pause })).await;
+    assert_eq!(r["result"]["registered"], true, "{r}");
+    let t = call(&mut app, 12, "approvals.grant", json!({ "requestId": "p-1" })).await;
+    let r = call(
+        &mut app,
+        13,
+        "pause",
+        json!({ "printerId": "bay-4", "token": t["result"] }),
+    )
+    .await;
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    let took = asked.elapsed();
+    assert!(took < Duration::from_secs(2), "the pause waited {took:?}");
+    assert_eq!(starts(&mock_log(&slow).await), 0, "Bay 5 is still uploading");
+
+    // The upload goes on and its answer still comes.
+    loop {
+        let msg = tokio::time::timeout(Duration::from_secs(20), app.next()).await;
+        let Ok(Some(Ok(Message::Text(t)))) = msg else {
+            panic!("no answer to print.local: {msg:?}");
+        };
+        let v: Value = serde_json::from_str(t.as_str()).unwrap();
+        if v["id"] == 10 {
+            assert_eq!(v["result"]["started"], true, "{v}");
+            break;
+        }
+    }
+}
+
 /// Polls bay-4's status until it reads `state`.
 async fn until_bay4(ws: &mut Ws, state: &str) {
     for i in 0..100 {
