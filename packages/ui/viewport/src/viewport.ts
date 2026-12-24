@@ -1550,6 +1550,8 @@ class ViewportImpl implements Viewport {
           const e = old.parts[i]!
           e.color = p.color
           e.finish = p.finish ?? 'basic'
+          if (p.slot === undefined) delete e.slot
+          else e.slot = p.slot
         }
         this.objects.set(obj.id, old)
         kept++

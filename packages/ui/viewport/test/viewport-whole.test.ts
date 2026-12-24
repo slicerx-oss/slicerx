@@ -3,7 +3,7 @@
 // Copyright (C) 2026 The SlicerX contributors
 // A whole viewport on a stand-in WebGL: which pointer a drag or a paint stroke follows, and that what the view draws
 // and picks follows the plate, the preview's origin and the sketch section.
-import { Matrix4, Vector3, type Box3, type Material, type Object3D } from 'three'
+import { Matrix4, Vector3, type Box3, type Material, type MeshStandardMaterial, type Object3D } from 'three'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FEATURE } from '@slicerx/contracts'
 import { buildPreview } from './sxpv-fixture'
@@ -295,6 +295,23 @@ describe('a second finger while a handle is dragged', () => {
     send('move', 3, [780, 590], 'pen', true)
     send('up', 3, [780, 590], 'pen', true)
     expect(boxes).toEqual([['a']])
+    vp.dispose()
+  })
+})
+
+describe('picking a filament out', () => {
+  it('goes by the slot a part has now, after it moved to another on the same mesh', () => {
+    const { vp, inner } = view()
+    const a = cube('a', 140)
+    const on = (slot: number) => ({ bed: BED, objects: [{ ...a, parts: a.parts.map((p) => ({ ...p, slot })) }] })
+    vp.setPlate(on(1), { keepCamera: true })
+    vp.setPlate(on(2), { keepCamera: true })
+    const shown = () => '#' + (inner.objects.get('a')!.parts[0]!.mesh.material as MeshStandardMaterial).color.getHexString()
+    const full = shown()
+    vp.setHighlightSlot!(2)
+    expect(shown()).toBe(full)
+    vp.setHighlightSlot!(1)
+    expect(shown()).not.toBe(full)
     vp.dispose()
   })
 })
