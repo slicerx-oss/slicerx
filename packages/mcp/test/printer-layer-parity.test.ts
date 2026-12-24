@@ -5,6 +5,7 @@
 // default filament. The Snapmaker U1 lost its own accelerations and retraction, and every printer printed the schema's
 // filament (200 degrees, 2 mm3/s) instead of its maker's default.
 import { describe, expect, it } from 'vitest'
+import type { SettingValue } from '@slicerx/contracts'
 import { goalEasy, layerConfig, listPrinterProfiles, stockLayer } from '@slicerx/settings'
 import { resolveSliceConfig } from '../src/config'
 import { connect } from './helpers'
@@ -32,6 +33,23 @@ describe("a printer's machine and filament through the server", () => {
     expect(named.applied.some((a) => a.startsWith('default filament: '))).toBe(false)
     const none = resolveSliceConfig(h.ctx.store, h.ctx.profiles, [], undefined)
     expect(none.applied).toEqual(['process:slicerx-default'])
+  })
+
+  it('keeps the default filament under a slot that names only a color, and under a second slot', async () => {
+    const h = await connect()
+    await h.ctx.profiles.prepare(['machine:snapmaker-u1', 'filament:petg'])
+    const petg = h.ctx.profiles.get('filament:petg')!
+    const slot = (n: number, values: Record<string, SettingValue>, color?: string) => ({ slot: n, name: `slot ${n}`, values, color, customGcode: false })
+    const resolve = (slots: ReturnType<typeof slot>[]) => resolveSliceConfig(h.ctx.store, h.ctx.profiles, ['machine:snapmaker-u1'], undefined, { slots })
+    const plain = resolveSliceConfig(h.ctx.store, h.ctx.profiles, ['machine:snapmaker-u1'], undefined).config
+    const red = resolve([slot(1, {}, '#ff0000')]).config
+    expect(red).toEqual({ ...plain, filament_colour: ['#ff0000'] })
+    expect([red.nozzle_temperature, red.filament_max_volumetric_speed]).toEqual([[210], [14]])
+    const second = resolve([slot(2, petg.config)]).config
+    expect((second.nozzle_temperature as number[])[0]).toBe(210)
+    expect((second.nozzle_temperature as number[])[1]).toBe([petg.config['nozzle_temperature']].flat()[0])
+    // A first slot with its own preset takes no default filament under it.
+    expect(resolve([slot(1, petg.config)]).applied.some((a) => a.startsWith('default filament: '))).toBe(false)
   })
 
   it("matches the app's whole layer on every printer, for the default process and for Standard", async () => {

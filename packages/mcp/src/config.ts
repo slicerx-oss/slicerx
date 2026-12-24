@@ -140,8 +140,9 @@ export function resolveSliceConfig(store: DataStore, profiles: ProfileCatalog, n
     applied.push(fallback.id)
   }
   // A slice that names no filament anywhere gets the one the app gives a fresh plate's slot on this printer: the
-  // maker's default filament, else the generic PLA. It goes over the process and under the printer, as in the app.
-  const choosesFilament = extra.project || extra.slots?.length || names.some((n) => profiles.get(n)?.section === 'filament') || (extra.presets ?? []).some((l) => l.section === 'filament')
+  // maker's default filament, else the generic PLA. It goes over the process and under the printer, as in the app. A
+  // first slot that names only a color keeps it, and so does one left out of the slots.
+  const choosesFilament = extra.project || extra.slots?.some((s) => s.slot === 1 && Object.keys(s.values).length > 0) || names.some((n) => profiles.get(n)?.section === 'filament') || (extra.presets ?? []).some((l) => l.section === 'filament')
   const filament = choosesFilament ? undefined : profiles.defaultFilament(printer)
   if (filament) {
     Object.assign(explicit, filament.config)
