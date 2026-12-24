@@ -88,7 +88,7 @@ export interface ToolContext {
   /** Present only after the user (or a policy the user set) approved this exact call. */
   token?: ApprovalToken
   context: PilotContext
-  /** ISO date (YYYY-MM-DD) of the run, from the runtime clock. */
+  /** ISO date (YYYY-MM-DD) of the run on the person's calendar (localDay), from the runtime clock. */
   today: string
   /** The runtime clock, in ms since the epoch; absent outside the runtime (an MCP gate). */
   now?: () => number
@@ -405,4 +405,10 @@ export function argLine(input: unknown): string {
       return `${flag} ${/\s/.test(s) ? `"${s}"` : s}`
     })
     .join(' ')
+}
+
+/** The calendar day (YYYY-MM-DD) at `ms` in this computer's time zone, so "tomorrow" is the person's and not UTC's. */
+export function localDay(ms: number): string {
+  const d = new Date(ms)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }

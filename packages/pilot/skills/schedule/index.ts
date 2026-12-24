@@ -5,7 +5,7 @@
 import type { Cell, Tone } from '@slicerx/contracts'
 import { z } from 'zod'
 import { fmtDuration, fmtMoney, type ToolShared } from '../../src/shared'
-import { defineSkill, type ToolContext } from '../../src/tool'
+import { defineSkill, localDay, type ToolContext } from '../../src/tool'
 import { fitGrid } from '../arrange/index'
 import { buildVolume, pickObject } from '../common'
 import { fmtWhen, loadPrinters, materialKey, nowMs, parseDue, perCopy, filamentDoc, printerCaps, readSpools, slotGrams, type PerCopy } from '../fleet_common/index'
@@ -325,7 +325,7 @@ export function createSchedule(shared: ToolShared) {
         String(a.copies),
         when(a.startS),
         when(a.endS),
-        a.dueS === undefined ? '' : when(a.dueS).slice(0, 10),
+        a.dueS === undefined ? '' : localDay(b.now + a.dueS * 1000),
         a.onTime === null ? { text: 'no date', tone: 'dim' } : a.onTime ? { text: 'on time', tone: 'ok' } : { text: 'late', tone: 'bad' },
         [a.swap ? 'swap spool first' : 'loaded', ...a.needs.map((n) => `needs ${n}`)].join('; '),
       ])

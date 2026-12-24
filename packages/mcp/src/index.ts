@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { EngineCall } from '@slicerx/cad-history'
 import { productName, type PermissionPolicy } from '@slicerx/contracts'
-import { createApprovalBroker, loadPartsTable, normalizePolicy, type ApprovalBroker, type PartsTable, type PilotTool } from '@slicerx/pilot'
+import { createApprovalBroker, loadPartsTable, localDay, normalizePolicy, type ApprovalBroker, type PartsTable, type PilotTool } from '@slicerx/pilot'
 import { createGeomCli } from '@slicerx/pilot/node'
 import { createActionLog } from './actionlog'
 import { DataStore, resolveDataPaths } from './data'
@@ -190,7 +190,7 @@ export async function createContext(opts: SlicerxMcpOptions = {}): Promise<Serve
     kb,
     project,
     ...(geomBin ? { geom: createGeomCli({ binary: geomBin }) } : {}),
-    today: () => new Date(now()).toISOString().slice(0, 10),
+    today: () => localDay(now()),
   }
   const gate: GateDeps = {
     policy: loaded.policy,

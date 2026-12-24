@@ -6,6 +6,7 @@ import type { Cell } from '@slicerx/contracts'
 import { z } from 'zod'
 import { fmtDuration, fmtGrams, fmtMoney, type ToolShared } from '../../src/shared'
 import { defineSkill } from '../../src/tool'
+import { nowMs, parseDue } from '../fleet_common/index'
 
 export function createEstimate(shared: ToolShared) {
   return defineSkill({
@@ -42,9 +43,9 @@ export function createEstimate(shared: ToolShared) {
         rows.push([String(s.plate), printerId, fmtDuration(s.result.stats.timeS), fmtGrams(g), fmtMoney(s.result.stats.cost + mc)])
       }
       const wallS = Math.max(...byPrinter.values())
-      const start = i.startAt ? Date.parse(i.startAt) : Date.parse(`${ctx.today}T12:00:00Z`)
+      const start = i.startAt ? Date.parse(i.startAt) : nowMs(ctx)
       const finish = new Date(start + wallS * 1000)
-      const deadline = i.deadline ? Date.parse(i.deadline.length <= 10 ? `${i.deadline}T23:59:59Z` : i.deadline) : NaN
+      const deadline = i.deadline ? parseDue(i.deadline) : NaN
       const onTime = Number.isFinite(deadline) ? finish.getTime() <= deadline : null
       return {
         summary: `${fmtDuration(machineS)} machine time, ${fmtDuration(wallS)} wall clock, ${fmtMoney(filamentCost + machineCost)}${onTime === null ? '' : onTime ? ', on time' : ', late'}`,

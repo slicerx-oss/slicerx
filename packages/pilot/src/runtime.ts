@@ -48,7 +48,7 @@ import { applyToolGroups, isLocalModel, surfaceTools, type ToolGroups, type Tool
 import { searchedPages } from './provider/anthropic'
 import { createTransportClient, errorText, type CloudShare } from './provider/client'
 import type { LlmClient, LlmImage, LlmMessage, LlmToolCall } from './provider/types'
-import { argLine, ASK_DISMISSED, ASK_SAID_MAX, cloudToolDef, localToolDef, toolSpec, wasDismissed, type AskAnswer, type PilotTool, type ToolContext, type ToolHost, type ToolOutput, type Toolset, type WebLookup } from './tool'
+import { argLine, ASK_DISMISSED, ASK_SAID_MAX, cloudToolDef, localDay, localToolDef, toolSpec, wasDismissed, type AskAnswer, type PilotTool, type ToolContext, type ToolHost, type ToolOutput, type Toolset, type WebLookup } from './tool'
 import { askedTools, capLine, capTools, LOAD_TOOLS_TOOL, loadFits, loadToolsTool, localTurnTools, stickyCapTools, stickyToolsets, toolsetOf, turnKind, turnNeeds, type StickyToolsets, type ToolCapReport, type TurnKind } from './toolsets'
 import { designMade, inTurnSet, TURN_SETS, turnSet, turnSetsOf, turnSetTool, turnSetTools, type TurnSet } from './turnsets'
 import { availableSkills, playbooks } from '../skills/catalog'
@@ -1306,7 +1306,7 @@ export function createPilot(opts: CreatePilotOptions): Pilot & {
       callId: call.id,
       signal,
       context,
-      today: new Date(now()).toISOString().slice(0, 10),
+      today: localDay(now()),
       now,
       kb,
       progress: (line, fraction) => emit(fraction === undefined ? { type: 'tool_progress', callId: call.id, line } : { type: 'tool_progress', callId: call.id, line, fraction }),
@@ -2334,7 +2334,7 @@ export function createPilot(opts: CreatePilotOptions): Pilot & {
         // written again when that changes
         const sys = systemPrompt(designedNow(sessionId))
         if (messages[0]?.role === 'system' && messages[0].content !== sys) messages[0] = { role: 'system', content: sys }
-        const today = new Date(now()).toISOString().slice(0, 10)
+        const today = localDay(now())
         // the person's files ride on the message; one that can't go is said plainly, before any model call
         const files = runOpts.attachments?.length ? modelFiles(runOpts.attachments, client.provider, conversationFileBytes(messages)) : null
         if (files && 'problem' in files) {

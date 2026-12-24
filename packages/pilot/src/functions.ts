@@ -8,7 +8,7 @@ import { createAppFunctionTools } from '../skills/index'
 import { createKnowledgeBase, type KbIndex, type KnowledgeBase } from './kb/kb'
 import type { PilotProject } from './project'
 import { createShared, type ToolShared } from './shared'
-import { toolSpec, type PilotTool, type ToolContext, type ToolHost } from './tool'
+import { localDay, toolSpec, type PilotTool, type ToolContext, type ToolHost } from './tool'
 
 /** What a function may read. Only `host` is required. */
 export interface FunctionEnv {
@@ -106,7 +106,7 @@ export async function runAppFunction(name: string, input: unknown, env: Function
     callId: `${name}-${Date.now().toString(36)}`,
     signal: env.signal ?? new AbortController().signal,
     context: env.context ?? {},
-    today: env.today ?? new Date().toISOString().slice(0, 10),
+    today: env.today ?? localDay(Date.now()),
     kb: env.kb ?? (await defaultKb()),
     progress: (line, fraction) => env.onProgress?.(line, fraction),
     ...(env.project ? { project: env.project } : {}),

@@ -6,7 +6,7 @@ import type { PrinterInfo, PrinterStatus } from '@slicerx/contracts'
 import type { KbDoc, KnowledgeBase } from '../../src/kb/kb'
 import { leftOffWords } from '../../src/project'
 import type { ToolShared } from '../../src/shared'
-import type { ToolContext } from '../../src/tool'
+import { localDay, type ToolContext } from '../../src/tool'
 import { resolvePrinters } from '../../src/tools/printers'
 import { pickObject } from '../common'
 
@@ -19,16 +19,16 @@ export const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): 
 /** The run's clock: the wall clock when it is still the run's day, else noon of that day (fixed clocks in evals). */
 export function nowMs(ctx: ToolContext): number {
   const real = Date.now()
-  return new Date(real).toISOString().slice(0, 10) === ctx.today ? real : Date.parse(`${ctx.today}T12:00:00Z`)
+  return localDay(real) === ctx.today ? real : Date.parse(`${ctx.today}T12:00:00Z`)
 }
 
 export function fmtWhen(ms: number): string {
   return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')}Z`
 }
 
-/** A date (end of that day, UTC) or a date-time as milliseconds. */
+/** A date (end of that day where the person is) or a date-time as milliseconds. */
 export function parseDue(v: string): number {
-  return Date.parse(v.length <= 10 ? `${v}T23:59:59Z` : v)
+  return Date.parse(v.length <= 10 ? `${v}T23:59:59` : v)
 }
 
 /** "80", "75 to 85" from a number or a {min, max} record. */
