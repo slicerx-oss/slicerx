@@ -120,3 +120,36 @@ describe('what an object keeps through a split', () => {
     expect(partOverridesOf(get().plate, get().plate[2]!)['body']).toEqual({ wall_loops: 5 })
   })
 })
+
+describe('what every object keeps through a merge', () => {
+  it('filament, settings, paint and volumes, where they were on the bed', async () => {
+    const one: PlateEntry = { ...entry('one', [box('a', 1)], ['#111111'], 60), paint: { 0: { color: { 2: '4' } } } }
+    const two: PlateEntry = { ...entry('two', [box('b', 1)], ['#222222'], 160), slotOverrides: { b: 2 }, partSettings: { b: { top_shell_layers: 7 } }, paint: { 0: { color: { 5: '8' } } }, volumes: [negative('v', 3)] }
+    set({ plate: [one, two], selection: 'one', selectedIds: ['one', 'two'], objectSettings: { one: { layer_height: 0.2, enable_support: true }, two: { layer_height: 0.12, enable_support: true, wall_loops: 6 } } })
+    expect(await mergeSelected(loader)).toBe(true)
+    const o = get().plate[0]!
+    expect(slots(o)).toEqual([1, 2])
+    // what the second object set for itself holds for its part; what both set alike and the layer height stay the object's
+    expect(o.partSettings).toEqual({ b: { wall_loops: 6, top_shell_layers: 7 } })
+    expect(objectOverrides(get(), o)).toEqual({ layer_height: 0.2, enable_support: true })
+    expect(o.paint).toEqual({ 0: { color: { 2: '4' } }, 1: { color: { 5: '8' } } })
+    expect(o.volumes).toHaveLength(1)
+    expect(middle(o, 0)).toBeCloseTo(163)
+  })
+
+  it('parts of one name with different filaments each keep their own', async () => {
+    const one: PlateEntry = { ...entry('one', [box('body', 1)], ['#111111'], 60), slotOverrides: { body: 3 } }
+    set({ plate: [one, entry('two', [box('body', 1)], ['#222222'], 160), entry('three', [box('body', 2)], ['#333333'], 200)], selection: 'one', selectedIds: ['one', 'two', 'three'] })
+    await mergeSelected(loader)
+    expect(slots(get().plate[0]!)).toEqual([3, 1, 2])
+  })
+
+  it('a copy merged first keeps the settings it shared with its source', async () => {
+    const a: PlateEntry = { ...entry('a', [box('body', 1)], ['#111111'], 60), partSettings: { body: { wall_loops: 5 } } }
+    set({ plate: [a, { ...entry('b', a.parts, a.colors, 100), instanceOf: 'a' }, entry('c', [box('cap', 1)], ['#222222'], 160)], selection: 'b', selectedIds: ['b', 'c'], objectSettings: { a: { layer_height: 0.12 } } })
+    await mergeSelected(loader)
+    const merged = get().plate[1]!
+    expect(objectOverrides(get(), merged)).toEqual({ layer_height: 0.12 })
+    expect(merged.partSettings).toEqual({ body: { wall_loops: 5 } })
+  })
+})

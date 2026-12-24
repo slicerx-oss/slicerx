@@ -5,8 +5,8 @@
 import type { MeshHandle, MeshPart, PlateCheck } from '@slicerx/contracts'
 import type { History } from '@slicerx/cad-history'
 import { get, markStale, selectedIds, set, toast, type PaintData, type PlateEntry } from '../state/store'
-import { paintOfPiece, partChoices, sharedSettings, volumesOfPiece } from './carry'
-import { bake, mergeParts, primitive, splitPieces, splitToObjects, type PrimitiveShape } from './mesh-ops'
+import { paintOfPiece, partChoices, sharedSettings, volumesInto, volumesOfPiece } from './carry'
+import { bake, invert, mergeParts, primitive, splitPieces, splitToObjects, type PrimitiveShape } from './mesh-ops'
 import { arrange, ARRANGE_DEFAULTS, fillCount, placeOnPlate, type ArrangeOptions, type ArrangeResult } from './arrange'
 import { placedLifted } from './lift'
 import { NEST_STEP_DEFAULT, nestArrange, nestFill, type NestRun } from './nest'
@@ -16,9 +16,11 @@ import { byObjectConfig } from './sequence-check'
 import { checkNow, checkRows, offerCheck } from './engine-check'
 import { wordsOf } from '@slicerx/ui/heimdall-words'
 import { inStep, quietly } from './history'
+import { objectOverrides, partOverridesOf } from './object-settings'
+import { clonedName } from './parts'
 import { moveToNewPlates, switchPlate, type NewPlateLayout } from './plates'
 import { selectedEntry } from './select'
-import { bounds, centerOnBed, compose, dropToBed, identity, layOnFace, mirror, modelOrigin, scaleToSize, setScale, withTrs, type Box, type Mat4, type Trs, type Vec3 } from './transform'
+import { bounds, centerOnBed, compose, dropToBed, identity, layOnFace, mirror, modelOrigin, multiply, scaleToSize, setScale, withTrs, type Box, type Mat4, type Trs, type Vec3 } from './transform'
 import { brandAccent, objectPalette } from '../edition'
 import { startColor } from '../filament/slots'
 import { cadShown, modelMode } from '../state/model-mode'
@@ -524,7 +526,50 @@ export async function splitSelectedToObjects(host: Loader): Promise<number> {
   return entries.length
 }
 
-/** Merge the selected objects into the first one, as parts. */
+/**
+ * What the merged object keeps of the objects it is made from, `parts` being theirs in order: filaments, settings and
+ * paint by part, and the volumes. The first object's own settings hold for the whole; what another object set
+ * differently goes to its parts, but for the layer height, which a part cannot have of its own. Choices are kept by
+ * part name, so a part whose name is taken by one with other choices gets the next free name.
+ */
+function mergedChoices(objs: readonly PlateEntry[], parts: MeshPart[]): Pick<PlateEntry, 'parts' | 'slotOverrides' | 'partSettings' | 'paint' | 'volumes'> {
+  const s = get()
+  const whole = objectOverrides(s, objs[0]!)
+  const toFirst = invert(objs[0]!.transform)
+  const names = parts.map((p) => p.name)
+  const choices = new Map<string, string>()
+  const slotOverrides: Record<string, number> = {}
+  const partSettings: NonNullable<PlateEntry['partSettings']> = {}
+  const paint: PaintData = {}
+  let i = 0
+  objs.forEach((o, k) => {
+    const own = k === 0 ? {} : Object.fromEntries(Object.entries(objectOverrides(s, o)).filter(([key, v]) => key !== 'layer_height' && JSON.stringify(v) !== JSON.stringify(whole[key])))
+    const byPart = partOverridesOf(s.plate, o)
+    o.parts.forEach((part, j) => {
+      const slot = o.slotOverrides?.[part.name]
+      const settings = { ...own, ...byPart[part.name] }
+      const choice = JSON.stringify([slot ?? null, settings])
+      let name = part.name
+      if (k > 0 && choices.has(name) && choices.get(name) !== choice) name = clonedName(name, names)
+      names[i] = name
+      choices.set(name, choice)
+      if (slot !== undefined) slotOverrides[name] = slot
+      if (Object.keys(settings).length) partSettings[name] = settings
+      if (o.paint?.[j]) paint[i] = o.paint[j]!
+      i++
+    })
+  })
+  const volumes = objs.flatMap((o, k) => (k === 0 ? (o.volumes ?? []) : volumesInto(o, multiply(toFirst, o.transform))))
+  return {
+    parts: parts.map((p, n) => (p.name === names[n] ? p : { ...p, name: names[n]! })),
+    ...(Object.keys(slotOverrides).length ? { slotOverrides } : {}),
+    ...(Object.keys(partSettings).length ? { partSettings } : {}),
+    ...(Object.keys(paint).length ? { paint } : {}),
+    ...(volumes.length ? { volumes } : {}),
+  }
+}
+
+/** Merge the selected objects into the first one, as parts, each with its filament, settings, paint and volumes. */
 export async function mergeSelected(host: Loader): Promise<boolean> {
   const ids = selectedIds()
   const plate = get().plate
@@ -535,18 +580,18 @@ export async function mergeSelected(host: Loader): Promise<boolean> {
     return false
   }
   if (objs.some((o) => o.history?.exact)) throw new Error('Merging these objects would remove the required exact history. The designs are unchanged.')
-  const parts = mergeParts(objs)
+  const { parts, ...kept } = mergedChoices(objs, mergeParts(objs))
   const colors = objs.flatMap((o) => o.parts.map((_, i) => o.colors[i] ?? o.colors[0] ?? brandAccent()))
   const handle = await host.loadParts(first.name, parts)
   const drop = new Set(objs.slice(1).map((o) => o.id))
   // The merged object is its own thing now, not an instance of anything.
-  const { instanceOf: _was, ...rest } = first
+  const { instanceOf: _was, slotOverrides: _s, partSettings: _p, paint: _t, volumes: _v, ...rest } = first
   // In a CAD history the merge is a step that adds the other objects' meshes; their own histories are not kept.
   const history = first.history ? (await import('../cad/history/record')).withStep(first, -1, { op: 'parts.add', parts: parts.slice(first.parts.length), label: `Merge with ${objs.slice(1).map((o) => o.name).join(', ')}`.slice(0, 80) }) : undefined
   // Merging with a Vault design keeps the merged object a Vault design.
   const source = objs.find((o) => o.source?.modelId)?.source ?? first.source
-  const merged: PlateEntry = { ...rest, handle, parts, colors, ...(history ? { history } : {}), ...(source ? { source } : {}) }
-  set({ plate: get().plate.filter((p) => !drop.has(p.id)).map((p) => (p.id === first.id ? merged : p)), selection: first.id, selectedIds: [first.id] })
+  const merged: PlateEntry = { ...rest, handle, parts, colors, ...kept, ...(history ? { history } : {}), ...(source ? { source } : {}) }
+  set({ plate: get().plate.filter((p) => !drop.has(p.id)).map((p) => (p.id === first.id ? merged : p)), ...(first.instanceOf ? sharedSettings(get(), first, [first.id]) : {}), selection: first.id, selectedIds: [first.id] })
   markStale()
   return true
 }
