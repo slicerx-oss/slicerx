@@ -6,13 +6,14 @@
 // while something holds them (the G-code panel while it is open, or a reader of markers or purges until it is done),
 // and for the bytes of the lines it reads. A file's text stays while the file is open.
 import type { FileRef, Host, PreviewBuffers } from '@slicerx/contracts'
+import { inputsChanged } from '../../state/slice-inputs'
 import { appStore, get, set, toast, type AppState } from '../../state/store'
 import { gcodeView } from './gcode-file'
 import { indexLines, rangeSource, wholeSource, type LineSource } from './gcode-lines'
 import { parseGcodePreview } from './gcode-parse'
 
 let held: { key: string; source: Promise<LineSource>; users: number; host?: Host } | null = null
-/** The plate's slice from before a file was opened, put back when the file closes. */
+/** The plate's slice from before a file was opened, put back when the file closes, stale once the plate was edited. */
 let beforeFile: Pick<AppState, 'slice' | 'preview' | 'layerHi' | 'layerLo' | 'moveCut'> | null = null
 let filePreview: PreviewBuffers | null = null
 let offWatch: (() => void) | null = null
@@ -99,8 +100,10 @@ export async function openGcodeFile(host: Host, ref: FileRef): Promise<void> {
     set({ workspace: 'prepare', modelMode: 'slice', sliceLook: 'toolpaths', slice: { status: 'idle' }, preview: parsed.preview, layerHi: parsed.preview.layerCount, layerLo: 1, moveCut: 1, norn: { ...s.norn, pick: null, before: null, ghost: false } })
     // A slice of the plate takes the view back; the file is let go.
     offWatch?.()
-    offWatch = appStore.subscribe((st) => {
-      if (st.preview !== filePreview) forgetFile()
+    offWatch = appStore.subscribe((st, prev) => {
+      if (st.preview !== filePreview) return forgetFile()
+      // An edit marks only a slice in view stale (auto-slice.ts, markStale), so the one put aside is marked here.
+      if (beforeFile?.slice.status === 'done' && !beforeFile.slice.stale && inputsChanged(st, prev)) beforeFile = { ...beforeFile, slice: { ...beforeFile.slice, stale: true } }
     })
   } catch (e) {
     toast(e instanceof Error ? `Could not read ${ref.name}: ${e.message}` : `Could not read ${ref.name}`, 'error')

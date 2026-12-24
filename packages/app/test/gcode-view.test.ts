@@ -7,7 +7,8 @@ import { featureOf, parseGcodePreview, scanMarks } from '../src/workspaces/previ
 import { gcodeView } from '../src/workspaces/preview/gcode-file'
 import { positionsOf } from '../src/workspaces/preview/marker-data'
 import { closeFile, holdText, openGcodeFile, textHeld } from '../src/workspaces/preview/gcode-source'
-import { appStore, get, set } from '../src/state/store'
+import { needsSlice, sliceStamp } from '../src/plate/resume-tops'
+import { appStore, get, markStale, set } from '../src/state/store'
 
 const enc = new TextEncoder()
 const noWait = () => Promise.resolve()
@@ -326,6 +327,25 @@ describe('opening a G-code file', () => {
     closeFile()
     expect(gcodeView.getState().file).toBeNull()
     expect(get().preview).toBeNull()
+  })
+
+  it('puts the slice back stale when the plate was edited while the file was open', async () => {
+    const before = get()
+    const done = { status: 'done', result: { id: 's1', layerCount: 2 }, stale: false, stamp: sliceStamp(before) } as never
+    try {
+      set({ autoSlice: false, slice: done, preview: null })
+      await openGcodeFile(host(SAMPLE), ref)
+      closeFile()
+      expect(get().slice).toMatchObject({ status: 'done', stale: false })
+      await openGcodeFile(host(SAMPLE), ref)
+      set({ overrides: { ...before.overrides, wall_loops: 5 } })
+      markStale()
+      closeFile()
+      expect(get().slice).toMatchObject({ status: 'done', stale: true })
+      expect(needsSlice(get())).toBe(true)
+    } finally {
+      set({ autoSlice: before.autoSlice, overrides: before.overrides, slice: { status: 'idle' }, preview: null })
+    }
   })
 
   it('lets go of the file when a slice takes Preview back', async () => {
