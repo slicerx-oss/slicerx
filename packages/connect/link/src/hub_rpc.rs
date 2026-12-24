@@ -638,7 +638,17 @@ pub(crate) async fn grant(b: &Arc<Bridge>, broker: &ApprovalBroker, p: &Value) -
     };
     let standing = StandingApproval::new(&id, origin, plate, item.start_after_ms, now, &bed, true)
         .map_err(|e| RpcError::new("bad_request", e.to_string()))?;
-    broker.grant_with(&id, true).map_err(|e| grant_error(&e))?;
+    if let Err(e) = broker.grant_with(&id, true) {
+        // The broker closes a card answered too late, so the plate lets go of it and gets a new one.
+        if matches!(e, sx_permit::Error::Expired) {
+            b.hub.update_item(&item.id, |i| {
+                if i.request_id.as_deref() == Some(id.as_str()) {
+                    i.request_id = None;
+                }
+            });
+        }
+        return Err(grant_error(&e));
+    }
     let (not_before, until) = (standing.not_before_ms, standing.expires_at_ms);
     // A start approved from afar is checked again right before its start command; any other approval
     // replaces a remote one left on the plate.
@@ -912,6 +922,12 @@ async fn start_item(b: &Arc<Bridge>, item: &QueueItem) {
     }
 }
 
+/// Whether nobody can answer a plate's card any more: its time ran out, or the hub restarted, which
+/// loses every card. A card that was answered is not lost.
+fn card_lost(broker: &ApprovalBroker, id: &str) -> bool {
+    !broker.is_open(id) && (broker.request(id).is_none() || broker.pending().iter().any(|p| p == id))
+}
+
 /// One round of the queue: start what may start, raise cards, end what lapsed.
 pub(crate) async fn run_queue(b: &Arc<Bridge>) {
     let _round = b.hub.run_lock.lock().await;
@@ -930,11 +946,21 @@ pub(crate) async fn run_queue(b: &Arc<Bridge>) {
     let mut started_on: HashSet<String> = HashSet::new();
     let mut changed = false;
     for item in items {
+        // A round lasts as long as its uploads: the plate may have been answered or removed since.
+        let Some(mut item) = b.hub.item(&item.id).filter(|i| !i.state.is_final()) else {
+            continue;
+        };
         if started_on.contains(&item.printer_id) {
             continue;
         }
         let bed = b.hub.bed(&item.printer_id);
         let first = item.start_after_ms.is_none() && first_seen.insert(item.printer_id.clone());
+        let lost = match (&item.request_id, &b.broker) {
+            (Some(rid), Some(br)) if item.state == QueueState::AwaitingApproval && card_lost(br, rid) => {
+                item.request_id.take()
+            }
+            _ => None,
+        };
         match decide(&item, &bed, first, now) {
             Step::Nothing => {}
             Step::Set(state, msg) => {
@@ -958,7 +984,7 @@ pub(crate) async fn run_queue(b: &Arc<Bridge>) {
                 }
             }
             Step::End(state, msg) => {
-                if let Some(rid) = &item.request_id
+                if let Some(rid) = item.request_id.as_ref().or(lost.as_ref())
                     && let Some(br) = &b.broker
                 {
                     let _ = br.deny(rid);
@@ -970,6 +996,10 @@ pub(crate) async fn run_queue(b: &Arc<Bridge>) {
             }
             Step::Card => {
                 raise_card(b, &item, now).await;
+                // The new card replaces the one that ran out in the list of waiting cards.
+                if let (Some(rid), Some(br)) = (&lost, &b.broker) {
+                    let _ = br.deny(rid);
+                }
                 changed = true;
             }
             Step::Start => {

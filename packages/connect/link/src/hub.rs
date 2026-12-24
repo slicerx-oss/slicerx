@@ -1307,7 +1307,8 @@ pub(crate) enum Step {
 }
 
 /// The runner's decision for `item`. `first_unscheduled` is true for the first open item without a
-/// time on its printer: only that one may raise a card.
+/// time on its printer: only that one may raise a card. A scheduled item gets its card when it is
+/// added, and one more here when that card was lost (`request_id` is then `None`).
 pub(crate) fn decide(item: &QueueItem, bed: &BedRecord, first_unscheduled: bool, now: u64) -> Step {
     if item.state.is_final() {
         return Step::Nothing;
@@ -1347,6 +1348,7 @@ pub(crate) fn decide(item: &QueueItem, bed: &BedRecord, first_unscheduled: bool,
                 Step::Card
             }
         }
+        Some(_) if item.state == QueueState::AwaitingApproval && item.request_id.is_none() => Step::Card,
         Some(_) | None => Step::Nothing,
     }
 }

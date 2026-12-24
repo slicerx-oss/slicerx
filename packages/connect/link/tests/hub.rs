@@ -739,6 +739,123 @@ async fn a_queued_plate_removed_during_its_upload_never_starts() {
     assert_eq!(starts(&log), 0, "a removed plate started: {log:?}");
 }
 
+/// The broker's clock, `0` minutes ahead until a test moves it.
+struct Ahead(Arc<std::sync::atomic::AtomicU64>);
+
+impl sx_permit::Clock for Ahead {
+    fn now(&self) -> SystemTime {
+        SystemTime::now() + Duration::from_mins(self.0.load(std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+async fn hub_with_clock(ahead: &Arc<std::sync::atomic::AtomicU64>, watch_every: Duration) -> Link {
+    let broker = Arc::new(ApprovalBroker::with_clock(Ahead(ahead.clone())).unwrap());
+    serve_with_approvals(
+        LinkConfig {
+            port: 0,
+            fixed_code: Some(CODE.to_owned()),
+            watch_every,
+            push_url: String::new(),
+            ..LinkConfig::loopback()
+        },
+        Arc::new(BrokerGate(broker.clone())),
+        Arc::new(MemorySecrets::new()),
+        Some(broker),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_queue_card_nobody_answered_in_time_is_raised_again() {
+    let ahead = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let link = hub_with_clock(&ahead, Duration::from_millis(100)).await;
+    let mocks = common::Mocks::start("moonraker", &[]).await;
+    let mut ws = paired(&link).await;
+    add_bay4(&mut ws, &mocks).await;
+    let (f, _) = file("next.gcode", 61);
+    let r = call(
+        &mut ws,
+        3,
+        "queue.add",
+        json!({ "printerId": "bay-4", "file": f }),
+    )
+    .await;
+    let id = r["result"]["item"]["id"].as_str().unwrap().to_owned();
+    let first = wait_item(&mut ws, &id, "awaiting_approval").await["requestId"].clone();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        queue_item(&mut ws, &id).await["requestId"],
+        first,
+        "a card still open stands"
+    );
+
+    ahead.store(31, std::sync::atomic::Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    ahead.store(0, std::sync::atomic::Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let again = queue_item(&mut ws, &id).await["requestId"].clone();
+    assert_ne!(again, first, "the card that ran out is still the plate's card");
+    let pending = call(&mut ws, 4, "approvals.pending", json!({})).await;
+    let ids: Vec<&Value> = pending["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["id"])
+        .collect();
+    assert_eq!(ids, [&again], "one card for the plate: {pending}");
+    let r = call(
+        &mut ws,
+        5,
+        "approvals.grant",
+        json!({ "requestId": again, "bedClear": true }),
+    )
+    .await;
+    assert_eq!(r["result"]["queued"], true, "{r}");
+    wait_item(&mut ws, &id, "started").await;
+}
+
+/// An answer that comes after the card ran out, but before the hub's next round, closes the card. The
+/// plate still gets a new one.
+#[tokio::test]
+async fn a_queue_card_answered_too_late_is_raised_again() {
+    let ahead = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let link = hub_with_clock(&ahead, Duration::from_secs(3)).await;
+    let mocks = common::Mocks::start("moonraker", &[]).await;
+    let mut ws = paired(&link).await;
+    add_bay4(&mut ws, &mocks).await;
+    let (f, _) = file("next.gcode", 65);
+    let r = call(
+        &mut ws,
+        3,
+        "queue.add",
+        json!({ "printerId": "bay-4", "file": f }),
+    )
+    .await;
+    let id = r["result"]["item"]["id"].as_str().unwrap().to_owned();
+    let first = wait_item(&mut ws, &id, "awaiting_approval").await["requestId"].clone();
+
+    ahead.store(31, std::sync::atomic::Ordering::Relaxed);
+    let late = call(
+        &mut ws,
+        4,
+        "approvals.grant",
+        json!({ "requestId": first, "bedClear": true }),
+    )
+    .await;
+    ahead.store(0, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(late["error"]["code"], "expired", "{late}");
+    let mut again = Value::Null;
+    for _ in 0..80 {
+        again = queue_item(&mut ws, &id).await["requestId"].clone();
+        if again.is_string() && again != first {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(again.is_string() && again != first, "no new card: {again}");
+}
+
 // ---- state that survives a restart ----
 
 #[tokio::test]
@@ -992,6 +1109,60 @@ async fn printers_fleets_queue_approvals_and_clients_survive_a_restart() {
     );
     let text = std::fs::read_to_string(dir.join("hub.json")).unwrap();
     assert!(!text.contains(&key), "only the key's hash is stored");
+}
+
+/// Cards live in the hub's memory: a plate whose card was waiting gets a new one after a restart.
+#[tokio::test]
+async fn plates_waiting_for_approval_get_new_cards_after_a_restart() {
+    let dir = temp_dir("restart-cards");
+    let mocks = common::Mocks::start("moonraker", &[]).await;
+    let mut old = Vec::new();
+    {
+        let link = hub(Some(dir.clone())).await;
+        let mut ws = paired(&link).await;
+        add_bay4(&mut ws, &mocks).await;
+        let (next, _) = file("next.gcode", 63);
+        let (night, _) = file("night.gcode", 64);
+        for p in [
+            json!({ "printerId": "bay-4", "file": next }),
+            json!({ "printerId": "bay-4", "file": night, "startAfterMs": now_ms() + 600_000 }),
+        ] {
+            let r = call(&mut ws, 3, "queue.add", p).await;
+            let id = r["result"]["item"]["id"].as_str().unwrap().to_owned();
+            let it = wait_item(&mut ws, &id, "awaiting_approval").await;
+            old.push((id, it["requestId"].as_str().unwrap().to_owned()));
+        }
+        for _ in 0..50 {
+            let text = std::fs::read_to_string(dir.join("queue.json")).unwrap();
+            if old.iter().all(|(_, rid)| text.contains(rid)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    let link = hub(Some(dir.clone())).await;
+    let mut ws = paired(&link).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    let pending = call(&mut ws, 4, "approvals.pending", json!({})).await;
+    for (id, rid) in &old {
+        let it = queue_item(&mut ws, id).await;
+        assert_eq!(it["state"], "awaiting_approval", "{it}");
+        assert_ne!(
+            it["requestId"],
+            rid.as_str(),
+            "the lost card is still named: {it}"
+        );
+        assert!(
+            pending["result"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["id"] == it["requestId"]),
+            "no open card for {it}: {pending}"
+        );
+    }
+    assert_eq!(pending["result"].as_array().unwrap().len(), 2, "{pending}");
 }
 
 #[tokio::test]
