@@ -82,9 +82,10 @@ function commit(plates: PlateMeta[], extra: Partial<AppState> = {}): void {
 
 /**
  * Sets how many of a family stand on a plate, newest copies going first and new ones placed in free space. Says how
- * many of its parts are still off the bed and how many copies found no room and were not added.
+ * many of its parts are still off the bed and how many copies found no room and were not added. An object made here
+ * takes its own settings along in `settings`.
  */
-function setCount(plate: PlateMeta, family: string, count: number, from: PlateEntry | undefined, index: number, bed: Bed): { off: number; notAdded: number } {
+function setCount(plate: PlateMeta, family: string, count: number, from: PlateEntry | undefined, index: number, bed: Bed, settings: AppState['objectSettings']): { off: number; notAdded: number } {
   const off = landFamily(plate, family, bed)
   const mine = plate.objects.filter((o) => familyOf(o) === family)
   if (count === mine.length) return { off, notAdded: 0 }
@@ -102,7 +103,10 @@ function setCount(plate: PlateMeta, family: string, count: number, from: PlateEn
   if (!root) {
     // The first one on another plate is an object of its own there.
     const { instanceOf: _was, ...own } = base
+    const kept = settings[sourceOf(base)]
     base = { ...own, id: `${family}~p${index}`, transform: [...base.transform] }
+    if (kept) settings[base.id] = { ...kept }
+    else delete settings[base.id]
     fresh.push(base)
   }
   const rootId = base.id
@@ -185,6 +189,7 @@ export function appProject(host: Pick<Host, 'slicer'>): () => PilotProject {
         const families = new Set(next.flatMap((p) => p.items.map((i) => familyOf(all.find((o) => o.id === i.objectId) ?? { id: i.objectId }))))
         const settings = plates.find((p) => p.id === s.activePlate)?.settings ?? {}
         while (plates.length < Math.max(0, ...next.map((p) => p.index))) plates.push(newPlate(plates, settings))
+        const objectSettings = { ...s.objectSettings }
         let left = 0
         let notAdded = 0
         plates.forEach((plate, i) => {
@@ -192,7 +197,7 @@ export function appProject(host: Pick<Host, 'slicer'>): () => PilotProject {
           if (target?.printerId) printers.set(plate.id, target.printerId)
           for (const family of families) {
             const count = target?.items.filter((it) => familyOf(all.find((o) => o.id === it.objectId) ?? { id: it.objectId }) === family).reduce((n, it) => n + Math.max(0, it.copies), 0) ?? 0
-            const r = setCount(plate, family, count, all.find((o) => familyOf(o) === family && !o.instanceOf), i + 1, s.bed)
+            const r = setCount(plate, family, count, all.find((o) => familyOf(o) === family && !o.instanceOf), i + 1, s.bed, objectSettings)
             left += r.off
             notAdded += r.notAdded
           }
@@ -201,7 +206,7 @@ export function appProject(host: Pick<Host, 'slicer'>): () => PilotProject {
         for (const p of plates) if (!kept.includes(p)) printers.delete(p.id)
         const said = leftOffWords({ leftOff: left, notAdded })
         if (said) toast(said, 'warn')
-        edit(() => commit(kept.length ? kept : plates.slice(0, 1)))
+        edit(() => commit(kept.length ? kept : plates.slice(0, 1), { objectSettings }))
         return { leftOff: left, notAdded }
       },
       overrides() {

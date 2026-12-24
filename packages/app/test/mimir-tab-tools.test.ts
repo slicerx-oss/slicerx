@@ -57,7 +57,7 @@ async function rig(calls: { name: string; args: Record<string, unknown> }[] | { 
 
 describe('the mimir tab works on the open project', () => {
   beforeEach(() => {
-    set({ plate: [bracket], plates: [{ id: 'p1', name: 'Plate 1', objects: [], settings: { sequence: 'by-layer' } }], activePlate: 'p1', overrides: {}, printerModel: { vendor: 'Bambu Lab', model: 'P1S' }, profile: null })
+    set({ plate: [bracket], plates: [{ id: 'p1', name: 'Plate 1', objects: [], settings: { sequence: 'by-layer' } }], activePlate: 'p1', overrides: {}, objectSettings: {}, printerModel: { vendor: 'Bambu Lab', model: 'P1S' }, profile: null })
     // each test builds the P1S layer it reads, whatever ran before it
     resetProfileReady()
   })
@@ -174,6 +174,16 @@ describe('the mimir tab works on the open project', () => {
     } finally {
       undo.dispose()
     }
+  })
+
+  it("arrange onto a second plate keeps the object's own settings there", async () => {
+    set({ objectSettings: { a: { sparse_infill_density: 60 } } })
+    const { results, sliced } = await rig([[{ name: 'arrange', args: { count: 3, plates: 2 } }], [{ name: 'slice', args: { plates: [2] } }]])
+    expect(results.get('arrange')).toMatchObject({ ok: true })
+    expect(get().plates).toHaveLength(2)
+    const there = sliced[0]!.plate.objects
+    expect(there.length).toBeGreaterThan(0)
+    expect(there.map((o) => o.settings)).toEqual(there.map(() => ({ sparse_infill_density: 60 })))
   })
 
   it('arrange moves a part that hangs off the bed onto it, and the slice gets it inside the bed', async () => {
