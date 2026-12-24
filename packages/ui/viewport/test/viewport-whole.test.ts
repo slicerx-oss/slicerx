@@ -178,3 +178,123 @@ describe('toolpaths of a printer whose bed does not start at 0,0', () => {
     vp.dispose()
   })
 })
+
+describe('a second finger while a handle is dragged', () => {
+  const handles: Record<string, (v: ReturnType<typeof view>) => Pt> = {
+    scale: ({ vp, inner }) => {
+      vp.setTool('scale')
+      const at = Object.values(vp.scaleHandles!()!)[0]!
+      // the handles are hit where the last frame put them
+      inner.stage.scene.updateMatrixWorld(true)
+      return at
+    },
+    rotate: ({ vp }) => {
+      vp.setTool('rotate')
+      return vp.rotateHandles!()!.z!
+    },
+    move: ({ vp, inner }) => {
+      vp.setTool('move')
+      vp.setMoveHandles!(true)
+      const { origin: [x, y, z], length } = inner.arrowLayout([inner.objects.get('a')])
+      return vp.screenOf!([x + length * 0.8, y, z])!
+    },
+  }
+  for (const [name, grab] of Object.entries(handles)) {
+    it(`leaves the ${name} drag with the first`, () => {
+      const v = view(cube('a', 140))
+      const { vp, inner, send } = v
+      vp.setSelection(['a'])
+      const [x, y] = grab(v)
+      const matrix = () => inner.objects.get('a')!.group.matrix.toArray()
+      const start = matrix()
+      const finals: number[][] = []
+      vp.on('transform', (e) => e.final && finals.push(e.transform))
+      send('down', 1, [x, y])
+      send('move', 1, [x + 25, y + 15])
+      const held = matrix()
+      expect(held).not.toEqual(start)
+      send('down', 2, [60, 60])
+      send('move', 2, [90, 500])
+      expect(matrix()).toEqual(held)
+      send('up', 2, [90, 500])
+      send('down', 3, [60, 60])
+      send('cancel', 3, [60, 60])
+      expect(matrix()).toEqual(held)
+      expect(finals).toEqual([])
+      send('up', 1, [x + 25, y + 15])
+      expect(finals).toEqual([held])
+      vp.dispose()
+    })
+  }
+
+  it('leaves the cut plane with the first', () => {
+    const { vp, send } = view(cube('a', 140))
+    vp.setCutPlane!({ objectId: 'a', point: [150, 150, 10], normal: [0, 0, 1] })
+    const [x, y] = vp.cutHandles!()!.grabber
+    const planes: { point: number[]; final: boolean }[] = []
+    vp.on('cutplane', (e) => planes.push({ point: e.point, final: e.final }))
+    send('down', 1, [x, y])
+    send('move', 1, [x, y - 10])
+    const moved = planes.length
+    expect(moved).toBeGreaterThan(0)
+    send('down', 2, [60, 60])
+    send('move', 2, [90, 500])
+    send('up', 2, [90, 500])
+    expect(planes).toHaveLength(moved)
+    send('up', 1, [x, y - 10])
+    expect(planes.at(-1)).toEqual({ point: planes[moved - 1]!.point, final: true })
+    vp.dispose()
+  })
+
+  it('and the second finger still ends a hold, so no menu opens under the first', () => {
+    const { vp, send } = view(cube('a', 140))
+    vp.setCutPlane!({ objectId: 'a', point: [150, 150, 10], normal: [0, 0, 1] })
+    const at = vp.cutHandles!()!.grabber
+    let menus = 0
+    vp.on('contextpick', () => menus++)
+    send('down', 1, [at[0], at[1]])
+    send('down', 2, [60, 60])
+    vi.advanceTimersByTime(2000)
+    send('up', 2, [60, 60])
+    send('up', 1, [at[0], at[1]])
+    expect(menus).toBe(0)
+    vp.dispose()
+  })
+
+  it('and a palm beside a pen leaves the model with the pen', () => {
+    const { vp, inner, send } = view(cube('a', 140))
+    vp.setTool('move')
+    const [x, y] = vp.screenOf!([150, 150, 20])!
+    const matrix = () => inner.objects.get('a')!.group.matrix.toArray()
+    const finals: number[][] = []
+    vp.on('transform', (e) => e.final && finals.push(e.transform))
+    send('down', 1, [x, y], 'pen')
+    send('move', 1, [x + 30, y], 'pen')
+    const held = matrix()
+    send('down', 2, [60, 60])
+    send('up', 2, [60, 60])
+    expect(finals).toEqual([])
+    send('up', 1, [x + 30, y], 'pen')
+    expect(finals).toEqual([held])
+    vp.dispose()
+  })
+
+  it('and a canceled box select is over', () => {
+    const { vp, send } = view(cube('a', 140))
+    vp.setBoxSelect!(true)
+    const boxes: string[][] = []
+    vp.on('boxselect', (e) => boxes.push(e.ids))
+    send('down', 1, [20, 20], 'pen', true)
+    send('move', 1, [700, 560], 'pen', true)
+    send('cancel', 1, [700, 560], 'pen')
+    send('down', 2, [30, 30], 'pen')
+    send('up', 2, [30, 30], 'pen')
+    expect(boxes).toEqual([])
+    // the next one selects
+    send('down', 3, [20, 20], 'pen', true)
+    send('move', 3, [780, 590], 'pen', true)
+    send('up', 3, [780, 590], 'pen', true)
+    expect(boxes).toEqual([['a']])
+    vp.dispose()
+  })
+})

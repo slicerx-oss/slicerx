@@ -4114,14 +4114,15 @@ class ViewportImpl implements Viewport {
       if (first) requestAnimationFrame(flushProbe)
     }
     // The pointer whose press was taken last. What that press started is its own: another finger or a palm that comes
-    // down, moves or lifts meanwhile does nothing.
+    // down, moves or lifts meanwhile does nothing but end a hold.
     let holder: number | null = null
-    const stray = (e: PointerEvent): boolean => !!this.painting && e.pointerId !== holder
+    const stray = (e: PointerEvent): boolean =>
+      e.pointerId !== holder && !!(this.painting || this.drag || this.scaleDrag || this.rotDrag || this.arrowDrag || this.cutDrag || this.pushDrag || this.sketchDrag || this.brimDrag || this.boxDrag)
     const onDown = (e: PointerEvent): void => {
       if (handing) return
       const d0 = this.drag
       if (d0 && d0.pointerType === 'touch' && e.pointerType === 'touch' && e.pointerId !== d0.pointerId) return pinchFromMove(d0)
-      if (stray(e)) return
+      if (stray(e)) return stopPress()
       holder = e.pointerId
       const p0 = pick(e)
       const action = this.routeDrag(e, () => p0?.drawn ?? null)
@@ -4647,6 +4648,8 @@ class ViewportImpl implements Viewport {
     const onCancel = (e: PointerEvent): void => {
       if (stray(e)) return
       stopPress()
+      this.boxDrag = null
+      if (this.boxRectEl) this.boxRectEl.style.display = 'none'
       this.brimDrag = null
       this.hideBrimRect()
       this.scaleEnd(true)
