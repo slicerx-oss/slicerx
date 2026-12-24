@@ -412,6 +412,34 @@ async fn ignores_a_forged_callback_and_waits_for_the_real_one() {
 }
 
 #[tokio::test]
+async fn declining_in_the_browser_ends_the_wait() {
+    let mock = Arc::new(Mutex::new(Mock::default()));
+    let base = serve(mock).await;
+    let store = MemStore::default();
+    let open = |url: &str| -> crate::Result<()> {
+        let u = reqwest::Url::parse(url).unwrap();
+        let q: HashMap<String, String> = u.query_pairs().into_owned().collect();
+        let (redirect, state) = (q["redirect_uri"].clone(), q["state"].clone());
+        tokio::spawn(async move {
+            // A forged refusal does not end it; the real one does.
+            get(&format!("{redirect}?error=access_denied&state=wrong")).await;
+            get(&format!("{redirect}?error=access_denied&state={state}")).await;
+        });
+        Ok(())
+    };
+    let opts = ConnectOptions {
+        endpoints: Endpoints::custom(&base, &format!("{base}/v1")).unwrap(),
+        redirect_port: 0,
+        app_name: "SlicerX",
+        open_url: &open,
+        timeout: Duration::from_secs(5),
+    };
+    let err = connect(&store, &opts).await.unwrap_err().to_string();
+    assert!(err.contains("canceled or refused"), "{err}");
+    assert!(account(&store).is_none());
+}
+
+#[tokio::test]
 async fn probe_records_what_the_plan_accepts() {
     let (store, endpoints, mock, _) = connected(true, false).await;
     let caps = probe(&store, &endpoints).await.unwrap();

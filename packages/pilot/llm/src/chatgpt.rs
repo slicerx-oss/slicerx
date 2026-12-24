@@ -713,8 +713,9 @@ fn html_text(text: &str) -> String {
     out
 }
 
-/// Reads one GET request at a time until the real callback arrives. Anything else
-/// (favicon, a wrong state) gets an error page and the wait goes on.
+/// Reads one GET request at a time until the real callback arrives, which may also say the
+/// person declined. Anything else (favicon, a wrong state) gets an error page and the wait
+/// goes on.
 async fn wait_for_callback(listener: &TcpListener, port: u16, state: &str) -> Result<Callback> {
     loop {
         let (mut sock, _) = listener.accept().await.map_err(|_| auth_err("callback failed"))?;
@@ -735,20 +736,21 @@ async fn wait_for_callback(listener: &TcpListener, port: u16, state: &str) -> Re
         }
         let head = String::from_utf8_lossy(buf.get(..n).unwrap_or_default()).into_owned();
         let outcome = parse_callback(&head, port, state);
-        let (status, page) = callback_page(outcome.is_ok(), crate::app_name());
+        let (status, page) = callback_page(matches!(outcome, Some(Ok(_))), crate::app_name());
         let reply = format!(
             "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
             page.len()
         );
         let _ = sock.write_all(reply.as_bytes()).await;
         let _ = sock.shutdown().await;
-        if let Ok(cb) = outcome {
-            return Ok(cb);
+        if let Some(answer) = outcome {
+            return answer;
         }
     }
 }
 
-fn parse_callback(head: &str, port: u16, state: &str) -> Result<Callback> {
+/// The sign-in's answer in a request, or None when the request is not the callback of this sign-in.
+fn parse_callback(head: &str, port: u16, state: &str) -> Option<Result<Callback>> {
     let mut lines = head.split("\r\n");
     let first = lines.next().unwrap_or_default();
     let mut parts = first.split(' ');
@@ -758,12 +760,11 @@ fn parse_callback(head: &str, port: u16, state: &str) -> Result<Callback> {
             .is_some_and(|(k, v)| k.eq_ignore_ascii_case("host") && v.trim() == format!("127.0.0.1:{port}"))
     });
     if method != "GET" || !host_ok {
-        return Err(auth_err("not the callback"));
+        return None;
     }
-    let url =
-        Url::parse(&format!("http://127.0.0.1:{port}{target}")).map_err(|_| auth_err("bad callback"))?;
+    let url = Url::parse(&format!("http://127.0.0.1:{port}{target}")).ok()?;
     if url.path() != CALLBACK_PATH {
-        return Err(auth_err("not the callback"));
+        return None;
     }
     let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
     let one = |k: &str| -> Option<String> {
@@ -773,18 +774,20 @@ fn parse_callback(head: &str, port: u16, state: &str) -> Result<Callback> {
     };
     let got_state = one("state").unwrap_or_default();
     if !same_secret(got_state.as_bytes(), state.as_bytes()) {
-        return Err(auth_err("state did not match"));
+        return None;
     }
     if one("error").is_some() {
-        return Err(auth_err("sign-in was canceled or refused"));
+        return Some(Err(auth_err("sign-in was canceled or refused")));
     }
-    let code = one("code")
-        .filter(|c| !c.is_empty())
-        .ok_or_else(|| auth_err("no code"))?;
-    let client_id = one("client_id")
-        .filter(|c| !c.is_empty())
-        .ok_or_else(|| auth_err("OpenAI did not finish registering the app; try again"))?;
-    Ok(Callback { code, client_id })
+    let Some(code) = one("code").filter(|c| !c.is_empty()) else {
+        return Some(Err(auth_err("no code")));
+    };
+    let Some(client_id) = one("client_id").filter(|c| !c.is_empty()) else {
+        return Some(Err(auth_err(
+            "OpenAI did not finish registering the app; try again",
+        )));
+    };
+    Some(Ok(Callback { code, client_id }))
 }
 
 /// Compares without stopping at the first difference.
