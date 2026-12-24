@@ -696,6 +696,49 @@ async fn a_queued_plate_raises_a_card_on_its_turn_and_starts_once_approved() {
     assert_eq!(a["printerId"], "bay-4", "{a}");
 }
 
+/// A plate taken out of the queue while the hub sends it to the printer is not started.
+#[tokio::test]
+async fn a_queued_plate_removed_during_its_upload_never_starts() {
+    let link = hub(None).await;
+    let mocks = common::Mocks::start("moonraker", &[]).await;
+    let mut ws = paired(&link).await;
+    add_bay4(&mut ws, &mocks).await;
+    let mut other = paired(&link).await;
+    let (f, _) = file("next.gcode", 60);
+    let r = call(
+        &mut ws,
+        3,
+        "queue.add",
+        json!({ "printerId": "bay-4", "file": f }),
+    )
+    .await;
+    let id = r["result"]["item"]["id"].as_str().unwrap().to_owned();
+    let card = wait_event(&mut ws, "approval", |c| c["origin"] == "queue").await;
+    mocks.set_upload_delay("moonraker", 1500).await;
+    let grant = call(
+        &mut ws,
+        4,
+        "approvals.grant",
+        json!({ "requestId": card["id"], "bedClear": true }),
+    );
+    let remove = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let log = mock_log(&mocks).await;
+        assert!(!log.iter().any(|l| l.starts_with("start ")), "{log:?}");
+        call(&mut other, 5, "queue.remove", json!({ "id": id })).await
+    };
+    let (granted, removed) = tokio::join!(grant, remove);
+    assert_eq!(granted["result"]["queued"], true, "{granted}");
+    assert_eq!(removed["result"]["removed"], true, "{removed}");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let log = mock_log(&mocks).await;
+    assert!(
+        log.iter().any(|l| l.starts_with("upload next.gcode ")),
+        "the plate was on its way when it was removed: {log:?}"
+    );
+    assert_eq!(starts(&log), 0, "a removed plate started: {log:?}");
+}
+
 // ---- state that survives a restart ----
 
 #[tokio::test]

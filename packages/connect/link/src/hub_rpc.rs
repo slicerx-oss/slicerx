@@ -327,6 +327,12 @@ async fn start_plate_inner(
     }
     let t = mint("printer.start", &start_params(s.printer, &rf, &s.opts))?;
     crate::device::settle_absolute(b, s.printer, session.as_ref()).await?;
+    // A plate removed from the queue while it uploaded stays on the printer, unstarted.
+    if let Some((item, _)) = s.queued
+        && b.hub.item(item).is_none()
+    {
+        return Err(RpcError::new("not_found", format!("no queue item {item}")));
+    }
     session.start(&rf, s.opts.clone(), &to_connect(&t)).await?;
     if session.reports_start_late() {
         b.hub.note_start_pending(s.printer);
