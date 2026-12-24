@@ -79,6 +79,35 @@ describe('a row that follows a curved side', () => {
     expect(anchor[2] - radiusAt(40)).toBeGreaterThan(1)
   })
 
+  it('takes a round cutter as wide as it is, so the row finds the side and not the floor or wall of the first hole', () => {
+    const top = radiusAt(10)
+    const hole = { op: 'subtract' as const, solids: [{ type: 'cylinder' as const, origin: [10, 0, top - 1] as Vec3, axis: [0, 0, 1] as Vec3, diameterMm: 3, heightMm: 2 }], label: 'Hole' }
+    const anchor = anchorOf(hole)!
+    expect(anchor).toEqual({ at: [10, 0, top], box: { min: [8.5, -1.5, top - 1], max: [11.5, 1.5, top + 1] } })
+    // the pod with that hole cut: its skin over the hole gone, a floor 1 mm down and a wall round it
+    const kept: number[] = []
+    for (let t = 0; t < indices.length; t += 3) {
+      const c = [0, 1, 2].map((a) => (positions[indices[t]! * 3 + a]! + positions[indices[t + 1]! * 3 + a]! + positions[indices[t + 2]! * 3 + a]!) / 3)
+      if (c[2]! < 0 || Math.hypot(c[0]! - 10, c[1]!) > 1.5) kept.push(indices[t]!, indices[t + 1]!, indices[t + 2]!)
+    }
+    const at = positions.length / 3
+    const rim = Array.from({ length: 24 }, (_, k): [number, number] => [10 + 1.5 * Math.cos((2 * Math.PI * k) / 24), 1.5 * Math.sin((2 * Math.PI * k) / 24)])
+    const cut = [...positions, 10, 0, top - 1, ...rim.flatMap(([x, y]) => [x, y, top - 1]), ...rim.flatMap(([x, y]) => [x, y, top])]
+    rim.forEach((_, k) => {
+      const [a, b] = [at + 1 + k, at + 1 + ((k + 1) % 24)]
+      kept.push(at, a, b, a, b, b + 24, a, b + 24, a + 24)
+    })
+    const follow = surfaceMoves([shift(10), shift(20)], anchor, cut, kept)
+    if (!Array.isArray(follow)) throw new Error(follow.why)
+    follow.forEach((m, k) => {
+      if (!Array.isArray(m)) throw new Error(m.why)
+      // the copy's middle is on the side where it lands, as the first hole's is
+      const mid = apply(m, anchor.at)
+      expect(mid[0]).toBeCloseTo(20 + 10 * k, 0)
+      expect(Math.abs(mid[2] - radiusAt(mid[0]))).toBeLessThan(0.1)
+    })
+  })
+
   it('names a copy past the end of the body, for the pattern to leave out, and places the rest', () => {
     const anchor: Vec3 = [10, 0, radiusAt(10) - 0.5]
     const out = surfaceMoves([shift(20), shift(60)], { at: anchor }, positions, indices)

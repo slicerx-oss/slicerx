@@ -29,10 +29,13 @@ export function anchorOf(p: StepParams): Anchor | null {
     const lo: Vec3 = [Infinity, Infinity, Infinity]
     const hi: Vec3 = [-Infinity, -Infinity, -Infinity]
     for (const s of p.solids) {
-      const pts: Vec3[] = s.type === 'box' ? [s.min, s.max] : s.type === 'cylinder' ? [s.origin, add(s.origin, scale(unit(s.axis), s.heightMm))] : []
+      const axis = s.type === 'cylinder' ? unit(s.axis) : null
+      const pts: Vec3[] = s.type === 'box' ? [s.min, s.max] : axis ? [s.origin, add(s.origin, scale(axis, s.heightMm))] : []
       for (const q of pts) for (let a = 0; a < 3; a++) {
-        lo[a] = Math.min(lo[a]!, q[a]!)
-        hi[a] = Math.max(hi[a]!, q[a]!)
+        // how far a cylinder's round ends reach past their middles along each axis
+        const r = s.type === 'cylinder' && axis ? (s.diameterMm / 2) * Math.sqrt(Math.max(0, 1 - axis[a]! ** 2)) : 0
+        lo[a] = Math.min(lo[a]!, q[a]! - r)
+        hi[a] = Math.max(hi[a]!, q[a]! + r)
       }
     }
     return Number.isFinite(lo[0]) ? { at: scale(add(lo, hi), 0.5), box: { min: lo, max: hi } } : null
