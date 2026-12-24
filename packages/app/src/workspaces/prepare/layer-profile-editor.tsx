@@ -40,18 +40,13 @@ async function startingCurve(limits: LayerLimits, top: number): Promise<Start> {
 }
 
 /** A number row: the label with its unit once, a 96 px field at the right; a typed value counts on Enter or leaving it. */
-function NumRow({ id, label, value, disabled, onCommit }: { id: string; label: string; value: string; disabled: boolean; onCommit: (v: string) => void }) {
-  const [draft, setDraft] = useState<string | null>(null)
-  const commit = () => {
-    if (draft !== null && draft !== value) onCommit(draft)
-    setDraft(null)
-  }
+function NumRow({ id, label, value, draft, disabled, onDraft, onCommit }: { id: string; label: string; value: string; draft: string | null; disabled: boolean; onDraft: (v: string) => void; onCommit: () => void }) {
   return (
     <div className="lp-row">
       <label className="lp-label" htmlFor={id}>
         {label} <span className="sx-muted">mm</span>
       </label>
-      <Input id={id} size="sm" className="lp-num" inputMode="decimal" value={draft ?? value} disabled={disabled} data-testid={id} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), commit())} />
+      <Input id={id} size="sm" className="lp-num" inputMode="decimal" value={draft ?? value} disabled={disabled} data-testid={id} onChange={(e) => onDraft(e.target.value)} onBlur={onCommit} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), onCommit())} />
     </div>
   )
 }
@@ -66,6 +61,8 @@ export function LayerProfileEditor({ onClose }: { onClose: () => void }) {
   const [points, setPoints] = useState<ProfilePoint[]>([])
   const [picked, setPicked] = useState(0)
   const [edited, setEdited] = useState(false)
+  // A value typed for the picked point (0 its height, 1 its layer height) that does not count yet.
+  const [typed, setTyped] = useState<{ k: 0 | 1; v: string } | null>(null)
   const svg = useRef<SVGSVGElement>(null)
   const drag = useRef<number | null>(null)
   // Screen pixels per graph unit as drawn, so a phone's hit areas stay 44 px across however small the graph draws.
@@ -112,11 +109,28 @@ export function LayerProfileEditor({ onClose }: { onClose: () => void }) {
     return [round(Math.min(zMax, Math.max(0, z)), 0.01), round(Math.min(limits.maxMm, Math.max(limits.minMm, h)), 0.005)]
   }
 
-  const change = (next: ProfilePoint[], pick: number) => {
+  /** Takes `next` as the points, in order of height, and picks the one at `pick`; returns where that one landed. */
+  const change = (next: ProfilePoint[], pick: number): number => {
     const sorted = next.map((p, i) => ({ p, i })).sort((a, b) => a.p[0] - b.p[0])
+    const at = Math.max(0, sorted.findIndex((e) => e.i === pick))
     setPoints(sorted.map((e) => [Number(e.p[0].toFixed(3)), Number(e.p[1].toFixed(4))] as ProfilePoint))
-    setPicked(Math.max(0, sorted.findIndex((e) => e.i === pick)))
+    setPicked(at)
     setEdited(true)
+    return at
+  }
+  const cur = points[picked]
+  const shown = (k: 0 | 1): string => (cur ? mm(cur[k], k === 0 ? 2 : 3) : '')
+  /** The points with the typed value on the picked one, or null when nothing typed changes it. */
+  const withTyped = (): ProfilePoint[] | null => {
+    const n = Number(typed?.v)
+    if (!typed || !cur || typed.v === shown(typed.k) || !Number.isFinite(n)) return null
+    const p: ProfilePoint = typed.k === 0 ? [Math.min(zMax, Math.max(0, n)), cur[1]] : [cur[0], Math.min(limits.maxMm, Math.max(limits.minMm, n))]
+    return points.map((q, k) => (k === picked ? p : q))
+  }
+  const commitTyped = () => {
+    const next = withTyped()
+    if (next) change(next, picked)
+    setTyped(null)
   }
   const move = (i: number, p: ProfilePoint) => change(points.map((q, k) => (k === i ? p : q)), i)
 
@@ -127,8 +141,14 @@ export function LayerProfileEditor({ onClose }: { onClose: () => void }) {
     ;(e.target as Element).setPointerCapture?.(e.pointerId)
     const at = toGraph(e.clientX, e.clientY)
     const i = at && members.length > 1 ? nearestOf(screen, members, at.x, at.y) : members[0]!
-    drag.current = i
-    setPicked(i)
+    // The press comes before the field's blur, so a typed value goes to its own point here, before the pick moves.
+    const next = withTyped()
+    setTyped(null)
+    if (next) drag.current = change(next, i)
+    else {
+      drag.current = i
+      setPicked(i)
+    }
   }
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
     if (drag.current === null) return
@@ -148,7 +168,8 @@ export function LayerProfileEditor({ onClose }: { onClose: () => void }) {
   const onAdd = (e: PointerEvent<SVGRectElement>) => {
     const p = fromScreen(e.clientX, e.clientY)
     if (!p || points.length >= 200) return
-    change([...points, p], points.length)
+    change([...(withTyped() ?? points), p], points.length)
+    setTyped(null)
   }
   const onKey = (e: KeyboardEvent<SVGCircleElement>, members: readonly number[]) => {
     const i = members.includes(picked) ? picked : members[0]!
@@ -205,12 +226,6 @@ export function LayerProfileEditor({ onClose }: { onClose: () => void }) {
   const handles = profileHandles(screen, dot * 2, drag.current)
   const ticksH = [limits.minMm, (limits.minMm + limits.maxMm) / 2, limits.maxMm]
   const ticksZ = [0, zMax / 2, zMax]
-  const cur = points[picked]
-  const setField = (k: 0 | 1, v: string) => {
-    const n = Number(v)
-    if (!cur || !Number.isFinite(n)) return
-    move(picked, k === 0 ? [Math.min(zMax, Math.max(0, n)), cur[1]] : [cur[0], Math.min(limits.maxMm, Math.max(limits.minMm, n))])
-  }
 
   return (
     <Dialog
@@ -291,8 +306,8 @@ export function LayerProfileEditor({ onClose }: { onClose: () => void }) {
           )}
         </div>
         <div className="lp-side">
-          <NumRow id="lp-z" label="Point height" value={cur ? mm(cur[0], 2) : ''} disabled={!cur} onCommit={(v) => setField(0, v)} />
-          <NumRow id="lp-h" label="Layer height" value={cur ? mm(cur[1], 3) : ''} disabled={!cur} onCommit={(v) => setField(1, v)} />
+          <NumRow id="lp-z" label="Point height" value={shown(0)} draft={typed?.k === 0 ? typed.v : null} disabled={!cur} onDraft={(v) => setTyped({ k: 0, v })} onCommit={commitTyped} />
+          <NumRow id="lp-h" label="Layer height" value={shown(1)} draft={typed?.k === 1 ? typed.v : null} disabled={!cur} onDraft={(v) => setTyped({ k: 1, v })} onCommit={commitTyped} />
           <div className="lp-actions">
             <Button size="sm" onClick={removePicked} disabled={points.length <= 1} data-testid="lp-remove">
               Remove point
