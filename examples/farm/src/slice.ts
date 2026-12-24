@@ -3,7 +3,7 @@
 // Slicing one model with the sx command line tool: build a SliceRequest, run
 // `sx slice --request <file> --out-dir <dir>`, read the result JSON it prints.
 import { spawn } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 
 export interface Bed {
@@ -78,6 +78,8 @@ function run(cmd: string, args: string[]): Promise<string> {
  */
 export async function sliceModel(sx: string, modelPath: string, outDir: string, s: SliceSettings): Promise<SliceResult> {
   await mkdir(outDir, { recursive: true })
+  // A result still here belongs to an earlier request, maybe another model's, so it must not outlive a failed slice.
+  await rm(join(outDir, 'result.json'), { force: true })
   const requestPath = join(outDir, 'request.json')
   await writeFile(requestPath, JSON.stringify(buildRequest(modelPath, s), null, 2) + '\n')
   const stdout = await run(sx, ['slice', '--request', requestPath, '--out-dir', outDir])

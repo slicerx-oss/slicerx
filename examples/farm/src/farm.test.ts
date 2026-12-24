@@ -54,6 +54,31 @@ describe('scanning', () => {
     await utimes(b.model, later, later)
     assert.equal(await isStale(b), true)
   })
+
+  it('gives models whose names come out the same their own folders', async () => {
+    const dir = join(work, 'clash')
+    await mkdir(dir, { recursive: true })
+    for (const n of ['gear.3mf', 'gear.stl', 'Gear.obj', 'gear-2.stl']) await writeFile(join(dir, n), 'x')
+    const jobs = await listJobs(dir, join(work, 'clash-out'))
+    assert.equal(new Set(jobs.map((j) => j.outDir.toLowerCase())).size, 4)
+    assert.equal(new Set(jobs.map((j) => j.name.toLowerCase())).size, 4)
+  })
+
+  it('slices a model whose folder holds the result of another model', async () => {
+    const dir = join(work, 'taken')
+    const out = join(work, 'taken-out')
+    await mkdir(join(out, 'gear'), { recursive: true })
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'gear.3mf'), 'PK')
+    const past = new Date(Date.now() - 60_000)
+    await utimes(join(dir, 'gear.3mf'), past, past)
+    await writeFile(join(out, 'gear', 'result.json'), '{}')
+    const [job] = await listJobs(dir, out)
+    await writeFile(join(out, 'gear', 'request.json'), JSON.stringify(buildRequest(join(dir, 'gear.stl'), { config: {}, bed })))
+    assert.equal(await isStale(job!), true)
+    await writeFile(join(out, 'gear', 'request.json'), JSON.stringify(buildRequest(job!.model, { config: {}, bed })))
+    assert.equal(await isStale(job!), false)
+  })
 })
 
 describe('queueing', () => {
