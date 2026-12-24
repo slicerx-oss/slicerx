@@ -5,7 +5,7 @@
 // own. No schema library: this runs before first paint and stays out of the shell budget.
 import { readUnits, type UnitPrefs } from '../cad/units'
 import { FEATURE_FILAMENT_KEYS } from '../plate/feature-filament-keys'
-import { LOOK_IDS, type LookAndFeelChoice, type FirstRunState, type ToolDock } from '@slicerx/contracts'
+import { LOOK_IDS, type LookAndFeelChoice, type FirstRunState, type StartOptions, type ToolDock } from '@slicerx/contracts'
 import { normalizeSpaceMouse, type SpaceMouseSettings } from '@slicerx/viewport/space-settings'
 
 /** A model file with several separate bodies opens as one object with parts or as separate objects (state/multi-body.ts). */
@@ -105,7 +105,7 @@ export interface Prefs {
   easyTouched?: string[] | undefined
   paneSizes?: Record<string, number> | undefined
   spoolLinks?: Record<string, number> | undefined
-  queue?: { id: string; printerId: string; printerName: string; plateName: string; remote: { printerId: string; path: string; name: string }; sha256: string; layers: number; timeS: number; grams: number; options: Record<string, boolean>; startAfter?: string; addedAt: string; plate?: string; plan?: string | null }[] | undefined
+  queue?: { id: string; printerId: string; printerName: string; plateName: string; remote: { printerId: string; path: string; name: string }; sha256: string; layers: number; timeS: number; grams: number; options: StartOptions; startAfter?: string; addedAt: string; plate?: string; plan?: string | null }[] | undefined
   pilot?: { mode: 'on' | 'off' | 'unset'; provider?: 'openai' | 'anthropic' | 'local' | 'mimir-cloud'; baseUrl?: string; model?: string } | null | undefined
 }
 
@@ -242,7 +242,10 @@ function queueItem(v: unknown): NonNullable<Prefs['queue']>[number] | undefined 
   const id = str(v['id'], 40), printerId = str(v['printerId'], 80), printerName = str(v['printerName'], 100), plateName = str(v['plateName'], 100)
   const rp = str(r['printerId'], 80), rpath = str(r['path'], 300), rname = str(r['name'], 200)
   const sha256 = str(v['sha256'], 80), layers = num(v['layers']), timeS = num(v['timeS']), grams = num(v['grams']), addedAt = str(v['addedAt'], 40)
-  const options = record(v['options'], () => true, bool)
+  // The options are all on or off, but for the slot map: filament (0 based) to the printer's slot id.
+  const flags = record(v['options'], () => true, bool)
+  const slotMap = isRec(v['options']) ? record(v['options']['slotMap'], (k) => /^\d{1,3}$/.test(k), (x) => str(x, 40)) : undefined
+  const options: StartOptions | undefined = flags && { ...flags, ...(slotMap && Object.keys(slotMap).length ? { slotMap } : {}) }
   if (!id || !printerId || !printerName || !plateName || !rp || !rpath || !rname || !sha256 || layers === undefined || timeS === undefined || grams === undefined || !addedAt || !options) return undefined
   const startAfter = str(v['startAfter'], 40)
   // The plate it was sliced from and the resume plan that slice used (queue/queue.ts queuedBlock), when it says.

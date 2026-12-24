@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
 import { describe, expect, it } from 'vitest'
+import { normalizePrefs } from '../src/state/prefs'
 import { dueItems, isDue, startable, startAfterFromLocal, type QueueItem } from '../src/queue/queue'
 
 const item = (id: string, printerId: string, startAfter?: string): QueueItem => ({
@@ -25,6 +26,14 @@ describe('print queue', () => {
     expect(isDue(item('b', 'p1', '2026-09-30T12:01:00Z'), now)).toBe(false)
     expect(isDue(item('c', 'p1'), now)).toBe(false)
     expect(dueItems([item('a', 'p1', '2026-09-30T11:00:00Z'), item('b', 'p1')], now).map((q) => q.id)).toEqual(['a'])
+  })
+
+  it('keeps the slot map and the print options over a restart, and drops what is neither', () => {
+    const saved = { ...item('a', 'p1'), options: { bedLeveling: true, timelapse: false, slotMap: { 0: 'A3', 1: 'B1', x: 'A1', 2: 7 }, speed: 'fast' } }
+    const back = normalizePrefs(JSON.parse(JSON.stringify({ queue: [saved] }))).queue!
+    expect(back[0]!.options).toEqual({ bedLeveling: true, timelapse: false, slotMap: { 0: 'A3', 1: 'B1' } })
+    // a plate queued with no map gets none
+    expect(normalizePrefs({ queue: [item('b', 'p1')] }).queue![0]!.options).toEqual({})
   })
 
   it('runs in order on one printer and in parallel across printers', () => {
