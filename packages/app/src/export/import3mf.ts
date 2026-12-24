@@ -74,6 +74,8 @@ export interface ImportedPlate {
   sequence?: 'by-layer' | 'by-object'
   /** A filament map set by hand (`filament_map_mode` Manual): the extruder of each filament, 1 the left. */
   nozzleMap?: number[]
+  /** The filaments in the order they print (`first_layer_print_sequence`): of the whole print in our own files, of the first layer in another slicer's. */
+  filamentOrder?: number[]
   objects: ImportedObject[]
   /** Pause, color change and custom G-code from Metadata/custom_gcode_per_layer.xml. Untrusted: custom text is checked before it is used. */
   marks?: FileMark[]
@@ -620,6 +622,7 @@ interface PlateCfg {
   bedType?: BedType
   sequence?: 'by-layer' | 'by-object'
   nozzleMap?: number[]
+  filamentOrder?: number[]
   objectIds: string[]
 }
 
@@ -648,9 +651,11 @@ function plateCfgOf(name: string, index: number, m: Record<string, string>, obje
   // Bambu Studio's per plate filament map: kept when it was set by hand; an automatic one the slicer picks again.
   const maps = (m['filament_maps'] ?? '').split(/[\s,]+/).map(Number).filter((n) => n === 1 || n === 2)
   const manual = (m['filament_map_mode'] === 'Manual' || m['filament_map_mode'] === 'Nozzle Manual') && maps.length > 0
+  const order = (m['first_layer_print_sequence'] ?? '').split(/[\s,]+/).map(Number)
+  const ordered = order.length > 1 && order.every((n) => Number.isInteger(n) && n > 0) && new Set(order).size === order.length
   const plateNo = no ?? Number(m['plater_id'])
   const bedType = filePlateBedType(m)
-  return { name: name || `Plate ${index + 1}`, ...(Number.isInteger(plateNo) && plateNo > 0 ? { plateNo } : {}), ...(bedType ? { bedType } : {}), ...(m['print_sequence'] === 'by object' ? { sequence: 'by-object' as const } : m['print_sequence'] === 'by layer' ? { sequence: 'by-layer' as const } : {}), ...(manual ? { nozzleMap: maps } : {}), objectIds }
+  return { name: name || `Plate ${index + 1}`, ...(Number.isInteger(plateNo) && plateNo > 0 ? { plateNo } : {}), ...(bedType ? { bedType } : {}), ...(m['print_sequence'] === 'by object' ? { sequence: 'by-object' as const } : m['print_sequence'] === 'by layer' ? { sequence: 'by-layer' as const } : {}), ...(ordered ? { filamentOrder: order } : {}), ...(manual ? { nozzleMap: maps } : {}), objectIds }
 }
 
 /**
@@ -918,7 +923,7 @@ export async function projectOf(scanned: ScannedProject, bed: { widthMm: number;
   const { plateCfg, items, unknownType, notes: engineNotes } = scanned.geom ? await assembleGeom(scanned.geom, files.get('Metadata/Slic3r_PE.config')) : await assembleScanned(scanned)
   const readerNote = readerNoteOf(unknownType, engineNotes)
   const plateOf = (objectId: string): number => Math.max(0, plateCfg.findIndex((p) => p.objectIds.includes(objectId)))
-  const plates: ImportedPlate[] = (plateCfg.length ? plateCfg : [{ name: 'Plate 1', objectIds: [] }]).map((p) => ({ name: p.name, ...(p.sequence ? { sequence: p.sequence } : {}), ...(p.nozzleMap ? { nozzleMap: p.nozzleMap } : {}), ...(p.plateNo ? { plateNo: p.plateNo } : {}), ...(p.bedType ? { bedType: p.bedType } : {}), objects: [] }))
+  const plates: ImportedPlate[] = (plateCfg.length ? plateCfg : [{ name: 'Plate 1', objectIds: [] }]).map((p) => ({ name: p.name, ...(p.sequence ? { sequence: p.sequence } : {}), ...(p.nozzleMap ? { nozzleMap: p.nozzleMap } : {}), ...(p.filamentOrder ? { filamentOrder: p.filamentOrder } : {}), ...(p.plateNo ? { plateNo: p.plateNo } : {}), ...(p.bedType ? { bedType: p.bedType } : {}), objects: [] }))
   const ears = parseBrimEars(files.get('Metadata/brim_ear_points.txt'))
   const earsNote = brimEarsNote(files.get('Metadata/brim_ear_points.txt'))
   // Orca places objects on the machine; the plate counts from the printable area's front left corner.

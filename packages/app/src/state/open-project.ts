@@ -219,8 +219,10 @@ async function addProjectShown(
     if (plate.objects.length === 0 && !wasEmpty) continue
     const made = (await entries(plate.objects, loads[i] ?? [])).map((e) => remapEntry(e, fileMixes.map))
     markOpenStage('engine')
+    // Our own file's order is the plate's for the whole print; another slicer's is its first layer's alone.
+    const filamentOrder = own ? plate.filamentOrder : undefined
     if (i > 0) {
-      const id = mine(() => addPlate({ ...(plate.sequence ? { sequence: plate.sequence } : {}), ...(plate.nozzleMap ? { nozzleMap: plate.nozzleMap } : {}), ...(plate.bedType ? { bedType: plate.bedType } : {}) }))
+      const id = mine(() => addPlate({ ...(plate.sequence ? { sequence: plate.sequence } : {}), ...(filamentOrder ? { filamentOrder } : {}), ...(plate.nozzleMap ? { nozzleMap: plate.nozzleMap } : {}), ...(plate.bedType ? { bedType: plate.bedType } : {}) }))
       mine(() => set((s) => ({ plates: s.plates.map((p) => (p.id === id ? { ...p, name: plate.name } : p)) })))
       madePlates.push({ id, ...(plate.plateNo ? { plateNo: plate.plateNo } : {}) })
     } else {
@@ -249,6 +251,7 @@ async function addProjectShown(
     if (i === 0 && sequence) mine(() => set((s) => ({ plates: s.plates.map((p) => (p.id === s.activePlate ? { ...p, settings: { ...p.settings, sequence } } : p)) })))
     const nozzleMap = plate.nozzleMap
     if (i === 0 && nozzleMap) mine(() => set((s) => ({ plates: s.plates.map((p) => (p.id === s.activePlate ? { ...p, settings: { ...p.settings, nozzleMap } } : p)) })))
+    if (i === 0 && wasEmpty && filamentOrder) mine(() => set((s) => ({ plates: s.plates.map((p) => (p.id === s.activePlate ? { ...p, settings: { ...p.settings, filamentOrder } } : p)) })))
     // The plate's own plate type wins over the project's (curr_bed_type in its settings) and the printer's default.
     const bedType = plate.bedType
     if (i === 0 && bedType) mine(() => set((s) => ({ plates: s.plates.map((p) => (p.id === s.activePlate ? { ...p, settings: { ...p.settings, bedType } } : p)) })))
@@ -286,6 +289,15 @@ async function addProjectShown(
     }
     mine(() => set({ projectScriptKeys: unmodeledValues(picked) }))
   }
+  // On a printer whose hotends are its tools (the H3C), the tools the project set by hand, read as the MCP server reads
+  // them: the first plate prints on them, as it does with a filament map set by hand.
+  const keepHotends = async (): Promise<void> => {
+    const { projectHotends } = await import('@slicerx/settings/hotends')
+    const first = madePlates[0]?.id
+    const s = get()
+    const hotends = first ? projectHotends(project.settings, resolveConfig(s.easy, s.overrides) as Record<string, unknown>, Math.max(slotCount(s), project.colors.length), [...usedSlots(s)]) : undefined
+    if (hotends) mine(() => set((st) => ({ plates: st.plates.map((p) => (p.id === first ? { ...p, settings: { ...p.settings, hotendMap: hotends.map((h) => h + 1) } } : p)) })))
+  }
   // The keys the file's objects, parts and modifiers bring, which stay the project's whatever the plate values do.
   const objectBrought = new Set(brought)
   // What the open really changes against the layer it started from, which stays pinned whatever layer it lands on.
@@ -312,13 +324,7 @@ async function addProjectShown(
     const { keepProjectFlushAndTower } = await import('../filament/project-kept')
     const kept = mine(() => keepProjectFlushAndTower(project.settings, madePlates))
     if (kept) note = `${note} ${kept}`
-    // On a printer whose hotends are its tools (the H3C), the tools the project set by hand, read as the MCP server reads
-    // them: the first plate prints on them, as it does with a filament map set by hand.
-    const { projectHotends } = await import('@slicerx/settings/hotends')
-    const first = madePlates[0]?.id
-    const s = get()
-    const hotends = first ? projectHotends(project.settings, resolveConfig(s.easy, s.overrides) as Record<string, unknown>, Math.max(slotCount(s), project.colors.length), [...usedSlots(s)]) : undefined
-    if (hotends) mine(() => set((st) => ({ plates: st.plates.map((p) => (p.id === first ? { ...p, settings: { ...p.settings, hotendMap: hotends.map((h) => h + 1) } } : p)) })))
+    await keepHotends()
   } else if (wasEmpty && hasSettings) {
     mine(() => set({ projectImport: null }))
     // Our own project, or a PrusaSlicer one: its print and filament settings on the current printer.
@@ -352,6 +358,8 @@ async function addProjectShown(
       const { keepProjectFlushAndTower } = await import('../filament/project-kept')
       await (await import('@slicerx/settings/flush')).loadFlushData().catch(() => undefined)
       mine(() => keepProjectFlushAndTower(project.settings, madePlates, true))
+      // Its tools are those of the plate that was shown when it was saved, which only a lone plate surely is.
+      if (madePlates.length === 1) await keepHotends()
     }
     // Its printer G-code: stock text needs nothing, anything else waits for the person at the next slice.
     markOpenStage('settings')
