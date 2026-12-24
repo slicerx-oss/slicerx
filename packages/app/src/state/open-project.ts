@@ -13,6 +13,7 @@ import type { ImportedObject } from '../export/import3mf'
 import { clearanceFor } from '../plate/clearance'
 import { slotCount, usedSlots } from '../filament/slots'
 import { bounds, compose } from '../plate/transform'
+import { lockedSession, setLockedSession } from '../project/locked-session'
 import { clearProject } from '../project/new'
 import { keepBeforeOpen } from '../project/autosave'
 import type { OpenScope } from '../project/unsaved'
@@ -73,7 +74,12 @@ async function addProjectShown(
   }
   // A project onto plates the person emptied starts a clean project: the plates, printer and settings an earlier
   // project left behind go first, so they never mix with this one.
-  if (wasEmpty && (get().projectSettings || get().projectPrinter)) mine(() => clearProject())
+  if (wasEmpty && (get().projectSettings || get().projectPrinter)) {
+    // The key is this project's already when it came from a locked file.
+    const key = lockedSession()
+    mine(() => clearProject())
+    setLockedSession(key)
+  }
   // What the person had before this project, so clearing it later puts their values back.
   const overridesBefore = get().overrides
   const beforeImport = get()

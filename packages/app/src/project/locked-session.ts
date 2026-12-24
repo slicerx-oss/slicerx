@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
 // The key of the locked project that is open, so autosave and recovery write it sealed, never in the clear. Held
-// in memory only (a non-extractable CryptoKey) and gone when the app closes or the plates are emptied.
+// in memory only (a non-extractable CryptoKey) and gone when the app closes, the plates are emptied or another project
+// replaces it.
 import type { SxlockFileKey } from '@slicerx/embed/sxlock'
 
 let open: SxlockFileKey | null = null

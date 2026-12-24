@@ -4,10 +4,13 @@
 // app; state/actions.ts keeps the names everyone calls.
 import type { FileRef, Host } from '@slicerx/contracts'
 import type { DecodedModel } from '@slicerx/embed/mesh'
+import type { SxlockFileKey } from '@slicerx/embed/sxlock'
 import { brandAccent } from '../edition'
 import { withAutoSpools } from '../filament/pick'
 import { DEFAULT_MODEL, demoModel } from '../lib/demo-models'
 import { markOpenEnded, markOpenStage, markOpenStarted } from '../lib/open-mark'
+import type { Unlocked } from '../export/locked'
+import { setLockedSession } from '../project/locked-session'
 import { clearProject } from '../project/new'
 import { keepBeforeOpen, MAX_SNAPSHOT_BYTES, sayKept } from '../project/autosave'
 import { beginOpen, markClean, markDirty, OpenSuperseded, setKeptRow, type OpenScope } from '../project/unsaved'
@@ -167,6 +170,8 @@ export interface OpenRestore {
   dirty: boolean
   /** The recent projects row the work came from, when it is a row of its own (keptRow). */
   row?: string | null
+  /** A locked project's key, which goes on sealing its copies. */
+  key?: SxlockFileKey | null
 }
 
 /**
@@ -176,6 +181,7 @@ export interface OpenRestore {
  */
 export async function openModelBytes(host: Host, name: string, data: ArrayBuffer, source?: ModelSource, opts: { fresh?: boolean; restore?: OpenRestore } = {}): Promise<void> {
   if (opts.fresh && !(await startFresh(host))) return
+  if (opts.restore?.key) setLockedSession(opts.restore.key)
   // A new project ends clean, unless the person edited it while it opened.
   const scope = opts.fresh ? beginOpen() : undefined
   markOpenStarted(name)
@@ -242,10 +248,12 @@ export async function addFileRefs(host: Host, refs: FileRef[], opts: { fresh?: b
   }
   if (refs.length === 0) return
   // A locked project is unlocked first, so a refusal (offline, another account) changes nothing on the plate.
-  const unlocked = refs.some((r) => /\.sxlock$/i.test(r.name)) ? await (await import('../export/locked')).unlockRefs(host, refs) : new Map<FileRef, { name: string; data: ArrayBuffer }>()
+  const unlocked = refs.some((r) => /\.sxlock$/i.test(r.name)) ? await (await import('../export/locked')).unlockRefs(host, refs) : new Map<FileRef, Unlocked>()
   if (!unlocked) return
   const project = refs.some((r) => /\.(sx3mf|3mf|sxlock)$/i.test(r.name))
   if (opts.fresh && !(await startFresh(host))) return
+  // Before anything of a locked project is on the plate, so no copy of it is ever written in the clear.
+  for (const open of unlocked.values()) setLockedSession(open.key)
   const wasEmpty = get().plate.length === 0 && get().plates.every((p) => p.objects.length === 0)
   // A new project, or a project onto an empty plate, ends clean, unless the person edited it while it opened.
   const scope = opts.fresh || (project && wasEmpty) ? beginOpen() : undefined

@@ -3,11 +3,19 @@
 // Locked projects (.sxlock): the .sx3mf encrypted so only the exporting SlicerX account can open it
 // (packages/sx3mf/SPEC-sxlock.md). The account's store holds the keys; opening needs it online.
 import type { EditionHost, FileRef, Host, SxlockKeys } from '@slicerx/contracts'
+import type { SxlockFileKey } from '@slicerx/embed/sxlock'
 import { allPlates, projectBase } from '../plate/plates'
 import { setLockedSession } from '../project/locked-session'
 import { get, openSettings, toast } from '../state/store'
 import { sx3mfBytes } from './actions'
 import { appName } from '../edition'
+
+/** A locked project opened with the account: its .sx3mf bytes under an .sx3mf name, and the key that seals its copies. */
+export interface Unlocked {
+  name: string
+  data: ArrayBuffer
+  key: SxlockFileKey
+}
 
 export const LOCKED_EXT = '.sxlock'
 export const isLockedName = (name: string): boolean => /\.sxlock$/i.test(name)
@@ -54,13 +62,13 @@ export async function exportLockedProject(host: Host): Promise<boolean> {
 
 /**
  * Reads and unlocks every locked file in refs before anything on the plate changes, so a refusal (offline,
- * another account, a revoked key) leaves the open project as it was. Returns the .sx3mf bytes per locked ref
- * under an .sx3mf name, or null after telling the person why it could not open.
+ * another account, a revoked key) leaves the open project as it was. Returns what each locked ref holds, or null after
+ * telling the person why it could not open. The caller sets the key once the project on the plate has made way.
  */
-export async function unlockRefs(host: Host, refs: readonly FileRef[]): Promise<Map<FileRef, { name: string; data: ArrayBuffer }> | null> {
-  const out = new Map<FileRef, { name: string; data: ArrayBuffer }>()
+export async function unlockRefs(host: Host, refs: readonly FileRef[]): Promise<Map<FileRef, Unlocked> | null> {
+  const out = new Map<FileRef, Unlocked>()
   for (const ref of refs.filter((r) => isLockedName(r.name))) {
-    const opened = await unlockBytes(host, ref.name, await host.files.read(ref))
+    const opened = await unlockBytes(host, ref.name, await host.files.read(ref), false)
     if (!opened) return null
     out.set(ref, opened)
   }
@@ -69,9 +77,10 @@ export async function unlockRefs(host: Host, refs: readonly FileRef[]): Promise<
 
 /**
  * Unlocks one locked project (a file or a sealed autosave) and keeps its key in memory, so autosave goes on
- * sealing it. Null after telling the person why not; signed out, the account settings open to sign in.
+ * sealing it. Null after telling the person why not; signed out, the account settings open to sign in. `hold` false
+ * leaves the key to the caller, while another project is still on the plate.
  */
-export async function unlockBytes(host: Host, name: string, data: ArrayBuffer): Promise<{ name: string; data: ArrayBuffer } | null> {
+export async function unlockBytes(host: Host, name: string, data: ArrayBuffer, hold = true): Promise<Unlocked | null> {
   const keys = accountKeys(host)
   if (!keys) {
     toast(NO_ACCOUNTS, 'error')
@@ -80,8 +89,8 @@ export async function unlockBytes(host: Host, name: string, data: ArrayBuffer): 
   const { SxlockError, unlockSxlock } = await import('@slicerx/embed/sxlock')
   try {
     const { sx3mf, fileKey } = await unlockSxlock(new Uint8Array(data), keys)
-    setLockedSession(fileKey)
-    return { name: name.replace(/\.sxlock$/i, '.sx3mf'), data: sx3mf.slice().buffer }
+    if (hold) setLockedSession(fileKey)
+    return { name: name.replace(/\.sxlock$/i, '.sx3mf'), data: sx3mf.slice().buffer, key: fileKey }
   } catch (e) {
     toast(`${name}: ${e instanceof Error ? e.message : 'could not be opened'}`, 'error')
     if (e instanceof SxlockError && e.code === 'signed_out') openSettings('account')

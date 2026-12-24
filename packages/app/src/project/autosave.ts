@@ -180,12 +180,14 @@ export async function autosaveNow(): Promise<boolean> {
   // time and over a gigabyte of memory right after it opened.
   if (!isDirty()) return false
   const since = dropped
+  // Read now: another project may take over, and with it the key, while the copy is being made.
+  const own = lockedSession()
   // The project was saved or its changes dropped while the copy was being made: there is nothing to offer back.
   const stale = () => since !== dropped || !isDirty()
   const { sx3mfBytes } = await import('../export/actions')
   const plain = await sx3mfBytes(allPlates(get()), {}, { offPage: true })
   if (plain.byteLength > MAX_SNAPSHOT_BYTES) return false
-  const key = lockedSession()
+  const key = own ?? lockedSession()
   if (key) {
     const { resealSxlock } = await import('@slicerx/embed/sxlock')
     const data = await resealSxlock(plain, key)
@@ -326,12 +328,14 @@ export async function recordRecent(name: string, data: ArrayBuffer | Uint8Array,
 
 /** A project was saved: the autosave is no longer the only copy. */
 export async function projectSaved(name: string, data: Uint8Array): Promise<void> {
+  // Read now: a new project may start while the storage answers, and the key goes with the old one.
+  const locked = lockedSession() !== null
   // Work an open kept and Reopen brought back is in its file now, so its row goes.
   const row = keptRow()
   setKeptRow(null)
   await snapshotStore().remove(AUTOSAVE_ID).catch(() => undefined)
   if (row) await snapshotStore().remove(row).catch(() => undefined)
-  await recordRecent(name, data)
+  if (!locked) await recordRecent(name, data)
 }
 
 export async function discardRecovery(): Promise<void> {
@@ -350,11 +354,11 @@ function ownRow(snap: Snapshot): string | null {
 export async function openSnapshot(host: Host, snap: Snapshot): Promise<void> {
   const buf = snap.data.buffer.slice(snap.data.byteOffset, snap.data.byteOffset + snap.data.byteLength) as ArrayBuffer
   // A locked autosave opens with the account first; refused (signed out, offline), it stays for later.
-  const opened = snap.locked ? await (await import('../export/locked')).unlockBytes(host, snap.name, buf) : { name: snap.name, data: buf }
+  const opened = snap.locked ? await (await import('../export/locked')).unlockBytes(host, snap.name, buf, false) : { name: snap.name, data: buf, key: null }
   if (!opened) return
   const { openModelBytes } = await import('../state/actions')
   // Work an open kept comes back as it was: the same project file for Save, and unsaved when it was.
-  await openModelBytes(host, opened.name, opened.data, undefined, { fresh: true, restore: { file: snap.file ?? null, dirty: snap.dirty === true, row: ownRow(snap) } })
+  await openModelBytes(host, opened.name, opened.data, undefined, { fresh: true, restore: { file: snap.file ?? null, dirty: snap.dirty === true, row: ownRow(snap), key: opened.key } })
   set({ projectsDialog: null })
 }
 
@@ -371,6 +375,7 @@ let kept: { host: Host; snap: Snapshot; since: number } | null = null
 export async function keepProject(): Promise<Snapshot | null> {
   const n = objectCount()
   const row = keptRow()
+  const own = lockedSession()
   const { sx3mfBytes } = await import('../export/actions')
   const plain = await sx3mfBytes(allPlates(get()), {}, { offPage: true })
   if (plain.byteLength > MAX_SNAPSHOT_BYTES) return null
@@ -379,7 +384,7 @@ export async function keepProject(): Promise<Snapshot | null> {
   // Reopen puts these back: the file Save writes to, and whether the work had unsaved changes. Only the plain fields of
   // the file are stored, so a host's extras never stop the write.
   const was: Pick<Snapshot, 'file' | 'dirty'> = { dirty: isDirty(), ...(ref ? { file: { id: ref.id, name: ref.name, size: ref.size, ...(ref.path ? { path: ref.path } : {}) } } : {}) }
-  const key = lockedSession()
+  const key = own ?? lockedSession()
   const snap: Snapshot = key
     ? { id: '', name: name.replace(/\.sx3mf$/i, '.sxlock'), savedAt: Date.now(), objects: n, data: await (await import('@slicerx/embed/sxlock')).resealSxlock(plain, key), locked: true, v: SNAPSHOT_VERSION, ...was }
     : { id: '', name, savedAt: Date.now(), objects: n, data: plain, v: SNAPSHOT_VERSION, ...was }

@@ -323,4 +323,46 @@ describe('autosave of a locked project', () => {
     await autosaveNow()
     expect((await import('../src/project/locked-session')).lockedSession()).toBeNull()
   })
+
+  /** Opens files as Open does, from an engine that takes any bytes. */
+  const engine = (files: Record<string, Uint8Array>) =>
+    ({ store: storeOf(accounts.as(RV)), files: { read: async (r: FileRef) => files[r.name]!.slice().buffer }, slicer: { loadModel: async (_d: ArrayBuffer, name: string) => ({ id: name, name, parts: [] }) } }) as unknown as Host
+  const openFile = async (host: Host, name: string) => (await import('../src/state/actions')).addFileRefs(host, [{ id: name, name, size: 1 }], { fresh: true })
+
+  it('ends with the locked project: an ordinary one opened over it is listed and autosaved in the clear', async () => {
+    const { lockedSession } = await import('../src/project/locked-session')
+    const { autosaveNow, listRecent } = await import('../src/project/autosave')
+    ;(await import('../src/project/unsaved')).markClean()
+    const host = engine({ 'secret.sxlock': await sealSxlock(project, accounts.as(RV)), 'plain.sx3mf': project })
+    await openFile(host, 'secret.sxlock')
+    expect(lockedSession()?.owner).toBe(RV)
+    await openFile(host, 'plain.sx3mf')
+    expect(lockedSession()).toBeNull()
+    await vi.waitFor(async () => expect((await listRecent()).map((r) => r.name)).toEqual(['plain.sx3mf']))
+    onPlate()
+    await autosaveNow()
+    expect((await autosaved()).locked).toBeUndefined()
+  })
+
+  it('a locked file opened over ordinary unsaved work seals only itself', async () => {
+    const { lockedSession } = await import('../src/project/locked-session')
+    const { listRecent } = await import('../src/project/autosave')
+    await openFile(engine({ 'secret.sxlock': await sealSxlock(project, accounts.as(RV)) }), 'secret.sxlock')
+    expect(lockedSession()?.owner).toBe(RV)
+    expect((await listRecent()).map((r) => [r.name, r.locked ?? false])).toEqual([['kept.sx3mf', false]])
+  })
+
+  it('a locked file added to plates that still carry an old project\'s settings stays locked', async () => {
+    const { lockedSession } = await import('../src/project/locked-session')
+    const { writeProject } = await vi.importActual<typeof import('../src/export/threemf')>('../src/export/threemf')
+    const { boxMesh } = await import('../src/plate/mesh-ops')
+    const { compose } = await import('../src/plate/transform')
+    const box = { ...entry, parts: [{ ...boxMesh(20, 20, 20), name: 'kept' }], transform: compose({ position: [128, 128, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }) } as PlateEntry
+    const real = writeProject({ plates: [{ id: 'p1', name: 'Plate 1', objects: [box], settings: { sequence: 'by-layer' } }], bed: { widthMm: 256, depthMm: 256 }, settings: {} })
+    set({ plate: [], plates: [{ id: 'p1', name: 'Plate 1', objects: [], settings: { sequence: 'by-layer' } }], projectSettings: { keys: [], prior: {} } as never })
+    const host = { ...engine({ 'secret.sxlock': await sealSxlock(real, accounts.as(RV)) }), capabilities: { threads: 1 }, slicer: { loadParts: async (name: string) => ({ id: name, name, parts: [] }) } } as unknown as Host
+    await (await import('../src/state/actions')).addFileRefs(host, [{ id: 'secret', name: 'secret.sxlock', size: 1 }])
+    expect(get().plate).toHaveLength(1)
+    expect(lockedSession()?.owner).toBe(RV)
+  })
 })
