@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
 // Tokens built from the palette are declared again on the EmbedTheme wrapper, so a scoped light theme gets light
@@ -6,7 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
-import { themedTokens } from '../src/styles'
+import { pieceTokens, themedTokens } from '../src/styles'
 
 // read from disk: the test runner hands CSS imports over empty
 const tokens = readFileSync(createRequire(import.meta.url).resolve('@slicerx/ui/tokens.css'), 'utf8')
@@ -27,5 +28,17 @@ describe('tokens on the EmbedTheme wrapper', () => {
   it('applies the light surfaces and icon shades when the wrapper theme is light', () => {
     expect(block(css, '.sx-theme-scope[data-scheme="light"]')).toContain('--surface-float: color-mix(in srgb, #ffffff 92%, transparent);')
     expect(block(css, '.sx-theme-scope[style*="color-scheme: light"]')).toContain('--ti-a2: var(--accent);')
+  })
+})
+
+describe('tokens on a piece outside an EmbedTheme', () => {
+  it('keeps the light surfaces off a piece that names no scheme', () => {
+    document.body.innerHTML = '<div class="sxe-viewport"></div>'
+    const piece = document.querySelector('.sxe-viewport')!
+    // the overlay fill of every rule that reaches the piece, in order: the last one wins
+    const fills = [...pieceTokens(tokens).replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, sel = '']) => piece.matches(sel.replace(/, :host.*$/s, '').trim()))
+      .flatMap(([, , body = '']) => [...body.matchAll(/--surface-float:\s*([^;]+);/g)].map((m) => m[1]))
+    expect(fills).toEqual(['color-mix(in srgb, var(--surface-card) 92%, transparent)'])
   })
 })

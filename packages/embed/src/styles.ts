@@ -7,7 +7,16 @@ import tokens from '@slicerx/ui/tokens.css?raw'
 
 // The default tokens go on a piece only outside an EmbedTheme: declared on the piece itself they would
 // win over the theme's variables, which the piece inherits from the EmbedTheme wrapper.
-const SCOPE = ':is(.sxe-viewport, .sxe-settings, .sxe-agreement, .sxe-localai):not(.sx-theme-scope *), :host'
+const PIECES = ':is(.sxe-viewport, .sxe-settings, .sxe-agreement, .sxe-localai)'
+
+/**
+ * The default tokens, moved from :root to the pieces and the host of a shadow root. A light block goes only to a piece
+ * that carries its attribute itself, or its surfaces would reach every piece over the default dark palette. The host
+ * needs none: an element draws its piece inside an EmbedTheme.
+ */
+export function pieceTokens(css: string): string {
+  return css.replace(/:root((?:\[[^\]]*\])*)/g, (_, attr: string) => `${PIECES}${attr}:not(.sx-theme-scope *)${attr ? '' : ', :host'}`)
+}
 
 /**
  * Inside an EmbedTheme the theme sets its palette on the wrapper (.sx-theme-scope). Tokens built from the palette
@@ -27,7 +36,7 @@ export function themedTokens(css: string): string {
     .join('')
 }
 
-export const EMBED_CSS = tokens.replace(/:root\b/g, SCOPE) + themedTokens(tokens) + `
+export const EMBED_CSS = pieceTokens(tokens) + themedTokens(tokens) + `
 .sxe-viewport { position: relative; min-height: 240px; background: var(--ink-1); border-radius: 12px; overflow: hidden; }
 .sxe-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
 .sxe-tools { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 10px; background: var(--overlay); border: 1px solid var(--line-soft); box-shadow: var(--shadow-float); -webkit-backdrop-filter: var(--lift-glass); backdrop-filter: var(--lift-glass); }
