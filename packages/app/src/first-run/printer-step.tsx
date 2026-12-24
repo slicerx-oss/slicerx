@@ -76,6 +76,7 @@ import {
   typeIcon,
   unlocked,
   withHardware,
+  withReportedModel,
   type Blocker,
   type CheckKey,
   type FilamentKind,
@@ -146,6 +147,8 @@ export interface PrinterController {
   form: PrinterForm
   setForm: (f: PrinterForm | ((f: PrinterForm) => PrinterForm)) => void
   setSecret: (key: SecretKey, value: string) => void
+  /** Goes up each time the typed secrets are forgotten, so their fields start over empty with them. */
+  secretsRound?: number
   test: TestState
   runTest: () => Promise<void>
   /** Stops a running test and forgets it. */
@@ -176,6 +179,7 @@ export function usePrinterController(host: AppSetupHost): PrinterController {
   const [field, setField] = useState<HelpField | null>(null)
   const [keepReported, setKeepReported] = useState<string | null>(null)
   const secrets = useRef(new Map<SecretKey, string>())
+  const [secretsRound, setSecretsRound] = useState(0)
   const abort = useRef<AbortController | null>(null)
   const method = form.connection ? connectionMethod(form.connection) : null
 
@@ -186,9 +190,12 @@ export function usePrinterController(host: AppSetupHost): PrinterController {
     if (next === prev) return
     // A new connection or model invalidates the typed secrets and any earlier test. Otherwise the counts follow
     // what is typed: a change that rebuilt the form (picking the printer again, a reported model) must not
-    // forget a code that is still in its field.
-    if (next.connection !== prev.connection || next.modelId !== prev.modelId || next.via !== prev.via) secrets.current.clear()
-    else {
+    // forget a code that is still in its field. A reported model keeps the counts; a model picked by hand has none.
+    const kept = Object.values(next.secretLengths).some((n) => n > 0)
+    if (next.connection !== prev.connection || (next.modelId !== prev.modelId && !kept) || next.via !== prev.via) {
+      secrets.current.clear()
+      setSecretsRound((n) => n + 1)
+    } else {
       const typed = Object.fromEntries([...secrets.current].map(([k, v]) => [k, v.length])) as PrinterForm['secretLengths']
       if (JSON.stringify(typed) !== JSON.stringify(next.secretLengths)) next = { ...next, secretLengths: typed }
     }
@@ -321,7 +328,7 @@ export function usePrinterController(host: AppSetupHost): PrinterController {
     setKeepReported(null)
   }, [])
 
-  return { form, setForm, setSecret, test, runTest, cancelTest, testFrom, scan, runScan, addFound, field, setField, save, saveFrom, current: () => formRef.current, reset, keepReported, setKeepReported, host, method }
+  return { form, setForm, setSecret, secretsRound, test, runTest, cancelTest, testFrom, scan, runScan, addFound, field, setField, save, saveFrom, current: () => formRef.current, reset, keepReported, setKeepReported, host, method }
 }
 
 // ---------------------------------------------------------------------------
@@ -854,12 +861,12 @@ function ConnectionSection({ ctl, keychain, onWhere, fieldsOnly, known, quiet }:
               )
             }
             if (f.key === 'pairing') return <p key={f.key} className="fr-note" data-help="pairing">{method.summary} Keep the printer screen in view when you test.</p>
-            const input = <SecretInput key={`${method.id}-${form.modelId}-${f.key}`} id={id} fieldKey={f.key as SecretKey} label={f.label} required={f.required} placeholder={f.placeholder} ctl={ctl} keychain={keychain} />
+            const input = <SecretInput key={`${method.id}-${ctl.secretsRound}-${f.key}`} id={id} fieldKey={f.key as SecretKey} label={f.label} required={f.required} placeholder={f.placeholder} ctl={ctl} keychain={keychain} />
             if (f.key !== 'accessCode' || method.id !== 'bambu-lan') return input
             // Where the code is, drawn on the printer's own screen; a model we cannot place gets the plain words.
             const fam = bambuFamily(currentModel(form)?.name)
             return (
-              <div key={`${method.id}-${form.modelId}-${f.key}`} className="fr-acfield">
+              <div key={`${method.id}-${ctl.secretsRound}-${f.key}`} className="fr-acfield">
                 {input}
                 {fam ? <AccessCodeScreen family={fam} /> : <p className="fr-note">Check your printer's network settings for the LAN Only page. The access code is shown there.</p>}
               </div>
@@ -1551,7 +1558,7 @@ export function PrinterStep({
               onUseReported={(name) => {
                 ctl.setKeepReported(name)
                 const hit = searchSetup(name).models[0]
-                if (hit) setForm((f) => ({ ...pickModel(f, hit.id), connection: f.connection, fields: f.fields, secretLengths: f.secretLengths }))
+                if (hit) setForm((f) => withReportedModel(f, hit.id))
               }}
             />
           ) : null}
@@ -1630,7 +1637,7 @@ export function PrinterStep({
             onUseReported={(name) => {
               ctl.setKeepReported(name)
               const hit = searchSetup(name).models[0]
-              if (hit) setForm((f) => ({ ...pickModel(f, hit.id), connection: f.connection, fields: f.fields, secretLengths: f.secretLengths }))
+              if (hit) setForm((f) => withReportedModel(f, hit.id))
             }}
           />
         </Section>

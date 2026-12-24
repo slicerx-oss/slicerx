@@ -226,6 +226,12 @@ export function pickModel(form: PrinterForm, modelId: string): PrinterForm {
   }
 }
 
+/** The form with the model the printer itself reported: still the same printer, so its connection and what was typed for it stay. */
+export function withReportedModel(form: PrinterForm, modelId: string): PrinterForm {
+  const { connection, fields, secretLengths } = form
+  return { ...pickModel(form, modelId), connection, fields, secretLengths }
+}
+
 /** Connections offered for a printer set up by hand, by firmware, most likely first. */
 export const HAND_CONNECTIONS: Readonly<Record<Firmware, readonly ConnectionId[]>> = {
   klipper: ['moonraker', 'export'],
