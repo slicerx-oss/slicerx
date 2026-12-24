@@ -898,6 +898,7 @@ export const EXACT_SHELL = 'brep.shell'
  * cutters moved; null when a move would take the outline off its plane or tip a box, for the pattern to run copy by copy.
  * `missed` is told which copies (from 0, in `copies` order) left no face of their own in the result, from the kernel's
  * `missed` list of outlines or cutters, or null when the kernel's reply does not say (an engine from before it did).
+ * Without `copies`, a cut on every part tells it [0] when it missed every part with a solid, else none.
  * `opened` is told the key of each face a shell left open, as it found them (0 for one without).
  * `leftOut` is told the edges a round or bevel that may leave some out left as they were (edgesLeftOut), when it left
  * some or the step was saved leaving some.
@@ -1034,6 +1035,8 @@ export async function exactStep(call: Call, s: Step, given: ExactPart[], fellBac
         }
         // a copy missed when it missed every part; unknown when any reply does not say
         if (copies) missed?.(left.some((m) => m === null) ? null : (left[0] as number[]).filter((j) => left.every((m) => m!.includes(j))))
+        // without copies: the one cut there is, when it missed every part with a solid
+        else if (every) missed?.(reached ? [] : [0])
         // every part missed, with no mesh part left to cut: the step reaches nothing, as on the mesh
         if (every && !copies && !reached && on.length === parts.length) throw new ExactMissed('The shape no longer reaches the part.')
         return out

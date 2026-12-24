@@ -710,6 +710,36 @@ it('cuts the exact parts on the kernel and a mesh part beside them on the mesh, 
   }
 })
 
+it('keeps a mesh part a cut on every part misses as it is, and breaks the step only when it misses every part', async () => {
+  const two: History['base'] = [{ name: 'Slab', slot: 1, ...tri }, { name: 'Block', slot: 1, ...tri }]
+  /** The stand-in engine, its mesh cut missing the parts from the `from`th one on. */
+  const run = async (h: History, from: number, exact: boolean) => {
+    clearReplayCache()
+    const e = engine()
+    let n = 0
+    return replayHistory(async (op, request) => {
+      const r = (await e.call(op, request)) as R
+      if (op !== 'subtract') return r
+      return n++ < from ? { mesh: { positions: tri.positions.map((v) => v * 2), indices: tri.indices }, removedVolumeMm3: 1 } : { ...r, removedVolumeMm3: 0 }
+    }, { history: h, exact })
+  }
+  const onMesh: History = { version: 1, base: two, steps: [holeAll] }
+  const one = await run(onMesh, 1, false)
+  expect(one.status).toEqual([{ state: 'done' }])
+  expect(one.parts.map((p) => Array.from(p.positions))).toEqual([tri.positions.map((v) => v * 2), tri.positions])
+  expect((await run(onMesh, 0, false)).status).toEqual([{ state: 'broken', message: 'The shape no longer reaches the part.' }])
+  // an exact part the kernel cut counts as reached, with the mesh part beside it missed
+  expect((await run({ version: 1, base: two.slice(0, 1), steps: [onPart('b', 1), holeAll] }, 0, true)).status.map((s) => s.state)).toEqual(['done', 'done'])
+  // one the kernel's cut misses does not, also when the step makes the added shape a solid first
+  for (const [base, steps, solid] of [[two.slice(0, 1), [onPart('b', 1), holeAll], 'extrude-1'], [[primitive('box', 20), two[0]!], [holeAll], 'primitive-1']] as [History['base'], Step[], string][]) {
+    clearReplayCache()
+    const e = missing([solid])
+    const r = await replayHistory(async (op, request) => ({ ...((await e.call(op, request)) as R), ...(op === 'subtract' ? { removedVolumeMm3: 0 } : {}) }), { history: { version: 1, base, steps }, exact: true })
+    expect(e.ops()).toContain('brep.subtract')
+    expect(r.status.at(-1)).toEqual({ state: 'broken', message: 'The shape no longer reaches the part.' })
+  }
+})
+
 // a mesh part beside an exact body, for the patterns of a cut on every part
 const meshBase: History['base'] = [{ name: 'Imported', slot: 1, ...tri }]
 const meshOps = (ops: string[]) => ({ kernel: ops.filter((o) => o === 'brep.subtract').length, mesh: ops.filter((o) => o === 'subtract').length })

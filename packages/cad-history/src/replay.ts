@@ -546,6 +546,8 @@ async function runStep(engine: EngineCall, s: Step, parts: Flat[], fonts: Record
   const onMesh = exact && !newBody && reads.length > 0 && reads.every((x) => !!x && meshPart(x))
   // the mesh parts a cut on every part still has to cut once its exact parts are cut on the kernel
   let meshRest: number[] | undefined
+  // whether a cut on every part reached one of them yet: it breaks only when it misses them all, as on the kernel
+  let reached = false
   if (exact && !onMesh && (parts.some((x) => x.smb || x.body !== undefined || x.primitive) || p.op === 'shape.extrude')) {
     let big: string | undefined
     const done = await exactStep(
@@ -570,7 +572,9 @@ async function runStep(engine: EngineCall, s: Step, parts: Flat[], fonts: Record
       (chars, limit) => {
         big = tooBig(chars, limit)
       },
-      undefined,
+      (m) => {
+        reached = !m?.length
+      },
       (keys) => {
         // as the mesh path below records a shell's open faces
         if (p.op === 'shell' && keys.some((k, j) => k && k !== p.open[j]?.key)) found.keys[s.id] = { openKeys: keys }
@@ -727,7 +731,12 @@ async function runStep(engine: EngineCall, s: Step, parts: Flat[], fonts: Record
       case 'subtract': {
         // as the tool sends it: the part with its transform, answered in the part's frame with the cut's faces
         const r = (await call('subtract', { mesh: item(part), solids: p.solids })) as { mesh: Flat; removedVolumeMm3: number; watertight?: boolean }
-        if (!(r.removedVolumeMm3 > 0)) throw new Missed('The shape no longer reaches the part.')
+        if (!(r.removedVolumeMm3 > 0)) {
+          // a cut on every part leaves one it misses as it is
+          if (s.part === -1 && (reached || i !== targets.at(-1))) break
+          throw new Missed('The shape no longer reaches the part.')
+        }
+        reached = true
         out[i] = keep(part, r.mesh)
         // a cut the same size as a wall it meets can leave the part open: it lands, and says so, as a join does
         if (r.watertight === false) noteMore(found, s.id, NOT_CLOSED)
