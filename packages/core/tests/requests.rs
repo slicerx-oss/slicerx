@@ -2589,6 +2589,98 @@ fn a_negative_volume_is_cut_out_of_the_part() {
     assert!(extrusion_moves(&hole) > 0);
 }
 
+/// A volume belongs to its object: one large enough to reach over the object beside it leaves that one alone.
+#[test]
+fn a_volume_that_reaches_another_object_changes_only_its_own() {
+    let cube = Arc::new(one_box([0.0, 20.0], [0.0, 20.0], [0.0, 6.0]));
+    // Over the left box and, 5 mm further, the right one.
+    let wide = Arc::new(one_box([-20.0, 40.0], [5.0, 15.0], [-1.0, 7.0]));
+    let run = |volume: Value, config: Value| {
+        let req: SliceRequest = serde_json::from_value(json!({
+            "plate": {"objects": [
+                {"id": "l", "mesh": "c", "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 60,100,0,1], "volumes": volume},
+                {"id": "r", "mesh": "c", "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 85,100,0,1]},
+            ]},
+            "config": config,
+        }))
+        .unwrap();
+        let (c, w) = (cube.clone(), wide.clone());
+        let r = common::run_request(&req, &move |id: &str| {
+            Ok(if id == "wide" { w.clone() } else { c.clone() })
+        })
+        .unwrap();
+        assert_valid(&r);
+        text(&r)
+    };
+    // The moves of one box, by feature. The internal bridge's strands are counted from the middle of the objects sliced
+    // together, so how many cross a box is no matter of the volume.
+    let moves = |g: &str, right: bool| {
+        let mut out = std::collections::BTreeMap::<String, usize>::new();
+        for m in features_by_layer(g) {
+            if (m.2 > 82.0) == right && m.1 != "Internal Bridge" {
+                *out.entry(m.1).or_default() += 1;
+            }
+        }
+        out
+    };
+    let cfg = || json!({"brim_width": 0, "skirt_loops": 0, "wall_loops": 2, "sparse_infill_density": 10});
+    let plain = run(json!([]), cfg());
+    let mut reached = Vec::new();
+    for volume in [
+        json!([{"role": "negative", "mesh": "wide"}]),
+        json!([{"role": "modifier", "mesh": "wide", "settings": {"wall_loops": 4, "sparse_infill_density": 60}}]),
+    ] {
+        let g = run(volume.clone(), cfg());
+        assert_ne!(
+            moves(&g, false),
+            moves(&plain, false),
+            "{volume}: its own box changes"
+        );
+        let (got, want) = (moves(&g, true), moves(&plain, true));
+        if got != want {
+            reached.push(format!("{volume}: the other box prints {got:?}, not {want:?}"));
+        }
+    }
+    assert!(reached.is_empty(), "{reached:#?}");
+}
+
+/// Objects that overlap or rest on each other print as one solid, also when a volume of one reaches the other.
+#[test]
+fn a_volume_that_reaches_a_touching_object_keeps_the_two_one_solid() {
+    let cube = Arc::new(one_box([0.0, 20.0], [0.0, 20.0], [0.0, 6.0]));
+    let wide = Arc::new(one_box([-20.0, 60.0], [5.0, 15.0], [-1.0, 7.0]));
+    let run = |x: f64, z: f64| {
+        let req: SliceRequest = serde_json::from_value(json!({
+            "plate": {"objects": [
+                {"id": "a", "mesh": "c", "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 60,100,0,1],
+                    "volumes": [{"role": "modifier", "mesh": "wide", "settings": {"sparse_infill_density": 40}}]},
+                {"id": "b", "mesh": "c", "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, x,100,z,1]},
+            ]},
+            "config": {"brim_width": 0, "skirt_loops": 0, "enable_support": true},
+        }))
+        .unwrap();
+        let (c, w) = (cube.clone(), wide.clone());
+        let r = common::run_request(&req, &move |id: &str| {
+            Ok(if id == "wide" { w.clone() } else { c.clone() })
+        })
+        .unwrap();
+        assert_valid(&r);
+        r
+    };
+    let overlapping = run(75.0, 0.0);
+    assert!(
+        overlapping
+            .report
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("the overlap prints once")),
+        "{:?}",
+        overlapping.report.warnings
+    );
+    let stacked = text(&run(60.0, 6.0));
+    assert!(!stacked.contains(";TYPE:Bridge") && !stacked.contains(";TYPE:Support"));
+}
+
 #[test]
 fn support_blockers_and_enforcers_shape_the_support() {
     let cfg = || json!({"enable_support": true, "brim_width": 0});

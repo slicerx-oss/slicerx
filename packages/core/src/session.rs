@@ -1533,7 +1533,14 @@ impl SliceSession {
         } else {
             copies_of(&printable, config)
         };
-        if copies.is_none() && (!(config.print_by_object() || differing) || printable.len() < 2) && !renozzled
+        // A volume changes its own object alone: one that reaches another object gives each a session of its own.
+        let reaching = copies.is_none()
+            && !config.print_by_object()
+            && !differing
+            && volumes_reach_others(&printable, config.layer_height);
+        if copies.is_none()
+            && (!(config.print_by_object() || differing || reaching) || printable.len() < 2)
+            && !renozzled
         {
             let own = match (scoped, printable.first()) {
                 (true, Some(o)) => object_ranges(ranges, &o.id, false),
@@ -1709,6 +1716,10 @@ impl SliceSession {
                     first.tower_shape.is_some() && first.plate_tools().is_some_and(|p| p.tower_top.is_some())
                 })
             {
+                // Without settings of their own the objects print as one session, whose layers the tower can take.
+                if reaching {
+                    return Self::build_one(plate, config, tops, ranges, false, stop);
+                }
                 return Err(Error::Config {
                     key: "enable_prime_tower",
                     reason: crate::nozzles::tower_one_height(name),
@@ -16589,6 +16600,55 @@ pub(crate) fn copies_of(
         placed.push(of.unwrap_or((i, [0.0, 0.0])));
     }
     placed.iter().enumerate().any(|(i, c)| c.0 != i).then_some(placed)
+}
+
+/// True when a volume of one object (a modifier, a negative volume, a support blocker or enforcer) reaches another of
+/// `objects`: their heights and their hulls on the bed overlap. False when two of the objects overlap or touch: those
+/// print as one solid (the overlap once, one resting on the other), which sessions of their own would not.
+fn volumes_reach_others(objects: &[&crate::plate::PlateObject], layer_height: f64) -> bool {
+    // The heights a mesh spans under a transform, and its hull on the bed.
+    let extent = |mesh: &crate::mesh::Mesh, t: &[f64; 16]| -> ([f64; 2], Shapes) {
+        let mut z = [f64::MAX, f64::MIN];
+        let pts: Vec<IntPoint<i32>> = mesh
+            .parts
+            .iter()
+            .filter(|p| !p.triangles.is_empty())
+            .flat_map(|p| p.positions.iter())
+            .map(|&v| {
+                let v = crate::plate::PlateObject::apply_with(t, v);
+                z = [z[0].min(v[2]), z[1].max(v[2])];
+                IntPoint::new(mm(v[0]), mm(v[1]))
+            })
+            .collect();
+        (z, vec![vec![convex_hull(pts)]])
+    };
+    if objects.len() < 2 || objects.iter().all(|o| o.volumes.is_empty()) {
+        return false;
+    }
+    // Whether two extents share room, or stand no more than `gap` mm apart in height.
+    let meet = |(az, a): &([f64; 2], Shapes), (bz, b): &([f64; 2], Shapes), gap: f64| {
+        az[0] < bz[1] + gap
+            && bz[0] < az[1] + gap
+            && perimeters::overlaps(perimeters::bounds(a), perimeters::bounds(b))
+            && !perimeters::intersection(a, b).is_empty()
+    };
+    let bodies: Vec<([f64; 2], Shapes)> = objects.iter().map(|o| extent(&o.mesh, &o.transform)).collect();
+    let reaches = objects.iter().enumerate().any(|(i, o)| {
+        o.volumes.iter().any(|vol| {
+            let volume = extent(&vol.mesh, vol.transform.as_ref().unwrap_or(&o.transform));
+            bodies
+                .iter()
+                .enumerate()
+                .any(|(k, body)| k != i && meet(&volume, body, 0.0))
+        })
+    });
+    // Outlines this close, mm, can close into one.
+    let near = mm(0.1);
+    reaches
+        && !bodies.iter().enumerate().any(|(i, (z, hull))| {
+            let grown = (*z, perimeters::offset(hull, near));
+            bodies.iter().skip(i + 1).any(|b| meet(&grown, b, layer_height))
+        })
 }
 
 /// How far `b` stands from `a` across the bed, mm, when it is `a` moved there and nothing else: the same mesh,
