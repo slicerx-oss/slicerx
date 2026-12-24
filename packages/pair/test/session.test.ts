@@ -6,7 +6,7 @@ import { pairingRoutes } from '../src/offer'
 import type { FrameOf } from '../src/schema'
 import { dhKeyPair } from '../src/crypto'
 import { acceptSession, createChannel, openSession, SESSION_VERSION, verifyInit } from '../src/session'
-import { memoryPipePair } from '../src/transport'
+import { memoryPipePair, type SocketLike } from '../src/transport'
 import { flush, pairByLink, testEnv, world } from './helpers'
 
 describe('sessions', () => {
@@ -151,6 +151,38 @@ describe('sessions', () => {
     // A frame reflected back at its sender fails too: each direction has its own key.
     expect(tx.deliver({ ...f2, c: 9 })).toBe(false)
     expect(got).toEqual([{ n: 2 }])
+  })
+})
+
+describe('a dropped connection', () => {
+  it('tells the phone when the socket to the computer closes, ends a waiting slice, and lets it unpair', async () => {
+    const w = await world({ services: { slicer: { slice: () => new Promise<never>(() => {}) } } })
+    const sockets: SocketLike[] = []
+    const phone = w.phone('Pocket', {
+      socket: (url) => {
+        const s = w.lan(url)
+        sockets.push(s)
+        return s
+      },
+    })
+    await pairByLink(w, phone)
+    const id = (await phone.client.hosts())[0]?.pairingId ?? ''
+    const conn = await phone.client.connect(id)
+    let closed = 0
+    conn.onClose(() => closed++)
+    let slice = 'waiting'
+    conn.slice({ source: { kind: 'library', id: 'lib-1' }, where: 'host' }).catch((e: Error) => (slice = e.message))
+    await flush()
+    sockets.at(-1)?.close()
+    await flush()
+    expect(closed).toBe(1)
+    expect(slice).toBe('The connection closed')
+    conn.close()
+    expect(closed).toBe(1)
+    // The dead connection is not picked again: the removal goes over a new one and reaches the computer.
+    expect(await phone.client.unpair(id)).toEqual({ removedOnHost: true })
+    await flush()
+    expect(await w.host.devices()).toEqual([])
   })
 })
 

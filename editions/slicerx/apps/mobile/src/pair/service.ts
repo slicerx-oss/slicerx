@@ -22,7 +22,7 @@ import {
 } from '@slicerx/pair'
 import Constants from 'expo-constants'
 import * as ExpoCrypto from 'expo-crypto'
-import { Alert, Platform } from 'react-native'
+import { Alert, AppState, Platform } from 'react-native'
 import { hookQuestions, type ComputerQuestion } from './questions'
 import type { PocketHost } from '../host'
 import { secureIdentityStore, securePairingStore } from './storage'
@@ -91,6 +91,9 @@ export function relaySocketUrl(url: string | null): string | null {
   if (url.startsWith('http://')) return `ws://${url.slice(7)}`
   return url
 }
+
+/** How long after a drop the phone tries the computer again: time for the network to change over, or for a removal to finish. */
+const RECONNECT_MS = 1000
 
 const services = new WeakMap<PocketHost, Promise<PairService>>()
 
@@ -167,6 +170,8 @@ async function createService(pocket: PocketHost): Promise<PairService> {
           live.delete(pairingId)
           setOnline(pairingId, false)
           void reload()
+          // With no computer online the app shows the demo fleet, and nothing there would ask for this one again.
+          setTimeout(() => void connection(pairingId).catch(() => undefined), RECONNECT_MS)
         })
         hookQuestions(conn, pairingId, tellQuestion)
         conn.on('approval.request', async (view) => {
@@ -285,5 +290,9 @@ async function createService(pocket: PocketHost): Promise<PairService> {
     },
   }
   void service.refresh()
+  // A computer that could not be reached then may be by the time the person comes back to the app.
+  AppState.addEventListener('change', (state) => {
+    if (state === 'active') void service.refresh()
+  })
   return service
 }

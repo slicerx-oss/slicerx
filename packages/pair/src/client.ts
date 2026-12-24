@@ -344,7 +344,11 @@ export function createPairClient(o: PairClientOptions): PairClient {
         const { pendingGrant: _done, ...rest } = rec
         await o.store.put({ ...rest, rights: info.rights, lastSeenAt: env.now() })
         if (rec.pendingGrant) notify()
-        return connection(pairingId, rpc, info, t.via)
+        if (channel.closed) throw new PairError('closed', 'The connection closed')
+        const conn = connection(pairingId, rpc, info, t.via)
+        // The other end can go away too: whoever holds the connection hears it and opens a new one.
+        channel.onClose(() => conn.close())
+        return conn
       } catch (e) {
         pipe?.close()
         // A version mismatch will not clear on another route: stop and say which side to update.
