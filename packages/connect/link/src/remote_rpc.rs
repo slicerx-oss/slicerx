@@ -165,9 +165,23 @@ async fn forward(
                     emit(&out, &sid, "approval.request", view);
                 }
             }
-            Some("approval.resolved") if approver() => {
-                if let Some(r) = phone_resolved(&data) {
+            Some("approval.resolved") => {
+                if approver()
+                    && let Some(r) = phone_resolved(&data)
+                {
                     emit(&out, &sid, "approval.resolved", r);
+                }
+                // An approved card's work reports with `approval.done`; a denied one ends here.
+                if data.get("decision").and_then(Value::as_str) == Some("denied")
+                    && let Some(rid) = data.get("requestId").and_then(Value::as_str)
+                    && let Some((job, printer)) = lock(&jobs).remove(rid)
+                {
+                    emit(
+                        &out,
+                        &sid,
+                        "job",
+                        json!({ "jobId": job, "state": "denied", "printerId": printer }),
+                    );
                 }
             }
             Some("remote.quota") => emit(&out, &sid, "remote.quota", data),

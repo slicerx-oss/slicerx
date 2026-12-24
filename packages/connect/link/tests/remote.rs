@@ -778,6 +778,34 @@ async fn a_phone_that_watches_a_bambuddy_printer_hears_that_bambuddy_was_removed
 }
 
 #[tokio::test]
+async fn an_agent_hears_that_its_pause_card_was_denied() {
+    let mut s = setup().await;
+    let _mocks = printing_bay4(&mut s).await;
+    let key: [u8; 32] = rand_bytes();
+    put(&mut s.app, &key, "agent", 32).await;
+    let mut agent = Device::open(&s.relay, &key).await.expect("a session");
+    let job = agent
+        .call("jobs.control", json!({ "printerId": "bay-4", "action": "pause" }))
+        .await;
+    let request_id = job["r"]["requestId"].as_str().unwrap().to_owned();
+    let r = call(
+        &mut s.app,
+        11,
+        "approvals.deny",
+        json!({ "requestId": request_id }),
+    )
+    .await;
+    assert_eq!(r["result"]["denied"], true, "{r}");
+    let d = agent
+        .event("job", |d| {
+            d["jobId"] == job["r"]["jobId"] && d["state"] != "awaiting_approval"
+        })
+        .await;
+    assert_eq!(d["state"], "denied", "{d}");
+    assert_eq!(d["printerId"], "bay-4", "{d}");
+}
+
+#[tokio::test]
 async fn an_agent_key_from_clients_create_works_over_the_relay_until_revoked() {
     let mut s = setup().await;
     let r = call(
