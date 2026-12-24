@@ -88,7 +88,7 @@ export function HoleTool() {
   useProbe(onPick, false)
 
   const customMm = num(custom)
-  const choice = purpose === 'custom' ? { purpose, thread, head, customMm } : { purpose, thread, head }
+  const choice = purpose === 'custom' ? { purpose, thread, head, customMm, ...(edit ? { was: edit.params.spec } : {}) } : { purpose, thread, head }
   const ready = picked !== null && (purpose !== 'custom' || (Number.isFinite(customMm) && customMm > 0))
   // Too small to print: Make hole stays off and says why, and nothing is asked of the engine.
   const tooSmall = purpose === 'custom' && Number.isFinite(customMm) && customMm > 0 ? customHoleProblem(customMm, nozzleMm) : null

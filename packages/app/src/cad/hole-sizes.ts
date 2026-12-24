@@ -56,6 +56,8 @@ export interface HoleChoice {
   head: Head
   /** The diameter for `custom`. */
   customMm?: number
+  /** The spec of the step being changed: `custom` changes its diameter and keeps its depth, and a head still wider than the hole. */
+  was?: HoleSpec
 }
 
 /** The hole's new spec for a choice, a short label for its history step, and lines that say how the size was found. */
@@ -63,7 +65,9 @@ export function holeSpecFor(c: HoleChoice, fit: Clearance, hole: { through: bool
   const r = ROWS[c.thread]
   if (c.purpose === 'custom') {
     const d = c.customMm ?? r.clearance
-    return { spec: { diameterMm: d }, label: `Hole ${mm(d)}`, words: [`${mm(d)} as typed.`] }
+    const { counterbore, countersink, ...plain } = c.was ?? {}
+    const spec: HoleSpec = { ...plain, diameterMm: d, ...(counterbore && counterbore.diameterMm > d ? { counterbore } : {}), ...(countersink && countersink.diameterMm > d ? { countersink } : {}) }
+    return { spec, label: `Hole ${mm(d)}`, words: [`${mm(d)} as typed.`] }
   }
   const head = c.purpose === 'clearance' ? c.head : 'none'
   const withHead = (spec: HoleSpec): HoleSpec =>
