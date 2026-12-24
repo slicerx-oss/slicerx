@@ -242,7 +242,7 @@ export function CalibrationDialog() {
               {measuredValue !== null && !measuredProblem ? <p className="sx-small sx-muted">{runTest.result.label}: {Number(measuredValue.toFixed(runTest.result.digits))} {runTest.result.unit}</p> : null}
               <Button icon="check" disabled={measuredValue === null || measuredProblem !== null} onClick={() => {
                   if (measuredValue === null) return
-                  applyCalibrationResult(runTest.id, measuredValue, slot)
+                  applyCalibrationResult(runTest.id, measuredValue, run.slot ?? slot)
                   setDone(new Set([...done, runTest.id]))
                 }}>
                 Save to filament
@@ -283,7 +283,7 @@ export function CalibrationDialog() {
                 </Select>
               </Field>
               <Button icon="check" disabled={!chosen} onClick={() => {
-                  applyCalibrationResult(runTest.id, Number(chosen), slot)
+                  applyCalibrationResult(runTest.id, Number(chosen), run.slot ?? slot)
                   setDone(new Set([...done, runTest.id]))
                 }}>
                 Save to filament
