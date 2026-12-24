@@ -829,6 +829,124 @@
      "warning"
     ]
    ]
+  },
+  {
+   "text": "M104S999\nM302P1\nM92E400\nM851Z-5\nm190s150\nM500*57",
+   "section": "start",
+   "trust": "untrusted",
+   "limits": {
+    "nozzleMaxC": 300,
+    "bedMaxC": 110,
+    "chamberMaxC": 60
+   },
+   "expect": [
+    [
+     1,
+     "nozzle_over_limit",
+     "error"
+    ],
+    [
+     2,
+     "cold_extrusion",
+     "error"
+    ],
+    [
+     3,
+     "steps_change",
+     "error"
+    ],
+    [
+     4,
+     "probe_offset",
+     "error"
+    ],
+    [
+     5,
+     "bed_over_limit",
+     "error"
+    ],
+    [
+     6,
+     "eeprom_write",
+     "error"
+    ]
+   ]
+  },
+  {
+   "text": "M104 T0S999\nM109T0S999*12\nN12M104S999\nM104 S1e3",
+   "section": "start",
+   "trust": "untrusted",
+   "limits": {
+    "nozzleMaxC": 300,
+    "bedMaxC": 110,
+    "chamberMaxC": 60
+   },
+   "expect": [
+    [
+     1,
+     "nozzle_over_limit",
+     "error"
+    ],
+    [
+     2,
+     "nozzle_over_limit",
+     "error"
+    ],
+    [
+     3,
+     "nozzle_over_limit",
+     "error"
+    ],
+    [
+     4,
+     "nozzle_over_limit",
+     "error"
+    ]
+   ]
+  },
+  {
+   "text": "M140S60\nM104T0S200\nG28XY\nM190S60\nM109S200\nM106S255\nG1X10Y20.5F3000\nG92E0\nM84E",
+   "section": "start",
+   "trust": "untrusted",
+   "limits": {
+    "nozzleMaxC": 300,
+    "bedMaxC": 110,
+    "chamberMaxC": 60
+   },
+   "expect": []
+  },
+  {
+   "text": "M104S0\nM140S0\nM84XYE",
+   "section": "end",
+   "trust": "untrusted",
+   "limits": {
+    "nozzleMaxC": 300,
+    "bedMaxC": 110,
+    "chamberMaxC": 60
+   },
+   "expect": []
+  },
+  {
+   "text": "G92X0Y0\nG91",
+   "section": "layerChange",
+   "trust": "trusted",
+   "limits": {
+    "nozzleMaxC": 300,
+    "bedMaxC": 110,
+    "chamberMaxC": 60
+   },
+   "expect": [
+    [
+     1,
+     "position_override",
+     "error"
+    ],
+    [
+     2,
+     "leaves_relative_xyz",
+     "error"
+    ]
+   ]
   }
  ]
 }

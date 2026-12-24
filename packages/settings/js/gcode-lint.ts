@@ -120,6 +120,21 @@ interface Words {
   params: [string, string][]
 }
 
+/** A G or M code with its first parameter right behind it, `M104S999`, which Marlin and Klipper read as `M104 S999`. */
+const GLUED_CODE = /^([GM]\d+(?:\.\d+)?)([A-Z].*)$/i
+
+/** Parameters written without spaces, `T0S999`: each a letter with its number, a value nobody knows yet, or nothing. */
+const GLUED_PARAMS = /^(?:[A-Z](?:[-+]?(?:\d+\.?\d*|\.\d+)|\u0000)?)+$/i
+
+/** The parameters of one word of a G or M code. */
+function codeParams(word: string): [string, string][] {
+  // A trailing "*57" is a line checksum.
+  const w = word.split('*')[0] ?? ''
+  if (GLUED_PARAMS.test(w) && plainNumber(w.slice(1)) === undefined) return (w.match(/[A-Z][^A-Z]*/gi) ?? []).map((p) => [p.charAt(0).toUpperCase(), p.slice(1)])
+  const k = String.fromCodePoint(word.codePointAt(0)!)
+  return [[k.toUpperCase(), w.slice(k.length)]]
+}
+
 function parseLine(raw: string): Words | undefined {
   const code = (raw.split(';')[0] ?? '').trim()
   if (!code) return undefined
@@ -127,14 +142,19 @@ function parseLine(raw: string): Words | undefined {
   let first = it.shift()
   if (first === undefined) return undefined
   let cmd = first.toUpperCase()
-  // "N123 G1 ..." line numbers and "*57" checksums.
+  // "N123 G1 ..." or "N123G1 ..." line numbers and "*57" checksums.
   if (cmd.length > 1 && cmd.startsWith('N') && /^\d+$/.test(cmd.slice(1))) {
     first = it.shift()
     if (first === undefined) return undefined
     cmd = first.toUpperCase()
-  }
+  } else cmd = cmd.replace(/^N\d+(?=[GM]\d)/, '')
   const star = cmd.indexOf('*')
   if (star >= 0) cmd = cmd.slice(0, star)
+  const glued = GLUED_CODE.exec(cmd)
+  if (glued) {
+    cmd = glued[1]!
+    it.unshift(glued[2]!)
+  }
   const params: [string, string][] = []
   for (const w of it) {
     const eq = w.indexOf('=')
@@ -142,9 +162,7 @@ function parseLine(raw: string): Words | undefined {
       params.push([w.slice(0, eq).toUpperCase(), w.slice(eq + 1)])
       continue
     }
-    const k = String.fromCodePoint(w.codePointAt(0)!)
-    // A trailing "*57" is a line checksum.
-    params.push([k.toUpperCase(), (w.slice(k.length).split('*')[0] ?? '')])
+    params.push(...codeParams(w))
   }
   return { cmd, params }
 }
@@ -152,10 +170,13 @@ function parseLine(raw: string): Words | undefined {
 const param = (w: Words, key: string): string | undefined => w.params.find(([k]) => k === key)?.[1]
 const has = (w: Words, key: string): boolean => w.params.some(([k]) => k === key)
 
-/** Rust's `str::parse::<f64>` on a trimmed value: plain decimal numbers, `inf` and `nan` only. */
 function number(w: Words, key: string): number | undefined {
   const v = param(w, key)?.trim()
-  if (v === undefined || v.includes(UNKNOWN)) return undefined
+  return v === undefined || v.includes(UNKNOWN) ? undefined : plainNumber(v)
+}
+
+/** Rust's `str::parse::<f64>`: plain decimal numbers, `inf` and `nan` only. */
+function plainNumber(v: string): number | undefined {
   if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(v)) return Number(v)
   if (/^[+-]?(inf|infinity)$/i.test(v)) return v.startsWith('-') ? -Infinity : Infinity
   if (/^[+-]?nan$/i.test(v)) return NaN

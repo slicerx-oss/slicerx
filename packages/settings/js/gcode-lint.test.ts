@@ -29,4 +29,11 @@ describe('the G-code linter', () => {
     expect(t('M500 ; [save]')).toEqual(['eeprom_write'])
     expect(t('M104 S999 ; {x}', 'start', 'trusted')).toEqual(['nozzle_over_limit'])
   })
+
+  it('reads template commands written without spaces', () => {
+    const t = (text: string) => lintGcode(text, 'start', 'untrusted', {}, { template: true }).map((f) => f.code)
+    expect(t('M104S[nozzle_temperature_initial_layer]\nM109S{nozzle_temperature[0]}\nM109 T0S{nozzle_temperature[0]}\nM190D[bed_temperature_initial_layer_single]')).toEqual([])
+    expect(t('{if true}M302P1{endif}')).toEqual(['cold_extrusion'])
+    expect(t('M104T[initial_extruder]S999')).toEqual(['nozzle_over_limit'])
+  })
 })
