@@ -719,6 +719,65 @@ async fn an_agent_raises_a_cancel_card_that_a_person_answers() {
 }
 
 #[tokio::test]
+async fn a_phone_that_watches_a_bambuddy_printer_hears_that_bambuddy_was_removed() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = setup().await;
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = server.accept().await {
+            let mut buf = vec![0_u8; 8192];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let body = if buf[..n].starts_with(b"GET /api/v1/printers ") {
+                r#"[{"id":12,"name":"Shed P1S"}]"#
+            } else {
+                r#"{"connected":true,"state":"IDLE"}"#
+            };
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close";
+            let resp = format!("{head}\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+            let _ = sock.write_all(resp.as_bytes()).await;
+        }
+    });
+    for (id, method, params) in [
+        (11, "secrets.set", json!({ "name": "bb", "value": "bb-key-1" })),
+        (
+            12,
+            "services.configure",
+            json!({ "pluginId": "bambuddy", "baseUrl": url, "secretRef": "bb" }),
+        ),
+        (
+            13,
+            "printers.add",
+            json!({ "config": { "id": "bb-12", "name": "Shed P1S", "plugin": "bambuddy", "host": "", "serial": "12", "pollMs": 50 } }),
+        ),
+    ] {
+        let r = call(&mut s.app, id, method, params).await;
+        assert!(r["error"].is_null(), "{r}");
+    }
+    let key: [u8; 32] = rand_bytes();
+    put(&mut s.app, &key, "phone", 32).await;
+    let mut phone = Device::open(&s.relay, &key).await.expect("a session");
+    let w = phone
+        .call("printers.watch", json!({ "printerId": "bb-12" }))
+        .await;
+    assert!(w["r"]["watchId"].is_string(), "{w}");
+    phone
+        .event("printer", |d| d["event"]["status"]["state"] == "idle")
+        .await;
+    let r = call(
+        &mut s.app,
+        14,
+        "services.remove",
+        json!({ "pluginId": "bambuddy" }),
+    )
+    .await;
+    assert_eq!(r["result"]["removed"], true, "{r}");
+    phone
+        .event("printer", |d| d["event"]["status"]["state"] == "offline")
+        .await;
+}
+
+#[tokio::test]
 async fn an_agent_key_from_clients_create_works_over_the_relay_until_revoked() {
     let mut s = setup().await;
     let r = call(

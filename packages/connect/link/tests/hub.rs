@@ -1119,6 +1119,51 @@ async fn a_bambuddy_printer_takes_its_server_from_connected_apps() {
 }
 
 #[tokio::test]
+async fn a_bambuddy_printer_follows_a_new_address_and_a_removal() {
+    let link = hub(None).await;
+    let mut ws = paired(&link).await;
+    let configure = |port: u16, key: &str| json!({ "pluginId": "bambuddy", "baseUrl": format!("http://127.0.0.1:{port}"), "secretRef": key });
+    for (id, key) in [(2, "bb-key-1"), (3, "bb-key-2")] {
+        let r = call(&mut ws, id, "secrets.set", json!({ "name": key, "value": key })).await;
+        assert!(r["error"].is_null(), "{r}");
+    }
+    let (first, _) = fake_bambuddy().await;
+    let r = call(&mut ws, 4, "services.configure", configure(first, "bb-key-1")).await;
+    assert!(r["error"].is_null(), "{r}");
+    let cfg = json!({ "id": "bb-12", "name": "Shed P1S", "plugin": "bambuddy", "host": "", "serial": "12", "pollMs": 50 });
+    let r = call(&mut ws, 5, "printers.add", json!({ "config": cfg })).await;
+    assert_eq!(r["result"]["id"], "bb-12", "{r}");
+    let r = call(&mut ws, 6, "status", json!({ "printerId": "bb-12" })).await;
+    assert_eq!(r["result"]["state"], "idle", "{r}");
+    let r = call(&mut ws, 7, "subscribe", json!({ "printerId": "bb-12" })).await;
+    assert!(r["error"].is_null(), "{r}");
+
+    // BamBuddy moved: the next call goes to the new server with the new key, and so do the readings
+    // of a client that already watches the printer.
+    let (second, seen) = fake_bambuddy().await;
+    let r = call(&mut ws, 8, "services.configure", configure(second, "bb-key-2")).await;
+    assert!(r["error"].is_null(), "{r}");
+    let r = call(&mut ws, 9, "status", json!({ "printerId": "bb-12" })).await;
+    assert_eq!(r["result"]["state"], "idle", "{r}");
+    let asked = seen.lock().unwrap().clone();
+    assert!(
+        !asked.is_empty() && asked.iter().all(|l| l.ends_with("key=bb-key-2")),
+        "{asked:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    let polled = seen.lock().unwrap().len();
+    assert!(polled > asked.len() + 5, "the subscription moved too: {polled}");
+
+    // BamBuddy removed: the printer has no server, and the client that watches it hears so.
+    let r = call(&mut ws, 10, "services.remove", json!({ "pluginId": "bambuddy" })).await;
+    assert_eq!(r["result"]["removed"], true, "{r}");
+    wait_event(&mut ws, "printer", |d| d["status"]["state"] == "offline").await;
+    let r = call(&mut ws, 11, "status", json!({ "printerId": "bb-12" })).await;
+    assert_ne!(r["result"]["state"], "idle", "{r}");
+    assert!(r.to_string().contains("Connected apps"), "{r}");
+}
+
+#[tokio::test]
 async fn printers_fleets_queue_approvals_and_clients_survive_a_restart() {
     let dir = temp_dir("restart");
     let mocks = common::Mocks::start("moonraker", &[]).await;

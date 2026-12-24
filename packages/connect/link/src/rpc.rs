@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sx_connect::services::{HomeAssistantPlugin, SpoolmanPlugin};
 use sx_connect::{
     ApprovalGate, ApprovalToken, Error as ConnectError, JobFile, JobKind, PrinterConfig, PrinterConnector,
-    PrinterSession, PrinterStatus, SecretStore, ServicePlugin,
+    PrinterEvent, PrinterSession, PrinterStatus, SecretStore, ServicePlugin,
 };
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, broadcast, mpsc};
@@ -41,6 +41,9 @@ const MAX_PAIR_ATTEMPTS: u32 = 5;
 const GLOBAL_FAILURES: u32 = 10;
 const LOCKOUT: Duration = Duration::from_secs(60);
 
+/// How often a watched printer whose connected app does not answer is tried again.
+const APP_RETRY: Duration = Duration::from_secs(5);
+
 /// Agents the agent code may remember at once.
 const MAX_REMEMBERED_AGENTS: usize = 32;
 
@@ -63,6 +66,8 @@ pub(crate) struct Bridge {
     /// One camera connection per printer, shared by every reader (`feeds.rs`).
     pub(crate) feeds: Arc<crate::feeds::Feeds>,
     pub(crate) services: Mutex<HashMap<String, ServiceConfig>>,
+    /// Counts changes to the connected apps printers are reached through (`app_changed`).
+    apps_changed: tokio::sync::watch::Sender<u64>,
     pub(crate) fleets: Mutex<Fleets>,
     pub(crate) broker: Option<Arc<sx_permit::ApprovalBroker>>,
     pub(crate) inbox: Option<Arc<Inbox>>,
@@ -185,6 +190,7 @@ impl Bridge {
             connecting: Mutex::new(HashMap::new()),
             feeds: Arc::default(),
             services: Mutex::new(services),
+            apps_changed: tokio::sync::watch::Sender::new(0),
             fleets: Mutex::new(loaded.fleets),
             broker,
             inbox,
@@ -1215,30 +1221,14 @@ async fn dispatch(
         }
         "subscribe" => {
             let id = str_arg(&p, "printerId")?;
-            let s = session(b, &id).await?;
+            let mut events = Box::pin(printer_events(b, &id).await?);
             let sub = conn.next_sub;
             conn.next_sub += 1;
             let tx = tx.clone();
-            let mut events = s.events();
-            let keeps_heat = s.pause_heater_timeout().is_none();
-            let printer = id.clone();
-            let bridge = b.clone();
-            let sess = s.clone();
-            let serial = announced_serial(b, &id).await;
             let h = tokio::spawn(async move {
-                while let Some(e) = events.next().await {
-                    let mut data = to_value(&e);
-                    // Status events carry the print watch state too, so the app's watch dot is live.
-                    if let Some(st) = data.get_mut("status").and_then(Value::as_object_mut) {
-                        note_model(sess.as_ref(), st);
-                        note_own_name(&bridge, serial.as_deref(), st);
-                        st.insert(
-                            "watch".into(),
-                            json!(bridge.hub.watch_state(&printer, crate::hub::now_ms())),
-                        );
-                        crate::watch::note_paused_heat(&bridge, &printer, keeps_heat, st);
-                    }
-                    let body = json!({ "event": "printer", "subscription": sub, "printerId": printer, "data": data });
+                while let Some(data) = events.next().await {
+                    let body =
+                        json!({ "event": "printer", "subscription": sub, "printerId": id, "data": data });
                     if tx.send(Message::text(body.to_string())).is_err() {
                         break;
                     }
@@ -1327,12 +1317,13 @@ async fn dispatch(
                 return Err(hub_rpc::experimental_refusal(&plugin));
             }
             b.services.lock().await.insert(
-                plugin,
+                plugin.clone(),
                 ServiceConfig {
                     base_url,
                     secret_ref: p.get("secretRef").and_then(Value::as_str).map(str::to_owned),
                 },
             );
+            app_changed(b, &plugin).await;
             hub_rpc::save(b).await;
             Ok(json!({ "ok": true }))
         }
@@ -1364,6 +1355,7 @@ async fn dispatch(
             let plugin = str_arg(&p, "pluginId")?;
             let removed = b.services.lock().await.remove(&plugin).is_some();
             if removed {
+                app_changed(b, &plugin).await;
                 hub_rpc::save(b).await;
             }
             Ok(json!({ "removed": removed }))
@@ -1532,6 +1524,39 @@ pub(crate) async fn through_app(b: &Bridge, mut config: PrinterConfig) -> Rpc<Pr
     Ok(config)
 }
 
+/// A connected app was set up again or removed: the sessions of the printers reached through it hold
+/// its old address and key, so they close and the next use opens new ones.
+async fn app_changed(b: &Bridge, app: &str) {
+    let ids: Vec<String> = b
+        .printers
+        .lock()
+        .await
+        .iter()
+        .filter(|(_, r)| sx_connect::connected_app(&r.config.plugin) == Some(app))
+        .map(|(id, _)| id.clone())
+        .collect();
+    // Before the sessions go, so one being opened with the old address is not kept (`session`).
+    b.apps_changed.send_modify(|n| *n += 1);
+    let mut sessions = b.sessions.lock().await;
+    for id in ids {
+        sessions.remove(&id);
+    }
+}
+
+/// Returns when a connected app changed, or after `APP_RETRY` while a printer's app does not answer.
+async fn app_moved(apps: &mut tokio::sync::watch::Receiver<u64>, lost: bool) {
+    let changed = async {
+        if apps.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    if lost {
+        let _ = tokio::time::timeout(APP_RETRY, changed).await;
+    } else {
+        changed.await;
+    }
+}
+
 /// The host part of an http(s) URL, without userinfo or port. `None` when userinfo is present.
 fn url_host(url: &str) -> Option<String> {
     let rest = url.split_once("://")?.1;
@@ -1696,29 +1721,87 @@ async fn ask_own_name(b: &Arc<Bridge>, id: &str) {
     });
 }
 
-/// Events of one printer, with the print watch state on status events.
+/// One printer's events. A printer reached through a connected app follows that app to a new address
+/// or key, and reads offline while the app is gone or does not answer.
+struct Followed {
+    bridge: Arc<Bridge>,
+    printer: String,
+    apps: tokio::sync::watch::Receiver<u64>,
+    through_app: bool,
+    sess: Arc<dyn PrinterSession>,
+    events: futures::stream::BoxStream<'static, PrinterEvent>,
+    /// The connected app has no server that answers: tried again until it has one.
+    lost: bool,
+}
+
+impl Followed {
+    async fn next(&mut self) -> Option<PrinterEvent> {
+        loop {
+            tokio::select! {
+                e = self.events.next() => return e,
+                () = app_moved(&mut self.apps, self.lost), if self.through_app => {}
+            }
+            match session(&self.bridge, &self.printer).await {
+                Ok(s) => {
+                    self.lost = false;
+                    self.events = s.events();
+                    self.sess = s;
+                }
+                Err(_) if self.lost => {}
+                Err(e) => {
+                    self.lost = true;
+                    self.events = futures::stream::pending().boxed();
+                    let mut status = PrinterStatus::offline(&self.printer);
+                    status.message = Some(e.message);
+                    return Some(PrinterEvent::Status { status });
+                }
+            }
+        }
+    }
+}
+
+/// Events of one printer, with the print watch state on status events, for the app's subscriptions
+/// and a phone's.
 pub(crate) async fn printer_events(
     b: &Arc<Bridge>,
     id: &str,
 ) -> Rpc<impl futures::Stream<Item = Value> + Send + 'static + use<>> {
+    let apps = b.apps_changed.subscribe();
     let s = session(b, id).await?;
-    let bridge = b.clone();
-    let printer = id.to_owned();
     let keeps_heat = s.pause_heater_timeout().is_none();
-    let sess = s.clone();
     let serial = announced_serial(b, id).await;
-    Ok(s.events().map(move |e| {
-        let mut data = to_value(&e);
-        if let Some(st) = data.get_mut("status").and_then(Value::as_object_mut) {
-            note_model(sess.as_ref(), st);
-            note_own_name(&bridge, serial.as_deref(), st);
-            st.insert(
-                "watch".into(),
-                json!(bridge.hub.watch_state(&printer, crate::hub::now_ms())),
-            );
-            crate::watch::note_paused_heat(&bridge, &printer, keeps_heat, st);
+    let through_app = {
+        let printers = b.printers.lock().await;
+        printers
+            .get(id)
+            .is_some_and(|r| sx_connect::connected_app(&r.config.plugin).is_some())
+    };
+    let followed = Followed {
+        bridge: b.clone(),
+        printer: id.to_owned(),
+        apps,
+        through_app,
+        events: s.events(),
+        sess: s,
+        lost: false,
+    };
+    Ok(futures::stream::unfold(followed, move |mut f| {
+        let serial = serial.clone();
+        async move {
+            let e = f.next().await?;
+            let mut data = to_value(&e);
+            // Status events carry the print watch state too, so the app's watch dot is live.
+            if let Some(st) = data.get_mut("status").and_then(Value::as_object_mut) {
+                note_model(f.sess.as_ref(), st);
+                note_own_name(&f.bridge, serial.as_deref(), st);
+                st.insert(
+                    "watch".into(),
+                    json!(f.bridge.hub.watch_state(&f.printer, crate::hub::now_ms())),
+                );
+                crate::watch::note_paused_heat(&f.bridge, &f.printer, keeps_heat, st);
+            }
+            Some((data, f))
         }
-        data
     }))
 }
 
@@ -2260,6 +2343,7 @@ pub(crate) async fn session(b: &Arc<Bridge>, id: &str) -> Rpc<Arc<dyn PrinterSes
         .get(id)
         .map(|r| r.config.clone())
         .ok_or_else(|| RpcError::new("not_found", format!("no printer {id}")))?;
+    let apps = *b.apps_changed.borrow();
     let config = through_app(b, config).await?;
     let connector = b
         .connectors
@@ -2296,7 +2380,10 @@ pub(crate) async fn session(b: &Arc<Bridge>, id: &str) -> Rpc<Arc<dyn PrinterSes
     match connector.connect(&config, b.secrets.as_ref()).await {
         Ok(s) => {
             let s: Arc<dyn PrinterSession> = Arc::from(s);
-            b.sessions.lock().await.insert(id.to_owned(), s.clone());
+            let mut sessions = b.sessions.lock().await;
+            if sx_connect::connected_app(&config.plugin).is_none() || *b.apps_changed.borrow() == apps {
+                sessions.insert(id.to_owned(), s.clone());
+            }
             *last = None;
             Ok(s)
         }
