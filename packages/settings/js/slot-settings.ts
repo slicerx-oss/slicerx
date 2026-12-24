@@ -7,6 +7,7 @@ import type { SettingValue } from '@slicerx/contracts/settings'
 import { extruderCount, flushInputs, flushValues, printerMinFlush, variantIndex } from './flush'
 import { ownMultiplier, pairKey, type FlushSettings } from './flush-defaults'
 import { settingDef } from './schema'
+import { normalizeColor } from './slot-colors'
 
 /** The flush volumes a project was saved with, and the filaments they were worked out for. */
 export interface ProjectFlush {
@@ -33,7 +34,7 @@ export function projectFlushFrom(settings: Record<string, unknown>): ProjectFlus
   const values = (Array.isArray(raw) ? raw : [raw]).map(Number)
   const ok = values.length > 0 && values.every((v) => Number.isFinite(v) && v > 0)
   const multiplier: SettingValue = !ok ? 1 : Array.isArray(raw) ? (values as unknown as SettingValue) : values[0]!
-  return { slots: colors.map((c, i) => ({ color: c.toLowerCase(), type: types[i] ?? '' })), n, matrix, multiplier }
+  return { slots: colors.map((c, i) => ({ color: normalizeColor(c, c.toLowerCase()), type: types[i] ?? '' })), n, matrix, multiplier }
 }
 
 /**

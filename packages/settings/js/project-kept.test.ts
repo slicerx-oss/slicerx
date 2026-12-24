@@ -6,7 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import { projectBedType, sliceBedType } from './bed-type'
 import { matchProjectPrinter, projectPrinterChanges, projectSettingChanges } from './project-open'
-import { projectSlotVendors, projectTowerFrom, slotSettings, towerMm } from './slot-settings'
+import { keptFlush, projectFlushFrom, projectSlotVendors, projectTowerFrom, slotSettings, towerMm } from './slot-settings'
+import { normalizeColor } from './slot-colors'
 import { FLUSH_DEFAULTS } from './flush-defaults'
 
 describe("a project's plate type", () => {
@@ -93,5 +94,30 @@ describe("a project's filament makers", () => {
   it('slice as the slot brands give them, (Undefined) for a slot without one', () => {
     const keys = slotSettings({ cfg: {}, list: [{ color: '#ffffff', type: 'PLA', brand: 'Bambu Lab' }, { color: '#ff0000', type: 'PLA', brand: '' }], flush: FLUSH_DEFAULTS, nozzleVolume: 0, projectFlush: null, tower: { auto: true, x: 0, y: 0 }, origin: [0, 0] })
     expect(keys['filament_vendor']).toEqual(['Bambu Lab', '(Undefined)'])
+  })
+})
+
+describe("a project's flush volumes", () => {
+  const list = [{ color: '#ffffff', type: 'PLA', brand: '' }, { color: '#000000', type: 'PLA', brand: '' }]
+  const file = { filament_colour: ['#FFFFFF', '#000000'], filament_type: ['PLA', 'PLA'], flush_volumes_matrix: ['0', '300', '310', '0'], flush_multiplier: '1.2' }
+  const keys = (flush: typeof FLUSH_DEFAULTS, settings: Record<string, unknown> = file, cfg = {}) =>
+    slotSettings({ cfg, list, flush, nozzleVolume: 0, projectFlush: projectFlushFrom(settings), tower: { auto: true, x: 0, y: 0 }, origin: [0, 0] })
+
+  it('give way to a volume and a multiplier set by hand, and stay for the rest', () => {
+    expect(keys(FLUSH_DEFAULTS)).toMatchObject({ flush_volumes_matrix: [0, 300, 310, 0], flush_multiplier: 1.2 })
+    expect(keys({ multiplier: 1, manual: { '2>1': 600 } })).toMatchObject({ flush_volumes_matrix: [0, 300, 600, 0], flush_multiplier: 1.2 })
+    expect(keys({ multiplier: 1.5, manual: {} })).toMatchObject({ flush_volumes_matrix: [0, 300, 310, 0], flush_multiplier: 1.5 })
+  })
+
+  it('take a volume set by hand on each nozzle', () => {
+    const two = { ...file, flush_volumes_matrix: ['0', '300', '310', '0', '0', '400', '410', '0'], flush_multiplier: ['1.2', '0.8'] }
+    expect(keys({ multiplier: 1, manual: { '2>1': 600 } }, two, { nozzle_diameter: [0.4, 0.4] })).toMatchObject({ flush_volumes_matrix: [0, 300, 600, 0, 0, 400, 600, 0], flush_multiplier: [1.2, 0.8] })
+  })
+
+  it('stay when the file writes its colors with an alpha byte', () => {
+    const f = projectFlushFrom({ ...file, filament_colour: ['#FFFFFFFF', '#000000FF'] })!
+    const slots = ['#FFFFFFFF', '#000000FF'].map((c) => ({ color: normalizeColor(c, ''), type: 'PLA' }))
+    expect(keptFlush(f, slots, 1)).toEqual([0, 300, 310, 0])
+    expect(keptFlush(f, [{ color: '#fffffe', type: 'PLA' }, slots[1]!], 1)).toBeNull()
   })
 })
