@@ -5,6 +5,7 @@
 // so the plate can be uploaded when it is sliced. `cloudRoutedSlicer` puts it
 // in front of the app's slicer, so every model the app loads is kept.
 import {
+  type ChamberCooling,
   type Collision,
   type CollisionFix,
   type CollisionPlate,
@@ -116,6 +117,11 @@ function toResult(job: CloudJob): SliceResult {
   }
 }
 
+/** The chamber cooling with `filaments` left out when the service sent none. */
+function chamberOf({ filaments, ...c }: NonNullable<Report['chamberCooling']>): ChamberCooling {
+  return { ...c, ...(filaments ? { filaments } : {}) }
+}
+
 /** One report of the service as the app's slice result, under `id`. */
 function reportResult(id: string, r: Report): SliceResult {
   const stageMicros: Partial<Record<SliceStage, number>> = {}
@@ -135,6 +141,10 @@ function reportResult(id: string, r: Report): SliceResult {
     stageMicros,
     wallMs: r.wallMs,
     warnings,
+    ...(r.gcodeFormat ? { gcodeFormat: r.gcodeFormat } : {}),
+    ...(r.fileName ? { fileName: r.fileName } : {}),
+    ...(r.filamentMap ? { filamentMap: r.filamentMap } : {}),
+    ...(r.chamberCooling ? { chamberCooling: chamberOf(r.chamberCooling) } : {}),
     // The collision check's findings go through as the engine wrote them, so the app shows them as for a local slice.
     ...(r.collisions?.length ? { collisions: r.collisions as unknown as Collision[] } : {}),
     ...(r.collisionFixes?.length ? { collisionFixes: r.collisionFixes as unknown as CollisionFix[] } : {}),
@@ -355,7 +365,7 @@ export function createCloudSlicer(opts: CloudSlicerOptions): SlicerHost {
       const data = await gcodeOf(sliceId)
       const name = found.plate === undefined ? found.job.name : `${found.job.name} plate ${found.plate}`
       return {
-        fileName: `${name.replace(/[^A-Za-z0-9 ._-]/g, '_')}.gcode`,
+        fileName: `${name.replace(/[^A-Za-z0-9 ._-]/g, '_')}.${report.gcodeFormat ?? 'gcode'}`,
         bytes: data.length,
         sha256: report.gcodeSha256,
         blob: new Blob([data.slice().buffer], { type: 'text/x-gcode' }),

@@ -41,6 +41,14 @@ const reportFields = {
     })
     .optional(),
   primeTower: z.looseObject({}).optional(),
+  /** The G-code's format and file name, the nozzle of each filament and the chamber cooling; one that is not well formed reads as absent. */
+  gcodeFormat: z.literal('bgcode').optional().catch(undefined),
+  fileName: z.string().min(1).optional().catch(undefined),
+  filamentMap: z.object({ extruders: z.array(z.number()), nozzles: z.array(z.number()), auto: z.boolean() }).optional().catch(undefined),
+  chamberCooling: z
+    .object({ mode: z.number().int(), source: z.enum(['override', 'project', 'preset', 'config', 'derived']), filaments: z.array(z.string()).optional(), text: z.string() })
+    .optional()
+    .catch(undefined),
   /** The filament slots each object's features printed with; a report that is not well formed reads as none. */
   featureFilaments: z
     .array(z.looseObject({ object: z.string(), name: z.string(), engineObject: z.string().optional(), features: z.record(z.string(), z.array(z.number().int().positive())), nozzleMm: z.number().positive().optional() }))

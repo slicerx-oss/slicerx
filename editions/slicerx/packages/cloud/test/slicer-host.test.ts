@@ -121,6 +121,26 @@ describe('cloud slicing through the app slicer', () => {
     expect(Object.keys(clean).filter((k) => /^collision|^primeTower/.test(k))).toEqual([])
   })
 
+  it("keeps the engine's file name and binary G-code format, the filament map and the chamber cooling", async () => {
+    const { svc, slicer } = setup()
+    const body = await slicer.loadParts('Body', [part('Body')])
+    const req = { plate: plate([{ id: 'a', name: 'Body', mesh: body.id, transform: T }]), config: {} as never }
+    const told = {
+      gcodeFormat: 'bgcode',
+      fileName: 'Body_0.2mm.bgcode',
+      filamentMap: { extruders: [1, 2], nozzles: [0, 1], auto: true },
+      chamberCooling: { mode: 1, source: 'derived', filaments: ['PLA'], text: 'Weak cooling for PLA.' },
+    }
+    svc.extra = () => told
+    const r = await slicer.slice(req)
+    expect(r).toMatchObject(told)
+    expect((await slicer.exportGcode(r.id, { kind: 'blob' })).fileName).toBe('Cloud slice.bgcode')
+    // A field that is not well formed reads as absent, and the slice still lands.
+    svc.extra = () => ({ gcodeFormat: 'zip', fileName: 7, filamentMap: { extruders: 'x' }, chamberCooling: { mode: 'x' } })
+    const bad = await slicer.slice(req)
+    for (const k of Object.keys(told)) expect(bad).not.toHaveProperty(k)
+  })
+
   it('keeps the filaments each feature printed with, and reads a report that is not well formed as none', async () => {
     const { svc, slicer } = setup()
     const body = await slicer.loadParts('Body', [part('Body')])
