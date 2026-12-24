@@ -304,16 +304,19 @@ pub fn encode(ascii: &str, cfg: &PrintConfig) -> Vec<u8> {
         .filter_map(|(k, _)| value_of(cfg, k).map(|v| (k.clone(), v.replace('\n', "\\n"))))
         .collect();
     out.extend(metadata_block(SLICER_METADATA, &slicer));
-    // G-code blocks split on line ends.
-    let mut rest = code.as_str();
+    // G-code blocks split on line ends, found in the bytes: the limit may fall inside a character.
+    let mut rest = code.as_bytes();
     while !rest.is_empty() {
         let mut cut = rest.len().min(GCODE_BLOCK_BYTES);
         if cut < rest.len() {
-            cut = rest.get(..cut).and_then(|s| s.rfind('\n')).map_or(cut, |p| p + 1);
+            cut = rest
+                .get(..cut)
+                .and_then(|s| s.iter().rposition(|&b| b == b'\n'))
+                .map_or(cut, |p| p + 1);
         }
         let (chunk, tail) = rest.split_at(cut);
         rest = tail;
-        let packed = meatpack_encode(chunk.as_bytes());
+        let packed = meatpack_encode(chunk);
         let stored = heatshrink_encode(&packed, 12, 4);
         let mut params = Vec::with_capacity(2);
         params.extend_from_slice(&ENCODING_MEATPACK.to_le_bytes());
@@ -503,5 +506,24 @@ mod tests {
             text.lines()
                 .all(|l| l.trim_end() == "G1 X10.123 Y20.456 E0.01234")
         );
+    }
+
+    #[test]
+    fn a_block_limit_inside_a_character_still_cuts_at_the_line_end() {
+        // "é" takes the bytes 65534 and 65535, on either side of the limit.
+        let mut ascii = "G1 X1 Y2\n".repeat(7280);
+        ascii.push_str(&"M117 ".repeat(3)[..GCODE_BLOCK_BYTES - 1 - ascii.len()]);
+        ascii.push_str("é\nG1 X3 Y4\n");
+        assert!(!ascii.is_char_boundary(GCODE_BLOCK_BYTES));
+        let bl = blocks(&encode(&ascii, &PrintConfig::default()));
+        let gcode: Vec<Vec<u8>> = bl
+            .iter()
+            .filter(|b| b.0 == GCODE)
+            .map(|b| meatpack_decode(&b.3))
+            .collect();
+        assert_eq!(gcode.len(), 2);
+        assert!(gcode[1].starts_with(b"M117 "));
+        let text = String::from_utf8(gcode.concat()).unwrap();
+        assert!(text.lines().map(str::trim_end).eq(ascii.lines()));
     }
 }
