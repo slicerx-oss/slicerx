@@ -144,6 +144,29 @@ describe('the update flow', () => {
     expect(getUpdateState()).toMatchObject({ phase: { kind: 'idle' }, open: false })
   })
 
+  it('answers the person who asks while a silent check is still waiting for the feed', async () => {
+    for (const [answer, phase] of [
+      [() => null, { kind: 'current' }],
+      [() => Promise.reject(new Error('The feed did not answer')), { kind: 'error', step: 'check', message: 'The feed did not answer' }],
+    ] as const) {
+      resetUpdates()
+      let feed = () => undefined as void
+      const waiting = new Promise<void>((r) => (feed = r))
+      const calls = fakeHost({ check: async () => (calls.check++, await waiting, answer()) })
+      const silent = checkForUpdates()
+      await checkForUpdates({ manual: true })
+      expect(getUpdateState()).toMatchObject({ phase: { kind: 'checking' }, open: true })
+      feed()
+      await silent
+      expect(getUpdateState()).toMatchObject({ phase, open: true })
+      expect(calls.check).toBe(1)
+    }
+    // the next silent check is silent again
+    laterUpdate()
+    await checkForUpdates()
+    expect(getUpdateState()).toMatchObject({ phase: { kind: 'idle' }, open: false })
+  })
+
   it('waits for a print send to finish before it asks, and holds the restart while one runs', async () => {
     const calls = fakeHost()
     const release = holdUpdates()

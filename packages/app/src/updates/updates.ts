@@ -94,6 +94,8 @@ const listeners = new Set<() => void>()
 let busyCheck: () => boolean = () => false
 let quietCheck: () => boolean = () => false
 let lastCheck = 0
+// whether the person asked for the check in flight, at its start or while it ran
+let asked = false
 let dismissedAt = 0
 let timers: ReturnType<typeof setTimeout>[] = []
 
@@ -191,24 +193,27 @@ export async function checkForUpdates(opts: { manual?: boolean } = {}): Promise<
   const k = state.phase.kind
   // a download in flight or one waiting for the restart is already the answer
   if (k === 'downloading' || k === 'ready' || k === 'installing' || k === 'checking') {
-    if (manual) put({ open: true })
-    else maybeOpen()
+    if (manual) {
+      if (k === 'checking') asked = true
+      put({ open: true })
+    } else maybeOpen()
     return
   }
+  asked = manual
   lastCheck = Date.now()
   put({ phase: { kind: 'checking' }, ...(manual ? { open: true } : {}) })
   let found: FoundUpdate | null
   try {
     found = await host.check()
   } catch (e) {
-    put({ phase: manual ? { kind: 'error', ...failure(e, 'check') } : { kind: 'idle' } })
+    put({ phase: asked ? { kind: 'error', ...failure(e, 'check') } : { kind: 'idle' } })
     return
   }
   if (!found) {
-    put({ phase: manual ? { kind: 'current' } : { kind: 'idle' } })
+    put({ phase: asked ? { kind: 'current' } : { kind: 'idle' } })
     return
   }
-  if (manual) dismissedAt = 0
+  if (asked) dismissedAt = 0
   // a version with a known problem cannot wait for a quiet moment: the sheet opens now, with no Later
   if (found.required) {
     put({ phase: { kind: 'available', update: found }, open: true, startup: true })
