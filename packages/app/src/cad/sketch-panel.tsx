@@ -15,7 +15,7 @@
 // renders no React. React renders on clicks, drags of points and edits only.
 import { frameNow, ownLoops, patternFromFields, patternProblem, type Pattern, type PatternFields, type Projection, type SketchLoop } from '@slicerx/cad-history'
 import { afterLoopChange, afterReverse, curveStates, fitKey, dimMark, dofShort, dofText, dofTone, fromSolver, sketchMarks, toSolver, type DefState, type SketchConstraint, type SketchDim, type SketchGlyph, type Solved, type SolverMap } from './sketch-constraints'
-import { dimensionFor, isDimension, measured, pointAt, pointHit, settle, type DimPick } from './sketch-dimension'
+import { dimensionFor, followedNow, isDimension, measured, pointAt, pointHit, settle, type DimPick } from './sketch-dimension'
 import { evaluate, namesIn } from './values'
 import { fieldsOf, PatternSection } from './pattern-fields'
 import { originFrame, type PickEvent, type SketchEvent, type SketchScene, type SketchTone } from '@slicerx/viewport'
@@ -58,7 +58,7 @@ import { Actions, Card, Choice, close, type ChoiceOption, errorText, Message, No
 import { useDraft, useDraftObject } from './park'
 import { extrudeProblem } from './push'
 import { sizeWords } from './op-preview'
-import { formatLength, fraction, parseLength, type UnitPrefs } from './units'
+import { formatLength, fraction, parseLength, toMmText, type UnitPrefs } from './units'
 import { currentValues } from './value-table'
 import {
   axisOf,
@@ -413,6 +413,9 @@ const DIM_NAMES: Record<Extract<SketchConstraint, { value: number }>['type'], st
 // a dimension's value as the field shows it, in the display unit
 const dimValueText = (c: SketchConstraint, v: number, u: UnitPrefs): string => (c.type === 'angle' ? String(Number(v.toFixed(3))) : formatLength(v, u))
 
+// the text a dimension follows, as it is kept: its bare lengths with the unit they were typed in, so it reads the same in any unit
+const exprText = (angle: boolean, text: string, u: Pick<UnitPrefs, 'length'>): string => (angle ? text : toMmText(text, u, currentValues())).trim()
+
 const samePick = (a: DimPick, b: DimPick): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /** Waits for the solve that is due (and any that replaced it while waiting) to end. */
@@ -525,22 +528,9 @@ function SketchEditor({ plane, onRestart, init }: { plane: Plane; onRestart: () 
   useEffect(() => pills.current?.hide(), [draft.tool])
   // a dimension typed with a name from the value table follows it: the value is read again as the sketch opens
   useEffect(() => {
-    const u = get().units
     const values = currentValues()
-    let changed = false
-    const next = constraints.map((c) => {
-      if (!isDimension(c) || !c.expr || c.driven) return c
-      let v: number
-      try {
-        v = c.type === 'angle' ? evaluate(c.expr, (n) => values[n]) : parseLength(c.expr, u, values)
-      } catch {
-        return c
-      }
-      if (!Number.isFinite(v) || Math.abs(v - c.value) < 1e-9) return c
-      changed = true
-      return { ...c, value: v }
-    })
-    if (changed) setConstraints(next)
+    const next = constraints.map((c) => (isDimension(c) ? followedNow(c, values) : c))
+    if (next.some((c, i) => c !== constraints[i])) setConstraints(next)
     // once, as the sketch opens
   }, [])
   const gridMm = pal.snap ? Number(pal.step) : 0
@@ -910,7 +900,9 @@ function SketchEditor({ plane, onRestart, init }: { plane: Plane; onRestart: () 
     const l = live.current
     const f = l.dimField
     if (!f) return
-    const u = get().units
+    // the text a dimension already follows is in mm; what the person types is in the unit shown
+    const kept = f.index === undefined ? undefined : l.constraints[f.index]
+    const u = kept && isDimension(kept) && kept.expr === f.text.trim() ? { length: 'mm' as const } : get().units
     let v: number
     try {
       v = f.c.type === 'angle' ? evaluate(f.text, (n) => currentValues()[n]) : parseLength(f.text, u, currentValues())
@@ -920,7 +912,7 @@ function SketchEditor({ plane, onRestart, init }: { plane: Plane; onRestart: () 
     if (!Number.isFinite(v) || (f.c.type === 'angle' ? v < 0 || v >= 360 : v <= 0)) return setNote(f.c.type === 'angle' ? 'An angle is from 0 up to 360 degrees.' : 'A dimension is a size more than 0.')
     setNote(null)
     const { driven: _d, expr: _e, ...base } = f.c
-    const expr = namesIn(f.text).length ? f.text.trim() : undefined
+    const expr = namesIn(f.text).length ? exprText(f.c.type === 'angle', f.text, u) : undefined
     const c = { ...base, value: v, ...(expr ? { expr } : {}) } as SketchConstraint
     const k = f.index ?? l.constraints.length
     const list = f.index === undefined ? [...l.constraints, c] : l.constraints.map((x, i) => (i === f.index ? c : x))
@@ -1433,7 +1425,7 @@ function SketchEditor({ plane, onRestart, init }: { plane: Plane; onRestart: () 
         if (text.trim() !== '') {
           value = readBox(v.key, text)
           if (!Number.isFinite(value)) throw new Error('Type a number.')
-          if (namesIn(text).length) expr = text.trim()
+          if (namesIn(text).length) expr = exprText(v.key === 'angle', text, get().units)
         } else if (cleared.includes(i) && v.index >= 0) value = null
         else continue
         const r = await setBox(sk, cons, shape, v.key, value, expr ? { expr } : {})

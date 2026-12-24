@@ -7,12 +7,36 @@
 import { solveSketch } from '../geom/cad'
 import { fromSolver, toSolver, type SketchConstraint, type SketchCurveRef, type SketchPointRef, type Solved } from './sketch-constraints'
 import { arcThrough, dist, segStart, type Entity, type Sketch, type V2 } from './sketch-model'
+import { parseLength, toMmText } from './units'
+import { evaluate } from './values'
 
 /** A constraint with a value: what the dimension tool makes. */
 export type DimConstraint = Extract<SketchConstraint, { value: number }>
 
 /** A pick: a point of the sketch, or a line, arc or circle. */
 export type DimPick = { point: SketchPointRef } | { curve: SketchCurveRef }
+
+/**
+ * A dimension that follows a named value, with the value it gives now. Its text is in mm, whatever unit is shown, as a
+ * step's is (units.ts toMmText). Text kept without its unit, from a sketch made in inches, still gives the size it was
+ * saved with in inches: that size stays, and the text says its unit from then on.
+ */
+export function followedNow(c: DimConstraint, values: Readonly<Record<string, number>>): DimConstraint {
+  if (!c.expr || c.driven) return c
+  const near = (v: number) => Math.abs(v - c.value) < 1e-9
+  const v = c.type === 'angle' ? angleOf(c.expr, values) : parseLength(c.expr, { length: 'mm' }, values)
+  if (!Number.isFinite(v) || near(v)) return c
+  if (c.type !== 'angle' && near(parseLength(c.expr, { length: 'in' }, values))) return { ...c, expr: toMmText(c.expr, { length: 'in' }, values) }
+  return { ...c, value: v }
+}
+
+function angleOf(text: string, values: Readonly<Record<string, number>>): number {
+  try {
+    return evaluate(text, (n) => values[n])
+  } catch {
+    return NaN
+  }
+}
 
 const EPS = 1e-6
 const DEG = 180 / Math.PI
