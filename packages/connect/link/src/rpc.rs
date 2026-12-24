@@ -594,10 +594,7 @@ pub(crate) async fn handle_connection(bridge: Arc<Bridge>, stream: TcpStream) {
                 conn.paired = true;
                 conn.role = role;
                 if let Some((client_id, _, _)) = &by_key {
-                    conn.client = Some(client_id.clone());
-                    let mut live = crate::hub::lock(&bridge.live_clients);
-                    live.retain(|(_, t)| !t.is_closed());
-                    live.push((client_id.clone(), tx.clone()));
+                    tie_to_client(&bridge, &mut conn, &tx, client_id);
                 }
                 let mut out = serde_json::Map::new();
                 out.insert("paired".into(), json!(true));
@@ -615,6 +612,7 @@ pub(crate) async fn handle_connection(bridge: Arc<Bridge>, stream: TcpStream) {
                 if by_code.is_some() && params.get("remember").and_then(Value::as_bool) == Some(true) {
                     let name = params.get("name").and_then(Value::as_str).unwrap_or("client");
                     let (key, client_id) = bridge.hub.remember_client(name, role);
+                    tie_to_client(&bridge, &mut conn, &tx, &client_id);
                     out.insert("clientKey".into(), json!(key));
                     out.insert("clientId".into(), json!(client_id));
                     hub_rpc::save(&bridge).await;
@@ -706,6 +704,14 @@ fn handshake_check(bridge: &Bridge, req: &Request, resp: Response) -> Result<Res
         return Err(reject("origin not allowed"));
     }
     Ok(resp)
+}
+
+/// Notes the remembered client a connection belongs to, so revoking its key closes the connection.
+fn tie_to_client(bridge: &Bridge, conn: &mut Conn, tx: &mpsc::UnboundedSender<Message>, client_id: &str) {
+    conn.client = Some(client_id.to_owned());
+    let mut live = crate::hub::lock(&bridge.live_clients);
+    live.retain(|(_, t)| !t.is_closed());
+    live.push((client_id.to_owned(), tx.clone()));
 }
 
 /// Starts the tasks that forward inbox and phone events to a client that just paired.
@@ -835,7 +841,8 @@ struct Conn {
     next_stream: u32,
     /// Camera bytes queued for this connection's writer and not yet written.
     queued: Arc<AtomicUsize>,
-    /// The remembered client this connection paired as, so a revoked key stops at its next call.
+    /// The remembered client this connection paired as, by its key or by asking to be
+    /// remembered, so a revoked key stops at its next call.
     client: Option<String>,
     /// The partner app's name, when it paired with a partner key (roles.rs).
     partner: Option<String>,

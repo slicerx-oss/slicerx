@@ -2996,6 +2996,23 @@ async fn the_app_creates_an_agent_key_shown_once_and_revoking_it_cuts_the_agent_
     assert_eq!(r["error"]["code"], "unauthorized", "{r}");
 }
 
+#[tokio::test]
+async fn revoking_a_client_closes_the_connection_it_was_remembered_on() {
+    let link = hub(None).await;
+    let mut app = paired(&link).await;
+    let mut tool = connect(&link).await;
+    let pp = pairing::proof_params(&mut tool, AGENT_CODE, json!({ "remember": true, "name": "Tool" })).await;
+    let r = call(&mut tool, 1, "pair", pp).await;
+    let id = r["result"]["clientId"].clone();
+    assert!(id.is_string(), "{r}");
+    let r = call(&mut tool, 2, "list", json!({})).await;
+    assert!(r["result"].is_array(), "{r}");
+    let r = call(&mut app, 3, "clients.revoke", json!({ "clientId": id })).await;
+    assert_eq!(r["result"]["revoked"], true, "{r}");
+    let r = call(&mut tool, 3, "list", json!({})).await;
+    assert_eq!(r["closed"], true, "the live connection is closed: {r}");
+}
+
 // ---- partner apps ----
 
 /// Makes a partner key from the app and pairs a connection with it.
