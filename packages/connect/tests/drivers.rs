@@ -7,7 +7,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Case, Mocks, config, expect_code, job_file, run_contract, secrets, wait_state};
+use common::{Case, Mocks, config, expect_code, job_file, paced_printer, run_contract, secrets, wait_state};
 use sx_connect::drivers::{
     AnycubicConnector, BambuConnector, CrealityConnector, DuetConnector, ElegooConnector, MoonrakerConnector,
     OctoPrintConnector, PrusaLinkConnector, SnapmakerConnector, UltiMakerConnector,
@@ -2573,4 +2573,54 @@ async fn bambu_connection_log_writes_replies_hms_and_fun() {
     for secret in BAMBU_MOCK_SECRETS {
         assert!(!all.contains(secret), "{secret} in the log:\n{all}");
     }
+}
+
+// A file that takes longer than the ten seconds an ordinary request gets still arrives.
+#[tokio::test]
+async fn an_upload_may_take_longer_than_an_ordinary_request() {
+    let gate = Arc::new(MemoryGate::new());
+    let connectors: Vec<(&str, Box<dyn PrinterConnector>)> = vec![
+        ("prusalink", Box::new(PrusaLinkConnector::new(gate.clone()))),
+        ("octoprint", Box::new(OctoPrintConnector::new(gate.clone()))),
+        ("snapmaker", Box::new(SnapmakerConnector::new(gate.clone()))),
+        ("duet", Box::new(DuetConnector::new(gate.clone()))),
+    ];
+    let runs = connectors.into_iter().map(|(plugin, connector)| {
+        let gate = gate.clone();
+        async move {
+            let (port, _) = paced_printer(|line| {
+                let upload = line.starts_with("PUT ")
+                    || ["POST /api/files/local", "prepare_print", "rr_upload"]
+                        .iter()
+                        .any(|p| line.contains(p));
+                let wait = Duration::from_secs(if upload { 12 } else { 0 });
+                let body = if line.contains("/api/v1/connect") {
+                    r#"{"token":"paired","readonly":false,"series":"A350","headType":1}"#
+                } else {
+                    r#"{"err":0,"status":"IDLE"}"#
+                };
+                vec![(wait, body.to_owned())]
+            })
+            .await;
+            let mut cfg = config("bay-x", plugin, port);
+            cfg.credential_ref = (plugin == "snapmaker").then(|| "token".to_owned());
+            let session = connector
+                .connect(&cfg, &secrets(&[("token", "paired".to_owned())]))
+                .await
+                .unwrap();
+            let file = job_file("cube.gcode", JobKind::Gcode);
+            let token = gate.mint(
+                sx_connect::Action::Upload,
+                "bay-x",
+                &sx_connect::params::upload("bay-x", &file.name, &file.sha256),
+            );
+            (plugin, session.upload(file, &token).await.map(|f| f.name))
+        }
+    });
+    let failed: Vec<_> = futures::future::join_all(runs)
+        .await
+        .into_iter()
+        .filter(|(_, sent)| sent.is_err())
+        .collect();
+    assert!(failed.is_empty(), "{failed:?}");
 }

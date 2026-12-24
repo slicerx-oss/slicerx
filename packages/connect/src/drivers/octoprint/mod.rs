@@ -375,7 +375,10 @@ impl PrinterSession for OctoPrintSession {
         );
         http::send(
             self.inner.id(),
-            self.inner.post("/api/files/local").multipart(form),
+            self.inner
+                .post("/api/files/local")
+                .multipart(form)
+                .timeout(http::upload_timeout(file.data.len())),
         )
         .await?;
         Ok(RemoteFile {

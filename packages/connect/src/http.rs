@@ -32,6 +32,13 @@ pub(crate) fn client(cfg: &PrinterConfig) -> Result<Client> {
         .map_err(|e| Error::Config(e.without_url().to_string()))
 }
 
+/// How long an upload may take: five minutes as OrcaSlicer allows, and longer for a file that needs
+/// it at 64 KiB a second (a slow Wi-Fi link).
+pub(crate) fn upload_timeout(bytes: usize) -> Duration {
+    let slow = u64::try_from(bytes / (64 * 1024)).unwrap_or(u64::MAX);
+    Duration::from_secs(300_u64.max(slow).min(4 * 3600))
+}
+
 /// Client for service plugins (Spoolman, Home Assistant). Plain http on the local network
 /// only; https to a LAN server would need a trust decision the app does not offer yet.
 pub(crate) fn service_client() -> Result<Client> {

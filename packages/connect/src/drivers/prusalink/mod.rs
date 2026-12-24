@@ -712,6 +712,7 @@ impl PrinterSession for PrusaLinkSession {
             .header("Content-Type", "application/octet-stream")
             .header("Overwrite", "?1")
             .header("Print-After-Upload", "?0")
+            .timeout(http::upload_timeout(file.data.len()))
             .body(file.data.clone());
         self.inner.send(rb).await.map_err(|e| {
             busy(

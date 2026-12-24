@@ -595,7 +595,8 @@ impl PrinterSession for Session {
                 .api
                 .client
                 .post(format!("{}/api/v1/prepare_print", self.state.api.base))
-                .multipart(form),
+                .multipart(form)
+                .timeout(http::upload_timeout(file.data.len())),
         )
         .await?;
         *self.prepared.lock().unwrap_or_else(PoisonError::into_inner) = Some(file.name.clone());

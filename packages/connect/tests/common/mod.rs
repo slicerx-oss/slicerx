@@ -236,6 +236,54 @@ impl Mocks {
     }
 }
 
+/// A printer that answers in its own time: `answer` gets the request line and returns the reply's body in
+/// pieces, each sent after its wait. Returns the port and the request lines seen so far.
+pub async fn paced_printer(
+    answer: impl Fn(&str) -> Vec<(Duration, String)> + Send + Sync + 'static,
+) -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (log, answer) = (seen.clone(), Arc::new(answer));
+    tokio::spawn(async move {
+        while let Ok((sock, _)) = listener.accept().await {
+            let (log, answer) = (log.clone(), answer.clone());
+            tokio::spawn(async move {
+                let mut sock = BufReader::new(sock);
+                let mut line = String::new();
+                sock.read_line(&mut line).await.unwrap();
+                let line = line.trim_end().trim_end_matches(" HTTP/1.1").to_owned();
+                let mut length = 0;
+                loop {
+                    let mut header = String::new();
+                    sock.read_line(&mut header).await.unwrap();
+                    if header.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(n) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                }
+                sock.read_exact(&mut vec![0_u8; length]).await.unwrap();
+                log.lock().unwrap().push(line.clone());
+                let pieces = answer(&line);
+                let total: usize = pieces.iter().map(|(_, p)| p.len()).sum();
+                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {total}\r\nconnection: close\r\n\r\n");
+                for (i, (wait, piece)) in pieces.into_iter().enumerate() {
+                    tokio::time::sleep(wait).await;
+                    let out = if i == 0 { head.clone() + &piece } else { piece };
+                    // The driver may have hung up by now, which is what some tests look for.
+                    if sock.write_all(out.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (port, seen)
+}
+
 pub struct MapSecrets(pub HashMap<String, String>);
 
 impl Secrets for MapSecrets {

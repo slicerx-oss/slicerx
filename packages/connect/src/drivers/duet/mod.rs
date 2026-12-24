@@ -341,6 +341,7 @@ impl PrinterSession for DuetSession {
             .client
             .post(format!("{}/rr_upload", self.inner.base))
             .query(&[("name", path.as_str())])
+            .timeout(http::upload_timeout(file.data.len()))
             .body(file.data.clone());
         let resp = http::send(self.inner.id(), rb).await?;
         let v = http::json(self.inner.id(), resp).await?;

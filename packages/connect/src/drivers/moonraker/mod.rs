@@ -22,7 +22,7 @@ use filament::{QIDI_SLOTS, QidiDict};
 use crate::camera::{self, FrameStream};
 use crate::error::{Error, LoginNeed, Result};
 use crate::gate::{Action, ApprovalGate, ApprovalToken, params};
-use crate::http::{self, base_url, f64_at, str_at};
+use crate::http::{self, base_url, f64_at, str_at, upload_timeout};
 use crate::manifest::{PluginManifest, manifest};
 use crate::poll::poll_events_every;
 use crate::tunnel::Tunnel;
@@ -766,13 +766,6 @@ impl Inner {
     fn token(&self, token: &ApprovalToken, action: Action, params: &str) -> Result<()> {
         self.gate.check(token, action, self.id(), params)
     }
-}
-
-/// How long an upload may take: five minutes as OrcaSlicer allows, and longer for a file that needs
-/// it at 64 KiB a second (a slow Wi-Fi link).
-fn upload_timeout(bytes: usize) -> Duration {
-    let slow = u64::try_from(bytes / (64 * 1024)).unwrap_or(u64::MAX);
-    Duration::from_secs(300_u64.max(slow).min(4 * 3600))
 }
 
 /// The hardware in a `configfile`, `toolhead` and filament unit query and a `printer/info` reply.
