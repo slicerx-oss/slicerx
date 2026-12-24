@@ -312,7 +312,8 @@ export async function parseGcodePreview(ix: LineIndex, opts: { signal?: AbortSig
     let pEnd = next
     while (pEnd < end && b[pEnd] !== SEMI) pEnd++
     if (letter === 84) {
-      // T<n>: tool change.
+      // T<n>: tool change. From 255 up it is a printer's own command (Bambu Lab's T255 and T1000), which picks no filament.
+      if (code >= 255) continue
       tool = Math.max(0, Math.min(63, Math.round(code)))
       toolCount = Math.max(toolCount, tool + 1)
       while (filamentMm.length < toolCount) filamentMm.push(0)

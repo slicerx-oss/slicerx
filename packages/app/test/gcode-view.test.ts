@@ -258,6 +258,14 @@ describe('G-code file to toolpaths', () => {
     ])
   })
 
+  it('keeps the filament through the printer commands a Bambu Lab file writes as T1000 and T255', async () => {
+    const text = 'M83\nT0\nT1000\n; CHANGE_LAYER\nG1 Z0.2 F600\nG1 X10 Y0 E0.5\nT255\nT65535\n'
+    const { preview: p, filamentMm } = await parseGcodePreview(await indexLines(enc.encode(text), { pause: noWait }), { pause: noWait })
+    expect(p.toolCount).toBe(1)
+    expect(new DataView(p.raw, p.segmentsOffset).getUint8(25)).toBe(0)
+    expect(filamentMm).toEqual([0.5])
+  })
+
   it('names features from every slicer it knows and keeps the rest as custom', () => {
     expect(featureOf('External perimeter')).toBe(FEATURE.outerWall)
     expect(featureOf('WALL-INNER')).toBe(FEATURE.innerWall)
