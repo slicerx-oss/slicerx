@@ -218,6 +218,17 @@ export function watchActivePairing(pocket: PocketHost, cb: (active: ActivePairin
   }
 }
 
+/**
+ * Tries every paired computer that is out of reach once more, for a pull to refresh. Waits for the tries only while
+ * no computer is connected: one that is turned off does not hold up the printers of another.
+ */
+export async function reachComputers(pocket: PocketHost): Promise<void> {
+  const svc = await pairService(pocket)
+  const tried = svc.refresh()
+  if (svc.hosts().some((h) => h.online)) tried.catch(() => undefined)
+  else await tried
+}
+
 /** Approvals the paired computer asks this phone to decide. `decide` signs; call it after device auth. */
 export function watchComputerApprovals(pocket: PocketHost, cb: (a: ComputerApproval) => void): () => void {
   let stop = () => undefined as void

@@ -13,7 +13,7 @@ import { estimateOf, runCloudSlice, type CloudSliceOutcome, type Material, type 
 import { boxStl } from '../cloud/stl'
 import { createCloudStub } from '../cloud/stub'
 import type { PrinterView } from '../components/printers/printer-bits'
-import { sendSlice, sliceOnComputer } from '../pair'
+import { reachComputers, sendSlice, sliceOnComputer } from '../pair'
 import { approve, buildApproval } from '../state/approval'
 import { get } from '../state/store'
 import type { PocketHost } from '../host'
@@ -203,6 +203,7 @@ export function useRefreshPrinters() {
   const host = usePocketHost()
   const client = useQueryClient()
   return useCallback(async () => {
+    await reachComputers(host).catch(() => undefined)
     await client.invalidateQueries({ queryKey: keys.printers })
     const list = await host.printers.list()
     await Promise.all(list.map((p) => host.printers.status(p.id).then((s) => client.setQueryData(keys.status(p.id), s))))

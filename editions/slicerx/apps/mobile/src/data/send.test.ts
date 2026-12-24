@@ -3,17 +3,21 @@
 // The phone's start approval is bound to the hash of the file it uploads. The hub below refuses a start whose params,
 // hashed the way a host sees them, differ from the approved ones, or whose sha256 is not the hash of the uploaded bytes.
 import { hashParams, type ApprovalRequest, type JobFile, type PrinterInfo, type RemoteFile } from '@slicerx/contracts'
+import { renderHook } from '@testing-library/react-native'
 import type { PocketHost } from '../host'
-import { CollisionStop, libraryModel, pickedFileProblem, sliceAndSend, STEP_ON_PHONE } from './send'
+import { reachComputers } from '../pair'
+import { CollisionStop, libraryModel, pickedFileProblem, sliceAndSend, STEP_ON_PHONE, useRefreshPrinters } from './send'
 
 const mockOutcome = { current: null as unknown }
 const mockSlices = { count: 0 }
+const mockPocket = { current: {} as unknown }
 jest.mock('../cloud/slice-job', () => ({ runCloudSlice: async () => (mockSlices.count++, mockOutcome.current) }))
 jest.mock('../cloud/stub', () => ({ createCloudStub: () => ({}) }))
 jest.mock('../cloud/stl', () => ({ boxStl: () => new ArrayBuffer(0) }))
-jest.mock('../pair', () => ({ sendSlice: jest.fn(), sliceOnComputer: jest.fn() }))
+jest.mock('../pair', () => ({ reachComputers: jest.fn(), sendSlice: jest.fn(), sliceOnComputer: jest.fn() }))
+jest.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: async () => undefined, setQueryData: () => undefined }) }))
 jest.mock('./catalog', () => ({ useCatalog: () => ({}) }))
-jest.mock('./provider', () => ({ usePocketHost: () => ({}) }))
+jest.mock('./provider', () => ({ usePocketHost: () => mockPocket.current }))
 jest.mock('./queries', () => ({ keys: {} }))
 jest.mock('expo-document-picker', () => ({}), { virtual: true })
 jest.mock('expo-file-system', () => ({ File: class {} }), { virtual: true })
@@ -135,3 +139,12 @@ describe('picking a file on the phone', () => {
   })
 })
 
+
+it('pull to refresh tries the paired computer again, then reads the printers', async () => {
+  const order: string[] = []
+  jest.mocked(reachComputers).mockImplementation(async () => void order.push('computers'))
+  mockPocket.current = { printers: { list: async () => (order.push('printers'), []) } }
+  const { result } = await renderHook(() => useRefreshPrinters())
+  await result.current()
+  expect(order).toEqual(['computers', 'printers'])
+})

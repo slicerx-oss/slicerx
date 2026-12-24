@@ -8,6 +8,7 @@ import { pairService, type ComputerApproval } from './service'
 
 const mockConnect = jest.fn<Promise<HostConnection>, [string]>()
 const mockConnectRelay = jest.fn()
+let mockPaired = ['pc-1']
 const mockClient: { opts: { openRelay(url: string): Promise<unknown> } | null } = { opts: null }
 jest.mock('@slicerx/pair', () => ({
   ensureIdentity: async () => ({}),
@@ -17,7 +18,7 @@ jest.mock('@slicerx/pair', () => ({
   createPairClient: (o: never) => {
     mockClient.opts = o
     return {
-      hosts: async () => [{ pairingId: 'pc-1', hostId: 'h-1', name: 'Studio Mac', platform: 'desktop', createdAt: 1, rights: { request: true, approve: true, introduce: false } }],
+      hosts: async () => mockPaired.map((pairingId) => ({ pairingId, hostId: `h-${pairingId}`, name: 'Studio Mac', platform: 'desktop', createdAt: 1, rights: { request: true, approve: true, introduce: false } })),
       connect: (id: string) => mockConnect(id),
       onHostsChanged: () => () => undefined,
       setAccount: () => undefined,
@@ -52,6 +53,7 @@ const settle = () => jest.advanceTimersByTimeAsync(0)
 let appState: ((s: string) => void) | undefined
 beforeEach(() => {
   jest.useFakeTimers()
+  mockPaired = ['pc-1']
   mockConnect.mockReset()
   mockConnectRelay.mockReset()
   jest.spyOn(AppState, 'addEventListener').mockImplementation(((_t: string, cb: (s: string) => void) => {
@@ -62,6 +64,54 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers()
   jest.restoreAllMocks()
+})
+
+it('connects again by itself after the connection drops', async () => {
+  const first = fakeConn()
+  mockConnect.mockResolvedValueOnce(first.conn).mockResolvedValue(fakeConn().conn)
+  const svc = await pairService(pocket())
+  await settle()
+  expect(svc.hosts()[0]?.online).toBe(true)
+  first.drop()
+  expect(svc.hosts()[0]?.online).toBe(false)
+  await jest.advanceTimersByTimeAsync(2000)
+  expect(mockConnect).toHaveBeenCalledTimes(2)
+  expect(svc.hosts()[0]?.online).toBe(true)
+  // Connected, it leaves the computer alone.
+  await jest.advanceTimersByTimeAsync(600_000)
+  expect(mockConnect).toHaveBeenCalledTimes(2)
+})
+
+it('connects again soon after a drop, also while another computer has been off for long', async () => {
+  mockPaired = ['pc-1', 'pc-off']
+  const first = fakeConn()
+  let up = first
+  mockConnect.mockImplementation(async (id) => {
+    if (id === 'pc-off') throw new Error('The host is not reachable')
+    return up.conn
+  })
+  const svc = await pairService(pocket())
+  await jest.advanceTimersByTimeAsync(600_000)
+  const online = () => svc.hosts().find((h) => h.host.pairingId === 'pc-1')?.online
+  expect(online()).toBe(true)
+  up = fakeConn()
+  first.drop()
+  expect(online()).toBe(false)
+  await jest.advanceTimersByTimeAsync(2000)
+  expect(online()).toBe(true)
+})
+
+it('keeps trying a computer that is not up yet, less often each time, and at once when the app returns to the screen', async () => {
+  mockConnect.mockRejectedValue(new Error('The host is not reachable'))
+  const svc = await pairService(pocket())
+  await jest.advanceTimersByTimeAsync(600_000)
+  const tries = mockConnect.mock.calls.length
+  expect(tries).toBeGreaterThan(8)
+  expect(tries).toBeLessThan(20)
+  mockConnect.mockResolvedValue(fakeConn().conn)
+  appState?.('active')
+  await settle()
+  expect(svc.hosts()[0]?.online).toBe(true)
 })
 
 it('opens a new relay connection once the socket of the last one closed', async () => {

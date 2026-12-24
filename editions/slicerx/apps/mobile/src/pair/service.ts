@@ -92,8 +92,9 @@ export function relaySocketUrl(url: string | null): string | null {
   return url
 }
 
-/** How long after a drop the phone tries the computer again: time for the network to change over, or for a removal to finish. */
-const RECONNECT_MS = 1000
+/** Wait before a computer that is out of reach is tried again: soon after a drop, once the network changed over or a removal finished, then once a minute. */
+const RETRY_FIRST_MS = 1000
+const RETRY_LATER_MS = 60_000
 
 const services = new WeakMap<PocketHost, Promise<PairService>>()
 
@@ -178,9 +179,10 @@ async function createService(pocket: PocketHost): Promise<PairService> {
         conn.onClose(() => {
           live.delete(pairingId)
           setOnline(pairingId, false)
-          void reload()
-          // With no computer online the app shows the demo fleet, and nothing there would ask for this one again.
-          setTimeout(() => void connection(pairingId).catch(() => undefined), RECONNECT_MS)
+          // With no computer online the app shows the demo fleet, and nothing there would ask for this one again. A fresh
+          // drop is tried soon, however long another computer has been out of reach.
+          wait = RETRY_FIRST_MS
+          void reload().then(retryLater)
         })
         hookQuestions(conn, pairingId, tellQuestion)
         conn.on('approval.request', async (view) => {
@@ -216,6 +218,21 @@ async function createService(pocket: PocketHost): Promise<PairService> {
     notify()
   }
 
+  // A computer that dropped, or was not up yet, is tried again while the app is on the screen.
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let wait = RETRY_FIRST_MS
+  function retryLater(): void {
+    clearTimeout(retry)
+    if (states.every((s) => s.online || s.host.pendingRemoval)) {
+      wait = RETRY_FIRST_MS
+      return
+    }
+    retry = setTimeout(() => {
+      if (AppState.currentState !== 'background') void service.refresh()
+    }, wait)
+    wait = RETRY_LATER_MS
+  }
+
   client.onHostsChanged(() => void reload())
   await reload()
 
@@ -226,6 +243,7 @@ async function createService(pocket: PocketHost): Promise<PairService> {
     async refresh() {
       await reload()
       await Promise.allSettled(states.map((s) => connection(s.host.pairingId)))
+      retryLater()
     },
     connection,
     retryRemovals: () => client.retryRemovals().finally(() => void reload()),
