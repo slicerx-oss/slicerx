@@ -47,6 +47,30 @@ describe('project file', () => {
     expect(calls).toEqual(['dialog', 'write /p/box.sx3mf', 'dialog'])
   })
 
+  it('an edit made while the file is written stays unsaved, and so does its autosaved copy', async () => {
+    const { AUTOSAVE_ID, findRecovery, listRecent, memorySnapshots, setSnapshotStore } = await import('../src/project/autosave')
+    const store = memorySnapshots()
+    setSnapshotStore(store)
+    const { host } = fakeHost()
+    let write = (): void => {}
+    const written = new Promise<void>((resolve) => (write = resolve))
+    const save = host.files.save
+    host.files.save = async (...args) => (await written, save(...args))
+    set({ plate: [entry('a')] })
+    const saving = saveProject(host)
+    set({ plate: [entry('a'), entry('b')] })
+    await store.put({ id: AUTOSAVE_ID, name: 'box.sx3mf', savedAt: 1, objects: 2, data: new Uint8Array([4]), v: 1 })
+    write()
+    expect(await saving).toBe(true)
+    expect(isDirty()).toBe(true)
+    await vi.waitFor(async () => expect((await listRecent()).map((r) => r.name)).toEqual(['box.sx3mf']))
+    expect((await findRecovery())?.objects).toBe(2)
+    // Saved again with nothing changed meanwhile, it is clean and the copy goes.
+    expect(await saveProject(host)).toBe(true)
+    expect(isDirty()).toBe(false)
+    await vi.waitFor(async () => expect(await findRecovery()).toBeNull())
+  })
+
   it('a project saved under another file type asks again, since Save writes only over a .sx3mf', async () => {
     const { host, calls } = fakeHost()
     set({ plate: [entry('a')] })

@@ -326,15 +326,17 @@ export async function recordRecent(name: string, data: ArrayBuffer | Uint8Array,
   }
 }
 
-/** A project was saved: the autosave is no longer the only copy. */
-export async function projectSaved(name: string, data: Uint8Array): Promise<void> {
+/** A project was saved: the autosave is no longer the only copy, unless the project changed while it was written (`whole` false). */
+export async function projectSaved(name: string, data: Uint8Array, whole = true): Promise<void> {
   // Read now: a new project may start while the storage answers, and the key goes with the old one.
   const locked = lockedSession() !== null
-  // Work an open kept and Reopen brought back is in its file now, so its row goes.
-  const row = keptRow()
-  setKeptRow(null)
-  await snapshotStore().remove(AUTOSAVE_ID).catch(() => undefined)
-  if (row) await snapshotStore().remove(row).catch(() => undefined)
+  if (whole) {
+    // Work an open kept and Reopen brought back is in its file now, so its row goes.
+    const row = keptRow()
+    setKeptRow(null)
+    await snapshotStore().remove(AUTOSAVE_ID).catch(() => undefined)
+    if (row) await snapshotStore().remove(row).catch(() => undefined)
+  }
   if (!locked) await recordRecent(name, data)
 }
 

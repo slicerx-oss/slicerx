@@ -15,7 +15,7 @@ import { printBlock } from '../plate/heimdall'
 import { heldBodies } from '../plate/timeline'
 import { plateTower } from '../plate/tower'
 import { projectPlans } from '../project/plans-source'
-import { markClean } from '../project/unsaved'
+import { changeCount, markClean } from '../project/unsaved'
 import { slicePlate, STALE_SLICE } from '../state/actions'
 import { get, set, toast, type PlateEntry, type PlateMeta } from '../state/store'
 import { exportAllBlock, needsSlice, stampBlock } from '../plate/resume-tops'
@@ -189,6 +189,7 @@ export async function saveProject(host: Host, opts: { as?: boolean } = {}): Prom
     toast('There is nothing on the plates to save.', 'info')
     return false
   }
+  const before = changeCount()
   const bytes = await sx3mfBytes(plates)
   const blob = new Blob([bytes as BlobPart], { type: 'application/vnd.slicerx.sx3mf' })
   const file = get().projectFile
@@ -201,8 +202,10 @@ export async function saveProject(host: Host, opts: { as?: boolean } = {}): Prom
   if (paintNote) toast(`Saved ${ref.name}. ${paintNote}`, 'warn', undefined, undefined, { secondLine: true })
   else toast(`Saved ${ref.name}`, 'ok')
   if (ref.path) set({ projectFile: ref })
-  markClean()
-  void import('../project/autosave').then((m) => m.projectSaved(ref.name, bytes))
+  // An edit made while the file was written is not in it: the project stays unsaved, and its autosaved copy stays.
+  const whole = changeCount() === before
+  if (whole) markClean()
+  void import('../project/autosave').then((m) => m.projectSaved(ref.name, bytes, whole))
   return true
 }
 

@@ -25,6 +25,9 @@ export function markClean(): void {
   notify()
 }
 
+/** The project's changes so far. A save compares it to tell whether what it wrote is still the project. */
+export const changeCount = (): number => edits
+
 /** The project has changes that were never saved: work brought back as it was kept (Reopen, autosave.ts). */
 export function markDirty(): void {
   dirty = true
