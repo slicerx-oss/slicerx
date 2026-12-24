@@ -58,6 +58,19 @@ function find(objectId: string): { meta: PlateMeta; index: number; entry: PlateE
   return null
 }
 
+/** `e` with its paint only on the parts whose triangles `parts` keeps: paint is stored per triangle. */
+function withPaintFor<E extends Pick<PlateEntry, 'paint' | 'parts'>>(e: E, parts: readonly MeshPart[]): E {
+  if (!e.paint) return e
+  const same = (i: number): boolean => {
+    const was = e.parts[i]?.indices
+    const now = parts[i]?.indices
+    return was !== undefined && now !== undefined && was.length === now.length && was.every((v, k) => v === now[k])
+  }
+  const { paint, ...rest } = e
+  const kept = Object.entries(paint).filter(([part]) => same(Number(part)))
+  return { ...rest, ...(kept.length ? { paint: Object.fromEntries(kept) } : {}) } as E
+}
+
 let seq = 0
 const uid = (base: string): string => `${base}~${Date.now().toString(36)}m${(++seq).toString(36)}`
 
@@ -334,10 +347,10 @@ export function appProject(host: Pick<Host, 'slicer'>): () => PilotProject {
           if (gone.has(r.id)) {
             // In place: the object and its copies keep where they stand.
             gone.delete(r.id)
-            for (const p of plates) p.objects = p.objects.map((o) => (sourceOf(o) === r.id ? { ...o, name: r.name, handle, parts, transform: dropToBed(parts, o.transform) } : o))
+            for (const p of plates) p.objects = p.objects.map((o) => (sourceOf(o) === r.id ? { ...withPaintFor(o, parts), name: r.name, handle, parts, transform: dropToBed(parts, o.transform) } : o))
             continue
           }
-          const { instanceOf: _was, history: _h, ...base } = first.entry
+          const { instanceOf: _was, history: _h, ...base } = withPaintFor(first.entry, parts)
           fresh.push({ ...base, id: find(r.id) ? uid(r.id) : r.id, name: r.name, handle, parts, transform: dropToBed(parts, first.entry.transform) })
           if (s.objectSettings[first.entry.id]) settings[fresh.at(-1)!.id] = { ...s.objectSettings[first.entry.id]! }
         }

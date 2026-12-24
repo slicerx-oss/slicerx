@@ -265,6 +265,22 @@ describe('the mimir tab works on the open project', () => {
     }
   })
 
+  it('new geometry drops the paint of the triangles it replaced, and keeps it where the triangles are the same', async () => {
+    const { project } = await rig([])
+    const painted: PlateEntry = { ...bracket, paint: { 0: { color: { 3: '8' } } } }
+    const remade = (id: string) => ({ id, name: id, bboxMm: [40, 20, 10] as [number, number, number], mesh: async () => [{ ...boxMesh(40, 20, 10), indices: boxMesh(40, 20, 10).indices.slice(6), name: 'Body', slot: 1 }] })
+    set({ plate: [painted] })
+    await project()!.replaceObjects!(['a'], [remade('a')])
+    expect(get().plate.map((p) => [p.id, p.paint])).toEqual([['a', undefined]])
+    set({ plate: [painted] })
+    await project()!.replaceObjects!(['a'], [remade('a-a'), remade('a-b')])
+    expect(get().plate.map((p) => p.paint)).toEqual([undefined, undefined])
+    // a scale moves the corners and keeps the triangles, so the paint still fits
+    set({ plate: [painted] })
+    await project()!.replaceObjects!(['a'], [{ ...remade('a'), mesh: async () => [{ ...boxMesh(80, 40, 20), name: 'Body', slot: 1 }] }])
+    expect(get().plate[0]!.paint).toEqual(painted.paint)
+  })
+
   it('a made object lands in free space and one undo removes it', async () => {
     const { project } = await rig([])
     const undo = createHistory()
