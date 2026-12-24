@@ -77,7 +77,7 @@ export function createCompareSetups() {
       const sources = new Set<string>(['orca_src:src/libslic3r/PrintConfig.cpp'])
       for (const [k, set] of [['A', i.a], ['B', i.b]] as const) {
         ctx.progress(`slicing setup ${k}`, k === 'A' ? 0 : 0.5)
-        const checked = checkChanges(ctx.kb, set.changes)
+        const checked = checkChanges(ctx.kb, set.changes, machineNozzle)
         const config: PrintConfig = { ...base, ...checked.accepted }
         const nozzle = typeof config['nozzle_diameter'] === 'number' ? config['nozzle_diameter'] : Array.isArray(config.nozzle_diameter) && typeof config.nozzle_diameter[0] === 'number' ? config.nozzle_diameter[0] : machineNozzle ?? 0.4
         const res = await slicer.slice({ plate, config }, { signal: ctx.signal })

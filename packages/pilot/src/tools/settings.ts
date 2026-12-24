@@ -7,6 +7,7 @@ import { rangeMessage } from '@slicerx/settings'
 import type { SettingsDiff, SettingValue } from '@slicerx/contracts'
 import { z } from 'zod'
 import type { KnowledgeBase } from '../kb/kb'
+import { boundedNumber, writtenValue } from '../kb/setting-value'
 import type { PlanOptions, PlanResult, SettingsPlanner } from '../planner'
 import { defineTool, type PilotTool } from '../tool'
 
@@ -64,7 +65,8 @@ const LABEL_UNIT: Record<string, string> = { nozzle_temperature: 'C', sparse_inf
 export function fmtValue(v: SettingValue | null, unit?: string): string {
   if (v === null) return 'unset'
   const s = Array.isArray(v) ? v.map((x) => (Array.isArray(x) ? x.join('x') : String(x))).join(', ') : String(v)
-  if (!unit) return s
+  // a percent says its own unit
+  if (!unit || s.endsWith('%')) return s
   if (unit === '%') return `${s}%`
   return `${s} ${unit}`
 }
@@ -217,18 +219,19 @@ export function settingsTools(planner: SettingsPlanner | undefined): PilotTool<n
     async run(input, ctx) {
       const rejected: string[] = []
       const accepted: Record<string, SettingValue> = {}
+      const nozzle = ctx.project?.machine()?.nozzle ?? ctx.context.machine?.nozzle ?? 0.4
       for (const [k, raw] of Object.entries(input.changes)) {
-        // Models often write percents and numbers as strings ("25%", "0.2").
-        const v = typeof raw === 'string' && /^-?\d+(\.\d+)?%?$/.test(raw.trim()) ? Number.parseFloat(raw) : raw
+        const v = writtenValue(k, raw)
         const def = ctx.kb.setting(k)
         if (def?.pilot === 'read') {
           rejected.push(assistantText(`${k} is read only for mimir`))
           continue
         }
-        if (def?.bounds && typeof v === 'number') {
+        const n = def?.bounds && boundedNumber(def, v, nozzle)
+        if (def?.bounds && n !== undefined) {
           const { min, max } = def.bounds
-          if ((min !== undefined && v < min) || (max !== undefined && v > max)) {
-            rejected.push(rangeMessage(k, v, min, max, def.unit ? ' ' + def.unit : ''))
+          if ((min !== undefined && n < min) || (max !== undefined && n > max)) {
+            rejected.push(rangeMessage(k, n, min, max, def.unit ? ' ' + def.unit : ''))
             continue
           }
         }

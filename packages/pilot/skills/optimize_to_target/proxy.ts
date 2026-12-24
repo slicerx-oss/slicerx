@@ -5,6 +5,7 @@
 import type { PrintConfig, SettingValue } from '@slicerx/contracts'
 import { rangeMessage } from '@slicerx/settings'
 import type { KnowledgeBase } from '../../src/kb/kb'
+import { boundedNumber, writtenValue } from '../../src/kb/setting-value'
 
 /**
  * Relative strength of infill patterns per gram, for the proxy only. Gyroid,
@@ -58,11 +59,17 @@ const num = (v: SettingValue | undefined, fallback: number): number => {
   return Number.isFinite(n) ? n : fallback
 }
 
+/** A line width in mm: a percent is a share of the nozzle. */
+const width = (v: SettingValue | undefined, nozzle: number, fallback: number): number => {
+  const x = Array.isArray(v) ? v[0] : v
+  return typeof x === 'string' && x.trim().endsWith('%') ? (num(x, 100) * nozzle) / 100 : num(x, fallback)
+}
+
 export function proxyInput(cfg: Record<string, SettingValue>): ProxyInput {
   const nozzle = num(cfg['nozzle_diameter'], 0.4)
   return {
     wallLoops: num(cfg['wall_loops'], 2),
-    lineWidth: num(cfg['inner_wall_line_width'], num(cfg['line_width'], nozzle * 1.05)),
+    lineWidth: width(cfg['inner_wall_line_width'], nozzle, width(cfg['line_width'], nozzle, nozzle * 1.05)),
     density: num(cfg['sparse_infill_density'], 15),
     pattern: String(cfg['sparse_infill_pattern'] ?? 'grid'),
     layerHeight: num(cfg['layer_height'], 0.2),
@@ -122,12 +129,13 @@ export interface CheckedChanges {
 /**
  * Validates changes against knowledge/settings.yaml the way settings.apply
  * does: read only keys and values outside the bounds are rejected, enum
- * values must be ones Orca knows. Percent strings become numbers.
+ * values must be ones Orca knows. Percent strings become numbers, except
+ * where the setting takes an amount or a percent (writtenValue).
  */
-export function checkChanges(kb: KnowledgeBase, changes: Record<string, ChangeValue>): CheckedChanges {
+export function checkChanges(kb: KnowledgeBase, changes: Record<string, ChangeValue>, nozzle = 0.4): CheckedChanges {
   const out: CheckedChanges = { accepted: {}, rejected: [], unknown: [], guarded: [] }
   for (const [k, raw] of Object.entries(changes)) {
-    const v = typeof raw === 'string' && /^-?\d+(\.\d+)?%?$/.test(raw.trim()) ? Number.parseFloat(raw) : raw
+    const v = writtenValue(k, raw)
     const def = kb.setting(k)
     if (!def) {
       out.unknown.push(k)
@@ -138,10 +146,11 @@ export function checkChanges(kb: KnowledgeBase, changes: Record<string, ChangeVa
       out.rejected.push(`${k} is read only for mimir`)
       continue
     }
-    if (def.bounds && typeof v === 'number') {
+    const n = def.bounds && boundedNumber(def, v, nozzle)
+    if (def.bounds && n !== undefined) {
       const { min, max } = def.bounds
-      if ((min !== undefined && v < min) || (max !== undefined && v > max)) {
-        out.rejected.push(rangeMessage(k, v, min, max, def.unit ? ' ' + def.unit : ''))
+      if ((min !== undefined && n < min) || (max !== undefined && n > max)) {
+        out.rejected.push(rangeMessage(k, n, min, max, def.unit ? ' ' + def.unit : ''))
         continue
       }
     }

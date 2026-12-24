@@ -152,7 +152,7 @@ export function createOptimizeToTarget() {
       const sources = new Set<string>([BOUNDS_SOURCE])
 
       // Held keys.
-      const fixedChecked = checkChanges(ctx.kb, i.fixed ?? {})
+      const fixedChecked = checkChanges(ctx.kb, i.fixed ?? {}, nozzle)
       for (const r of fixedChecked.rejected) notes.push(`Not held: ${r}`)
       const held: Record<string, ChangeValue> = { ...fixedChecked.accepted }
       for (const k of i.keep ?? []) {
