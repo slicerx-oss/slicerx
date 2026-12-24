@@ -43,3 +43,37 @@ describe('web Open', () => {
     expect(inputs()).toHaveLength(0)
   })
 })
+
+describe('web Save', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  const downloads = () => {
+    const names: string[] = []
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:saved', revokeObjectURL: () => {} }))
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download)
+    })
+    return names
+  }
+
+  it('downloads the file when the click ran out before the save dialog could open', async () => {
+    const names = downloads()
+    // Chromium's answer once the click is more than about five seconds old.
+    vi.stubGlobal('showSaveFilePicker', () => Promise.reject(new DOMException('Must be handling a user gesture to show a file picker.', 'SecurityError')))
+    const ref = await createWebFiles().save('part.3mf', new Uint8Array([1, 2, 3]).buffer)
+    expect(ref).toMatchObject({ name: 'part.3mf', size: 3 })
+    expect(names).toEqual(['part.3mf'])
+  })
+
+  it('saves nothing when the dialog is canceled, and still reports a write that failed', async () => {
+    const names = downloads()
+    vi.stubGlobal('showSaveFilePicker', () => Promise.reject(new DOMException('The user aborted a request.', 'AbortError')))
+    expect(await createWebFiles().save('part.3mf', new ArrayBuffer(3))).toBeNull()
+    vi.stubGlobal('showSaveFilePicker', () => Promise.reject(new DOMException('The disk is full.', 'QuotaExceededError')))
+    await expect(createWebFiles().save('part.3mf', new ArrayBuffer(3))).rejects.toThrow('The disk is full.')
+    expect(names).toEqual([])
+  })
+})

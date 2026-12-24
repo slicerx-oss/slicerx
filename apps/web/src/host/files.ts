@@ -75,7 +75,8 @@ export function createWebFiles(): FileHost {
           return { id: `saved_${++seq}`, name: handle.name, size: blob.size }
         } catch (e) {
           if (e instanceof DOMException && e.name === 'AbortError') return null
-          throw e
+          // A file that took longer to make than the click lasts (about five seconds) gets no dialog: it downloads below.
+          if (!(e instanceof DOMException && e.name === 'SecurityError')) throw e
         }
       }
       const url = URL.createObjectURL(blob)
