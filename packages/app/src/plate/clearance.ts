@@ -21,7 +21,10 @@ const mm2 = (v: number) => `${v.toFixed(2)} mm`
 
 export function clearanceFor(s: ReturnType<typeof get>): Clearance {
   const { printerId, nozzleMm } = tuneContext(s)
-  for (const slot of resolveSlots(s)) {
+  const slots = resolveSlots(s)
+  const used = slots.filter((slot) => slot.used)
+  // nothing on the plates yet: any loaded filament's test
+  for (const slot of used.length ? used : slots) {
     const measured = measuredHoleClearance(s.userPresets, slot, printerId, nozzleMm)
     if (measured === undefined) continue
     const mm = gapFromHoleTolerance(measured)

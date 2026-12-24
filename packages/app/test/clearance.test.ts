@@ -10,7 +10,7 @@ import { clearanceFor } from '../src/plate/clearance'
 import { connectorTolerance, NO_CONNECTORS } from '../src/plate/cut-plane'
 import { minGapFor } from '../src/plate/fit-check'
 import type { UserPreset } from '../src/presets/store'
-import { get } from '../src/state/store'
+import { get, type PlateEntry } from '../src/state/store'
 
 function measured(mm: number): UserPreset[] {
   const s = get()
@@ -37,6 +37,26 @@ describe('the clearance for a fit', () => {
     expect(c.measured).toBe(true)
     expect(c.words).toMatch(/^0\.15 mm a side, from your hole test/)
     expect(minGapFor(s)).toBeCloseTo(c.mm)
+  })
+
+  it('comes from a filament the plates print, not from one that is only loaded', () => {
+    const slotSetup = { 1: { type: 'PETG', brand: '', color: '#111111' }, 2: { type: 'PLA', brand: '', color: '#222222' } }
+    const part = { name: 'body', slot: 1, triangles: 12 }
+    const plate = [{ id: 'a', name: 'a', handle: { id: 'a', parts: [part] }, parts: [], colors: [], transform: [], slotOverrides: { body: 2 } } as unknown as PlateEntry]
+    const base = { ...get(), slotSetup, plate }
+    const { printerId, nozzleMm } = tuneContext(base)
+    const [petg, pla] = resolveSlots(base)
+    const result = (slot: typeof petg, raw: number): UserPreset => {
+      const [p] = measured(raw)
+      return { ...p!, id: slot!.type, tuned: { ...p!.tuned!, key: tuneKey(slot!, printerId, nozzleMm), filament: slot!.type } }
+    }
+    const both = clearanceFor({ ...base, userPresets: [result(petg, 0.5), result(pla, 0.2)] })
+    expect(both.mm).toBeCloseTo(0.1)
+    expect(both.words).toContain('from your hole test on PLA')
+    // the test was printed only for the filament that is not on the plate
+    expect(clearanceFor({ ...base, userPresets: [result(petg, 0.5)] }).measured).toBe(false)
+    // an empty plate prints no filament yet: any loaded one's test is the best guess
+    expect(clearanceFor({ ...base, plate: [], userPresets: [result(petg, 0.5)] }).mm).toBeCloseTo(0.25)
   })
 
   it('falls back to half the nozzle and asks for the test', () => {
