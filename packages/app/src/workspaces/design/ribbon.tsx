@@ -205,7 +205,8 @@ export function Ribbon() {
     if (DRAW_FAMILY[id] || id === 'look') return draw ? false : 'Start a sketch first.'
     if (id === 'mirror') return draw?.mirror ? false : draw ? 'Select a loop in the sketch first.' : 'Start a sketch first.'
     if (id === 'finish') return canFinish ? false : 'Start a sketch first.'
-    if (id === 'extrude' || id === 'revolve') return sketchToUse ? (engine === 'loading' ? 'The modeling tools are loading.' : false) : 'Finish a sketch first, then extrude or revolve it.'
+    // an open drawing waits too: opening the last finished sketch would close its editor and drop what was drawn
+    if (id === 'extrude' || id === 'revolve') return sketchToUse && !draw ? (engine === 'loading' ? 'The modeling tools are loading.' : false) : 'Finish a sketch first, then extrude or revolve it.'
     if (id === 'chamfer') return engine === 'loading' ? 'The modeling tools are loading.' : false
     if (id === 'merge') return manySel ? false : 'Select two or more objects to combine.'
     if (id === 'split') return hasSel ? false : 'Select an object first.'
