@@ -153,6 +153,9 @@ export function phoneConfig(easy: EasySettings, printer: PrinterInfo, material: 
   cfg.gcode_flavor = shape.flavor === 'bambu' ? 'marlin' : shape.flavor
   cfg.nozzle_temperature = Array.from({ length: Math.max(1, printer.nozzleCount) }, () => temps.nozzle)
   cfg['hot_plate_temp'] = [temps.bed]
+  // The first layer has settings of its own, and the schema's defaults for them are no material's.
+  cfg['nozzle_temperature_initial_layer'] = [...cfg.nozzle_temperature]
+  cfg['hot_plate_temp_initial_layer'] = [temps.bed]
   cfg['filament_type'] = [MATERIAL_LABEL[material]]
   cfg['filament_density'] = [temps.density]
   return cfg

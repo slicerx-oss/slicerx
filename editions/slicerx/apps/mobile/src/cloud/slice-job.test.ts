@@ -5,7 +5,7 @@
 // transform built from a size alone pushed models off the bed. Without one the cloud
 // slicer centers the real mesh and sets it down.
 import { EASY_GOALS, isNoLocalEngine, type PrinterInfo, type SliceRequest, type SlicerHost } from '@slicerx/contracts'
-import { estimateOf, phoneCloudError, runCloudSlice, type PhoneModel } from './slice-job'
+import { estimateOf, MATERIALS, phoneCloudError, phoneConfig, runCloudSlice, type PhoneModel } from './slice-job'
 import { boxStl } from './stl'
 import { createCloudStub } from './stub'
 
@@ -235,6 +235,15 @@ describe('the printer the cloud checks the plate with', () => {
     const out = await runCloudSlice(cloud, { model: model('Lantern.3mf', zipBytes(4096)), printer: A1, easy: EASY_GOALS.standard, material: 'pla', plate: 2 }, () => undefined)
     expect(out.collisions).toEqual([hit])
     expect(out.collisionPlate).toEqual(plate)
+  })
+})
+
+describe('the material of a phone slice', () => {
+  it.each(MATERIALS)('%s prints its first layer at its own nozzle and bed temperatures', (material) => {
+    const cfg = phoneConfig(EASY_GOALS.standard, { ...A1, nozzleCount: 2 }, material)
+    expect(cfg.nozzle_temperature).toHaveLength(2)
+    expect(cfg['nozzle_temperature_initial_layer']).toEqual(cfg.nozzle_temperature)
+    expect(cfg['hot_plate_temp_initial_layer']).toEqual(cfg['hot_plate_temp'])
   })
 })
 
