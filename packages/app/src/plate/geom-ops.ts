@@ -232,7 +232,7 @@ export async function orientSelected(): Promise<string> {
   const all: GeomMesh = { positions: [], indices: [] }
   for (const p of world) {
     const off = all.positions.length / 3
-    all.positions.push(...p.positions)
+    for (const v of p.positions) all.positions.push(v)
     for (const i of p.indices) all.indices.push(i + off)
   }
   const r = await geom().call<{ ranked: { matrix: number[][]; supportVolumeMm3: number; heightMm: number }[] }>('orient.rank', { mesh: all, options: {}, maxCandidates: 12 })

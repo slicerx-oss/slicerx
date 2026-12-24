@@ -87,6 +87,15 @@ describe('volumes', () => {
     expect(identity()).toHaveLength(16)
   })
 
+  it('takes an object of 100,000 vertices as a volume', async () => {
+    const big = await entry('cutter', 10, [110, 100, 15])
+    const positions = new Float32Array(300_000)
+    positions.set(big.parts[0]!.positions)
+    set({ plate: [...get().plate, { ...big, parts: [{ ...big.parts[0]!, positions }] }] })
+    await useObjectAsVolume(loader, 'negative', 'cutter', 'a')
+    expect(get().plate[0]!.volumes![0]!.part.positions).toHaveLength(300_000)
+  })
+
   it('needs a selected object and a different source', async () => {
     await expect(useObjectAsVolume(loader, 'negative', 'a', 'a')).rejects.toThrow(/different/)
     set({ selection: null, plate: [] })

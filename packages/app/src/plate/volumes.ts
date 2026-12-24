@@ -114,7 +114,7 @@ function mergeOne(parts: MeshPart[], name: string): MeshPart {
   const indices: number[] = []
   for (const p of parts) {
     const off = positions.length / 3
-    positions.push(...p.positions)
+    for (const v of p.positions) positions.push(v)
     for (const i of p.indices) indices.push(i + off)
   }
   return { name, slot: 1, positions: new Float32Array(positions), indices: new Uint32Array(indices) }
