@@ -81,6 +81,33 @@ describe('automatic import', () => {
     expect(get().plate[1]!.splitOf).toBe(get().plate[0]!.splitOf)
   })
 
+  it('keeps the bodies where the model has them when the unit is taken back, also after one was moved', async () => {
+    set({ bed: { widthMm: 256, depthMm: 256, heightMm: 256 } as never })
+    const stacked = result({ bodies: 2, apply: true, scale: 25.4 })
+    // the second body sits 5 mm along X from the first and 2 mm above the bed, as in the file
+    const p = stacked.objects[1]!.parts[0]!.mesh.positions as number[]
+    for (let i = 2; i < p.length; i += 3) p[i]! += 2
+    await addAutoImport(host, 'two.amf', new ArrayBuffer(4), async () => stacked)
+    const boxes = () => get().plate.map((e) => bounds(e.parts, e.transform)!)
+    get().openNote!.action!.run()
+    const [a, b] = boxes()
+    expect(sizeOf(a!)[0]).toBeCloseTo(1)
+    expect(b!.min[0] - a!.min[0]).toBeCloseTo(5)
+    expect(b!.min[1]).toBeCloseTo(a!.min[1])
+    expect(a!.min[2]).toBeCloseTo(0)
+    expect(b!.min[2]).toBeCloseTo(2)
+    // the two together are centered on the bed
+    expect((a!.min[0] + b!.max[0]) / 2).toBeCloseTo(128)
+    // moved apart by hand first, they stay apart
+    set({ plate: [] })
+    await addAutoImport(host, 'two.amf', new ArrayBuffer(4), async () => result({ bodies: 2, apply: true, scale: 25.4 }))
+    set((s) => ({ plate: s.plate.map((e, i) => (i === 1 ? { ...e, transform: e.transform.map((v, k) => (k === 13 ? v + 50.8 : v)) } : e)) }))
+    get().openNote!.action!.run()
+    const [c, d] = boxes()
+    expect(d!.min[0] - c!.min[0]).toBeCloseTo(5)
+    expect(d!.min[1] - c!.min[1]).toBeCloseTo(2)
+  })
+
   it('refuses a file with nothing in it and a name it does not route', async () => {
     await expect(addAutoImport(host, 'x.obj', new ArrayBuffer(1), async () => ({ ...result(), objects: [] }))).rejects.toThrow(/no geometry/)
     await expect(addAutoImport(host, 'x.txt', new ArrayBuffer(1))).rejects.toThrow(/not an STL/)

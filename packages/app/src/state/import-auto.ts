@@ -12,7 +12,7 @@ import { inStep } from '../plate/history'
 import { endIdleGeomWorker, fromGeom, toGeom, usesWorker, type GeomMesh } from '../geom/client'
 import type { AutoImport, Unit } from '../geom/cad'
 import type { StepConverter } from './import-step'
-import { centerOnBed, compose, dropToBed, setScale, type Mat4 } from '../plate/transform'
+import { bounds, centerOnBed, compose, dropToBed, identity, setScale, translate, type Mat4, type Vec3 } from '../plate/transform'
 import { repairChanged, rememberRepair, showRepairReport, type RepairEntry } from '../plate/repair-report'
 import { appStore, get, markStale, openNote, set, toast, type AppState, type PlateEntry } from './store'
 import { fitSettledFor, onFitSettled } from '../plate/fit-state'
@@ -377,7 +377,7 @@ export async function addAutoImport(host: Host, name: string, data: ArrayBuffer,
   if (u.autoApply) {
     const size = u.sizeAfter.map((v) => `${Math.round(v * 10) / 10}`).join(' x ')
     notes.unshift(`${name} looked like ${u.unit === 'inch' ? 'inches' : u.unit === 'meter' ? 'meters' : u.unit}, so it was scaled to ${size} mm.`)
-    openNote(notes.join(' '), { label: 'Use as millimeters', run: () => useAsMillimeters(ids) })
+    openNote(notes.join(' '), { label: 'Use as millimeters', run: () => useAsMillimeters(ids, u.scale) })
   } else if (notes.length && result.warnings.length) toast(`${name}: ${notes.join(' ')}`, 'warn', action ?? undefined)
   // what the file's colors became is the point of the note when it says it, so it takes two lines before Details
   else if (notes.length) openNote(`${name}: ${notes.join(' ')}`, action ?? undefined, colorNote ? { wrap: true } : {})
@@ -449,17 +449,26 @@ export async function checkCrossings(host: Host, name: string, objects: { id: st
   return { fixed, left }
 }
 
-/** Takes the unit scale back off the given objects (the undo for a detected unit). */
-export function useAsMillimeters(ids: string[]): void {
+/**
+ * Takes the unit scale back off the given objects (the undo for a detected unit). `scale` is the one the import put on:
+ * the distances between the objects shrink with them, so the bodies of one file keep their places relative to each other.
+ */
+export function useAsMillimeters(ids: string[], scale = 1): void {
   const { bed } = get()
   const mark = new Set(ids)
-  set((s) => ({
-    plate: s.plate.map((p) => {
-      if (!mark.has(p.id)) return p
-      let m = setScale(p.parts, p.transform, [1, 1, 1])
-      m = dropToBed(p.parts, centerOnBed(p.parts, m, bed))
-      return { ...p, transform: m }
-    }),
-  }))
+  const back = new Map<string, Mat4>()
+  for (const p of get().plate) {
+    if (!mark.has(p.id)) continue
+    const m = setScale(p.parts, p.transform, [1, 1, 1])
+    const b = bounds(p.parts, m)
+    // setScale keeps the object's center in X and Y and its bottom, so those move to where they are at file size
+    const d: Vec3 = b ? ([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.min[2]].map((v) => v / scale - v) as Vec3) : [0, 0, 0]
+    back.set(p.id, translate(m, d))
+  }
+  // one move for all of them: centered on the bed together, the lowest on it
+  const boxes = get().plate.flatMap((p) => (back.has(p.id) ? (bounds(p.parts, back.get(p.id)!) ?? []) : []))
+  const corners = [{ positions: new Float32Array(boxes.flatMap((b) => [...b.min, ...b.max])) }]
+  const by = dropToBed(corners, centerOnBed(corners, identity(), bed)).slice(12, 15) as Vec3
+  set((s) => ({ plate: s.plate.map((p) => (back.has(p.id) ? { ...p, transform: translate(back.get(p.id)!, by) } : p)) }))
   markStale()
 }

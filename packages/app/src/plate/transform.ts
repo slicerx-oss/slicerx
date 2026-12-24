@@ -151,7 +151,7 @@ export function sizeOf(b: Box): Vec3 {
   return [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]]
 }
 
-function translate(m: Mat4, d: Vec3): Mat4 {
+export function translate(m: Mat4, d: Vec3): Mat4 {
   const out = [...m]
   out[12] = (out[12] ?? 0) + d[0]
   out[13] = (out[13] ?? 0) + d[1]
