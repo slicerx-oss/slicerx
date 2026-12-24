@@ -313,6 +313,19 @@ describe('the waits between the sheet and a start', () => {
     expect(get().toast).toMatchObject({ text: STALE_SLICE, tone: 'error' })
   })
 
+  it('says why when the file cannot be prepared, and sends nothing', async () => {
+    const g = gate()
+    const e = engine({ prepare: g })
+    g.wait = Promise.reject(new Error('BamBuddy did not answer'))
+    g.wait.catch(() => undefined)
+    await slicePlate(e.host)
+    await confirm(e.host, PREPARED)
+    expect(g.reached).toBe(1)
+    expect(get().toast).toMatchObject({ text: 'BamBuddy did not answer', tone: 'error' })
+    expect(e.uploads).toEqual([])
+    expect(e.started).toEqual([])
+  })
+
   it('starts locally when nothing changed while the file was prepared', async () => {
     const g = gate()
     const e = engine({ hub: true, prepare: g })

@@ -282,7 +282,14 @@ async function sendNow(host: Host, printer: PrinterInfo): Promise<void> {
     // A plugin that rewrites files (BamBuddy stamps a non-Bambu profile) prepares them first, so the hash on the
     // approval is the hash of the bytes that will be posted. Every other printer gets the file as it is.
     const prepare = conn?.printers.prepareUpload
-    if (prepare && pluginHas(printer.plugin, 'rewrites_upload')) file = await prepare(printer.id, file)
+    if (prepare && pluginHas(printer.plugin, 'rewrites_upload')) {
+      try {
+        file = await prepare(printer.id, file)
+      } catch (e) {
+        toast(e instanceof Error ? e.message : `Could not reach ${printer.name}`, 'error')
+        return 'done'
+      }
+    }
     const check = checkFor(file.name, file.sha256)
     if (check.errors.length) {
       toast(check.errors[0]!, 'error')
