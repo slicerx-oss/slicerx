@@ -497,6 +497,37 @@ fn the_head_has_a_top() {
     assert_eq!(head, 0, "{:?}", kinds(&r));
 }
 
+/// A part narrow below and wide above can clear the lower piece of the head and still stand in the way of the one over it.
+#[test]
+fn a_wide_top_over_a_thin_stem_meets_the_upper_part_of_the_head() {
+    // A 60 mm cap from 26 to 33 mm on a 10 mm stem: beside it the P1S's hotend (up to 20 mm over the nozzle) finds only
+    // air under the cap, and the body above it runs into the cap, which ends below the 34 mm of the gantry.
+    let mushroom = mesh(vec![
+        cuboid([25.0, 35.0], [25.0, 35.0], [0.0, 26.0], 1),
+        cuboid([0.0, 60.0], [0.0, 60.0], [26.0, 33.0], 1),
+    ]);
+    let r = run(
+        &[
+            ("mushroom", mushroom, 70.0, 70.0),
+            ("tile", block(15.0, 15.0, 4.0), 135.0, 92.5),
+        ],
+        json!({
+            "printer_model": "Bambu Lab P1S", "extruder_clearance_max_radius": 68, "extruder_clearance_height_to_rod": 34,
+            "extruder_clearance_dist_to_rod": 33, "extruder_clearance_height_to_lid": 90, "nozzle_height": 4.2,
+            "printable_area": ["0x0", "256x0", "256x256", "0x256"], "printable_height": 250,
+        }),
+        json!({"printerId": "bambu-p1s"}),
+    );
+    let hit = (
+        Kind::Hotend,
+        Part::Toolhead,
+        Severity::Hit,
+        "tile".into(),
+        "mushroom".into(),
+    );
+    assert!(kinds(&r).contains(&hit), "{:?}", kinds(&r));
+}
+
 #[test]
 fn the_nozzle_strikes_only_where_it_touches_the_part() {
     // A low box 3 mm beside a tall one printed before it: the toolhead's body reaches the tall box, the nozzle tip does

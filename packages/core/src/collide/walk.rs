@@ -393,7 +393,7 @@ impl Walker<'_> {
             let top = f64::from(o.top);
             if n.head {
                 let fields = m.fields(n.j, head);
-                let mut best: Option<(usize, f64, bool)> = None;
+                let mut under: Vec<(usize, f64, bool)> = Vec::new();
                 for (ci, c) in m
                     .heads
                     .get(head)
@@ -408,13 +408,16 @@ impl Walker<'_> {
                     // How far the part rises past the box's underside; past the box's top it may hold nothing inside the
                     // box, which is checked on the mesh below.
                     let d = v - (z + c.z0);
-                    if d > f64::from(EPS) && best.is_none_or(|(_, b, _)| d > b) {
-                        best = Some((ci, d, v > z + c.z1));
+                    if d > f64::from(EPS) {
+                        under.push((ci, d, v > z + c.z1));
                     }
                 }
-                if let Some((ci, d, above)) = best
-                    && let Some(c) = m.heads.get(head).and_then(|h| h.get(ci))
-                    && (!above
+                // The deepest box that holds some of the part: under a wide top the lower boxes may hold none.
+                crate::sorting::sort_by(&mut under, |a, b| b.1.total_cmp(&a.1));
+                let boxes = m.heads.get(head).map_or(&[][..], Vec::as_slice);
+                let met = under.iter().find_map(|&(ci, d, above)| {
+                    let c = boxes.get(ci)?;
+                    let holds = !above
                         || *self
                             .inside
                             .entry((n.j, head, ci, [x.to_bits(), y.to_bits(), z.to_bits()]))
@@ -426,8 +429,10 @@ impl Walker<'_> {
                                     z + c.z1,
                                     [x, y],
                                 )
-                            }))
-                {
+                            });
+                    holds.then_some((c, d))
+                });
+                if let Some((c, d)) = met {
                     let tip = c.z0 < super::TIP_Z;
                     let kind = pr.leg.unwrap_or(if pr.travel && tip {
                         Kind::NozzleTravelThroughPart
