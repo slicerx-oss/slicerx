@@ -13,6 +13,11 @@ use crate::template::{Context, Value};
 /// Orca 2.4.2's default `filename_format`.
 pub const DEFAULT_FORMAT: &str = "{input_filename_base}_{filament_type[initial_tool]}_{print_time}.gcode";
 
+/// The model files an object can be named after.
+const MODEL_EXTENSIONS: [&str; 10] = [
+    "stl", "3mf", "sx3mf", "obj", "amf", "step", "stp", "iges", "igs", "json",
+];
+
 /// What the plate knows that the settings do not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NameInfo {
@@ -169,7 +174,11 @@ pub fn file_name(cfg: &PrintConfig, info: &NameInfo, gcode: &[u8], binary: bool)
     let mm: f64 = t.mm.iter().sum();
     let cm3: f64 = t.cm3.iter().sum();
     let first = info.objects.first().map_or("", String::as_str);
-    let base = first.rsplit_once('.').map_or(first, |(b, _)| b);
+    // Only a model file's extension is cut: "Bracket 1.5" is a whole name.
+    let base = match first.rsplit_once('.') {
+        Some((b, ext)) if MODEL_EXTENSIONS.iter().any(|m| ext.eq_ignore_ascii_case(m)) => b,
+        _ => first,
+    };
     let base = if base.is_empty() { "plate" } else { base };
     let nozzles = match cfg.raw.get("nozzle_diameter") {
         Some(serde_json::Value::Array(a)) => a.len().max(1),
@@ -327,5 +336,24 @@ mod tests {
         cfg.raw
             .insert("filename_format".into(), serde_json::json!("{no_such_key}"));
         assert!(file_name(&cfg, &info, &footer(), false).is_err());
+    }
+
+    #[test]
+    fn a_point_in_an_objects_name_is_not_an_extension() {
+        let mut cfg = PrintConfig::default();
+        cfg.raw.insert("filament_type".into(), serde_json::json!(["PLA"]));
+        for (object, want) in [
+            ("Bracket 1.5", "Bracket 1.5_PLA_1h3m.gcode"),
+            ("Spacer 2.5 mm", "Spacer 2.5 mm_PLA_1h3m.gcode"),
+            ("Bracket 1.5.STEP", "Bracket 1.5_PLA_1h3m.gcode"),
+            ("lid.sx3mf", "lid_PLA_1h3m.gcode"),
+            ("cube.json", "cube_PLA_1h3m.gcode"),
+        ] {
+            let info = NameInfo {
+                objects: vec![object.into()],
+                ..NameInfo::default()
+            };
+            assert_eq!(file_name(&cfg, &info, &footer(), false).unwrap(), want);
+        }
     }
 }
