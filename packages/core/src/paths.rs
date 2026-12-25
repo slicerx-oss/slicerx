@@ -3319,7 +3319,7 @@ fn motion_time(l: &LayerPaths, cfg: &PrintConfig, lim: &crate::motion::Limits) -
             .copied()
             .unwrap_or_else(|| cfg.filament_area(slot))
     };
-    let first_layer = l.index == 0;
+    let first_layer = l.local == 0;
     let h = f64::from(l.height);
     let e_move = |de: f64| Move {
         d: [0.0, 0.0, 0.0, de],

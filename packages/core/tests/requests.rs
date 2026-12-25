@@ -2800,6 +2800,56 @@ fn print_by_object_finishes_each_object_before_the_next() {
     );
 }
 
+#[test]
+fn every_object_printed_by_object_starts_on_a_first_layer() {
+    // Both boxes stand on the bare bed, so each one's first layer accelerates, travels and extrudes as a first layer.
+    let run = two_boxes(
+        60.0,
+        json!({
+            "brim_width": 0, "skirt_loops": 0, "print_sequence": "by object", "gcode_flavor": "marlin2",
+            "default_acceleration": 4000, "outer_wall_acceleration": 3000, "initial_layer_acceleration": 800,
+            "travel_speed": 300, "initial_layer_travel_speed": 100,
+            "set_other_flow_ratios": true, "first_layer_flow_ratio": 0.8,
+        }),
+    );
+    let g = text(&run);
+    let layers: Vec<&str> = g.split(sx_core::extras::layer_mark(&g)).skip(1).collect();
+    // The print accelerations and travel feed rates of a layer, and the E per mm of its outer wall.
+    let read = |n: usize| {
+        let (mut accel, mut travel) = (Vec::new(), Vec::new());
+        for l in layers[n].lines() {
+            if l.starts_with("M204") {
+                accel.extend(field(l, 'P').or_else(|| field(l, 'S')));
+            } else if l.starts_with("G0 X") {
+                travel.extend(field(l, 'F'));
+            }
+        }
+        let m = outer_wall_moves(&g, n);
+        let (e, mm) = m.windows(2).fold((0.0, 0.0), |(e, mm), w| {
+            (e + w[1].3, mm + (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+        });
+        for v in [&mut accel, &mut travel] {
+            v.sort_by(f64::total_cmp);
+            v.dedup();
+        }
+        (accel, travel, e / mm)
+    };
+    let (a, b, above) = (read(0), read(100), read(101));
+    assert_eq!(
+        (a.0.as_slice(), a.1.as_slice()),
+        ([800.0].as_slice(), [6000.0].as_slice())
+    );
+    assert!(
+        above.0.contains(&3000.0) && above.1.contains(&18000.0),
+        "{above:?}"
+    );
+    assert_eq!((&b.0, &b.1), (&a.0, &a.1));
+    assert!((b.2 - a.2).abs() < a.2 * 0.01, "{} against {}", b.2, a.2);
+    // The layer over it picks up from there as the one over the first box's first layer does.
+    let accels = |n: usize| -> Vec<&str> { layers[n].lines().filter(|l| l.starts_with("M204")).collect() };
+    assert_eq!(accels(101), accels(1));
+}
+
 /// Two 20 mm boxes, left one with the plate's settings and the right one with `right` on top.
 fn boxes_with_settings(right: Value, config: Value) -> SliceRun {
     let cube = Arc::new(one_box([0.0, 20.0], [0.0, 20.0], [0.0, 6.0]));

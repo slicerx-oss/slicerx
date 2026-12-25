@@ -65,7 +65,7 @@ pub(crate) fn slice_range(
             // goes into its paths.
             if session.has_object_settings(k) {
                 for l in out.layers.iter_mut().filter(|l| l.cfg == 0) {
-                    carry_flow(&mut l.paths, &cfg, config, l.index + offset == 0);
+                    carry_flow(&mut l.paths, &cfg, config, l.local == 0);
                 }
             }
             // The writer sets what changes from the layer below; below a later object's first layer is the

@@ -1537,7 +1537,7 @@ fn footer_body(out: &SliceOutput, c: &PrintConfig, flavor: GcodeFlavor) -> Resul
             if !crate::motion::accel_enabled(lc) {
                 return String::new();
             }
-            let mut motion = crate::motion::Motion::new(&slot, flavor, l.index == 0);
+            let mut motion = crate::motion::Motion::new(&slot, flavor, l.local == 0);
             let mut state = crate::motion::Written {
                 accel: l.paths.last().map_or(0, |p| motion.print_accel(p.feature)),
                 ..Default::default()
@@ -2135,8 +2135,9 @@ fn emit_layer(
     let mut retract = e_units(rc.retraction_length);
     let mut retract_feed = feed(rc.retraction_speed);
     // Orca's `GCodeWriter::travel_to_xy` and `_travel_to_z`: the first layer travels at
-    // `initial_layer_travel_speed`, and Z moves at `travel_speed_z` unless that is 0, then at the travel speed.
-    let first_layer_travel = if l.index == 0 {
+    // `initial_layer_travel_speed` (by object, each object's first layer does), and Z moves at `travel_speed_z` unless
+    // that is 0, then at the travel speed.
+    let first_layer_travel = if l.local == 0 {
         initial_layer_travel_speed(c)
     } else {
         c.travel_speed
@@ -2244,7 +2245,7 @@ fn emit_layer(
     let accel_on = crate::motion::accel_enabled(c);
     // The wipe belongs to the layer below: it runs at that layer's acceleration, with its settings and filament.
     let below_cfg = prev.for_slot(l.start_tool.max(1));
-    let below_first = l.index == 1;
+    let below_first = l.local == 1;
     // What the layer below left in effect (0: not known): its last path's acceleration, unless custom G-code that
     // may set one of its own came after that path (a timelapse block that ends the layer, or this layer change's
     // G-code before the retraction).
@@ -2539,7 +2540,7 @@ fn emit_layer(
         (hop > 0 && !l.paths.is_empty() && !spiral && !vase_step && l.lift_z <= 0.0 && !custom_here)
             .then_some(Lift::Ramp)
     } else {
-        (retracts && lift_ok && lift_allowed(&rc, l.index == 0, last_fill) && l.lift_z <= 0.0 && !custom_here)
+        (retracts && lift_ok && lift_allowed(&rc, l.local == 0, last_fill) && l.lift_z <= 0.0 && !custom_here)
             .then(|| Lift::of_layer_change(&rc))
     };
     // A lift made before custom G-code that the next travel keeps and comes down from.
@@ -2709,7 +2710,7 @@ fn emit_layer(
     // The role-based extrusion multipliers of this layer.
     let role_flow: Vec<f64> = Feature::ALL
         .iter()
-        .map(|&f| c.role_flow_ratio(f, l.index == 0))
+        .map(|&f| c.role_flow_ratio(f, l.local == 0))
         .collect();
     // `small_area_infill_flow_compensation`: short solid infill lines extrude less (smallflow.rs).
     let small_area = crate::smallflow::Compensator::of(c);
@@ -2761,7 +2762,7 @@ fn emit_layer(
     let slot_cfgs: Vec<std::borrow::Cow<'_, PrintConfig>> = (0..=top_tool).map(|t| c.for_slot(t)).collect();
     let mut motions: Vec<crate::motion::Motion<'_>> = slot_cfgs
         .iter()
-        .map(|s| crate::motion::Motion::new(s, flavor, l.index == 0))
+        .map(|s| crate::motion::Motion::new(s, flavor, l.local == 0))
         .collect();
     for (_, text) in blocks.iter().filter(|(s, _)| *s == crate::timelapse::Spot::Start) {
         if pending_lift.take().is_some() {
@@ -3051,7 +3052,7 @@ fn emit_layer(
                 && lift_ok
                 && !pending_drop
                 && style.active(retract)
-                && lift_allowed(&rc, l.index == 0, last_fill)
+                && lift_allowed(&rc, l.local == 0, last_fill)
             {
                 // The lift and the change template's moves are travels of the layer (on a Bambu Lab printer).
                 if accel_on && crate::firmware::bambu_printer(c, flavor) {
@@ -3588,7 +3589,7 @@ fn emit_layer(
                 None if kind == Lift::Ramp
                     && retracted
                     && lift_ok
-                    && lift_allowed(&rc, l.index == 0, last_fill) =>
+                    && lift_allowed(&rc, l.local == 0, last_fill) =>
                 {
                     write_normal_lift(b, z + hop, z_feed);
                     lifted = true;
@@ -3625,7 +3626,7 @@ fn emit_layer(
             }
             retracted = true;
             retracted_by = retract;
-            if lift_ok && !lifted && !lift_settled && lift_allowed(&rc, l.index == 0, last_fill) {
+            if lift_ok && !lifted && !lift_settled && lift_allowed(&rc, l.local == 0, last_fill) {
                 // A travel that retracts lifts as Orca's needs_retraction picks: Auto Lift slopes, the others are
                 // their own kind. A ramp lift climbs along the travel (straight up at 0 or 90 degrees, or over a
                 // zone no way round clears).
@@ -3913,7 +3914,7 @@ fn emit_layer(
         };
         let mut prev = start;
         let mut e_sum = 0i64;
-        let small = small_area.as_ref().filter(|s| s.applies(p.feature, l.index == 0));
+        let small = small_area.as_ref().filter(|s| s.applies(p.feature, l.local == 0));
         let line_e = |len: f64| e_units(len * e_per_mm * small.map_or(1.0, |s| s.factor(len)));
         // Points with their own Z and flow: a spiral vase layer, or the sloped parts of a scarf seam.
         let spans = (!l.zs.is_empty())
