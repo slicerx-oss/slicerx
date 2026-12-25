@@ -118,9 +118,11 @@ test.describe('a desktop window', () => {
 
   test('on a desktop the slow 3D notice is one short line, with the reason behind Details', async ({ page }) => {
     await openModel(page)
-    const reason = 'Hardware acceleration looks off in this browser. Turn it on in the browser settings and reload.'
+    // Not the reason this browser's own notice gives as it draws in software: the same words are told once a visit, so
+    // the notice sent here would never show, and the checks would race the time the page's own has left.
+    const reason = 'The graphics driver stopped answering. Update it, then reload the page to try the 3D view again.'
     await page.evaluate((r) => (window as unknown as { __vp: { emit(e: string, p: unknown): void } }).__vp.emit('degrade', { message: 'The 3D view will be slow here.', details: r }), reason)
-    const toast = page.getByTestId('toast').filter({ hasText: 'The 3D view will be slow here.' }).last()
+    const toast = page.getByTestId('toast').filter({ hasText: reason })
     await expect(toast.locator('.sx-toast-lead')).toHaveText('The 3D view will be slow here.')
     await expect(toast.locator('.sx-toast-more')).toBeHidden()
     await toast.getByTestId('toast-details').click()
