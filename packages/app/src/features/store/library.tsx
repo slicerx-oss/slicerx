@@ -186,10 +186,10 @@ function Filters({ text, setText }: { text: string; setText: (t: string) => void
 /** Featured design and the rows. */
 function Rows() {
   const store = useStore()
-  const { session } = useSession()
+  const { session, settled } = useSession()
   const signedIn = Boolean(session)
-  const trending = useQuery(rowQuery(store, 'trending', signedIn))
-  const popular = useQuery(rowQuery(store, 'popular', signedIn))
+  const trending = useQuery(rowQuery(store, 'trending', signedIn, settled))
+  const popular = useQuery(rowQuery(store, 'popular', signedIn, settled))
   const featured = pickFeatured(trending.data, popular.data)
   const waiting = trending.isPending || popular.isPending
   return (
@@ -239,8 +239,8 @@ function RowFrame({ title, note, onSeeAll, children, id, kind = 'designs' }: { t
 
 function ListingRow({ row, title, note, sort, featured }: { row: RowId; title: string; note: string; sort: LibrarySort; featured: ListingCard | null }) {
   const store = useStore()
-  const { session } = useSession()
-  const q = useQuery(rowQuery(store, row, Boolean(session)))
+  const { session, settled } = useSession()
+  const q = useQuery(rowQuery(store, row, Boolean(session), settled))
   const items = withoutFeatured(q.data ?? [], featured)
   if (q.isError || (q.isSuccess && items.length === 0)) return null
   const ranked = row === 'popular' || row === 'trending'
@@ -515,8 +515,8 @@ function Card({ item, rank, stat = 'downloads' }: { item: ListingCard; rank?: nu
 function Grid({ onBack }: { onBack: () => void }) {
   const store = useStore()
   const filter = useLibraryFilter()
-  const { session } = useSession()
-  const list = useInfiniteQuery(listingsQuery(store, filter, Boolean(session)))
+  const { session, settled } = useSession()
+  const list = useInfiniteQuery(listingsQuery(store, filter, Boolean(session), settled))
   const items = useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? [], [list.data])
   const q = filter.query.trim()
   const heading = filter.saved ? 'Saved' : q ? `Results for ${q}` : filter.category !== 'all' ? label(filter.category) : SORT_TITLE[filter.sort]

@@ -12,8 +12,11 @@ export function useStore(): StoreClient | undefined {
   return (useHost() as EditionHost).store
 }
 
-/** The full grid. The Saved filter and the ranked sorts come as one list from the store; the rest pages through the catalog. */
-export function listingsQuery(store: StoreClient | undefined, f: LibraryFilter, signedIn = false) {
+/**
+ * The full grid. The Saved filter and the ranked sorts come as one list from the store; the rest pages through the
+ * catalog. It waits for `settled` (useSession), like the rows.
+ */
+export function listingsQuery(store: StoreClient | undefined, f: LibraryFilter, signedIn = false, settled = true) {
   return infiniteQueryOptions({
     queryKey: ['library', f.category, f.query.trim(), f.sort, f.saved, signedIn],
     queryFn: async ({ pageParam }): Promise<{ items: ListingCard[]; next: string | undefined }> => {
@@ -26,6 +29,7 @@ export function listingsQuery(store: StoreClient | undefined, f: LibraryFilter, 
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next,
+    enabled: settled,
     staleTime: 60_000,
   })
 }
@@ -84,17 +88,21 @@ function watchSession(store: StoreClient, client: QueryClient): () => void {
   }
 }
 
-/** The signed-in member, kept current when the session changes or the window regains focus (after signing in on the website). */
-export function useSession(): { session: Session | null; ready: boolean } {
+/**
+ * The signed-in member, kept current when the session changes or the window regains focus (after signing in on the
+ * website). `settled` once the first read answered or failed a first time: what waits for it is not held by its retries.
+ */
+export function useSession(): { session: Session | null; ready: boolean; settled: boolean } {
   const store = useStore()
   const client = useQueryClient()
   const q = useQuery({ queryKey: ['session'], queryFn: async () => (store ? store.session() : null), enabled: Boolean(store), staleTime: 30_000 })
   useEffect(() => (store ? watchSession(store, client) : undefined), [store, client])
-  return { session: q.data ?? null, ready: !store || q.isSuccess || q.isError }
+  const ready = !store || q.isSuccess || q.isError
+  return { session: q.data ?? null, ready, settled: ready || q.failureCount > 0 }
 }
 
-/** One row on the Library's front page. */
-export function rowQuery(store: StoreClient | undefined, row: RowId, signedIn: boolean) {
+/** One row on the Library's front page. It waits for `settled` (useSession), so it is not read signed out and then again. */
+export function rowQuery(store: StoreClient | undefined, row: RowId, signedIn: boolean, settled: boolean) {
   return queryOptions<ListingCard[]>({
     queryKey: ['library', 'row', row, signedIn],
     queryFn: async () => {
@@ -110,7 +118,7 @@ export function rowQuery(store: StoreClient | undefined, row: RowId, signedIn: b
           return signedIn ? store.recommended({ limit: ROW_LIMIT }) : []
       }
     },
-    enabled: Boolean(store) && (row !== 'liked' || signedIn),
+    enabled: settled && Boolean(store) && (row !== 'liked' || signedIn),
     staleTime: 60_000,
     // A row that fails is hidden, so do not hold the page on retries.
     retry: 1,

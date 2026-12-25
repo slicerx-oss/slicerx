@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
-// How much the Vault's front page asks the store for: one session subscription however many cards show. The real store client runs against a stand-in for the project's REST API that counts requests.
+// How much the Vault's front page asks the store for: one session subscription however many cards show, and each row
+// read once. The real store client runs against a stand-in for the project's REST API that counts requests.
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement, StrictMode } from 'react'
@@ -35,15 +36,14 @@ const RELATIONS: Record<string, Record<string, unknown>[]> = {
 
 const encode = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '')
 
-/** The Vault's front page over a counting REST stand-in. `fail` names a relation that answers with an error. */
-function open(o: { signedIn: boolean; fail?: string; strict?: boolean }) {
+/** The Vault's front page over a counting REST stand-in. With `sessionFails` the account cannot be read. */
+function open(o: { signedIn: boolean; sessionFails?: boolean; strict?: boolean }) {
   const asked: string[] = []
-  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
     const relation = url.pathname.replace('/rest/v1/', '')
     asked.push(relation)
-    if (relation === o.fail) return reply({ code: 'XX000', message: 'down' }, 500)
     return reply(RELATIONS[relation] ?? [])
   })
   const expires = Math.floor(Date.now() / 1000) + 3600
@@ -61,11 +61,13 @@ function open(o: { signedIn: boolean; fail?: string; strict?: boolean }) {
       off()
     }
   })
-  const host = { kind: 'desktop', capabilities: { secureStorage: false }, store: { ...base, onSessionChange } } as unknown as Host
+  const down = { session: async () => Promise.reject(new Error('down')), onSessionChange: () => () => undefined }
+  const store: StoreClient = { ...base, onSessionChange, ...(o.sessionFails ? down : {}) }
+  const host = { kind: 'desktop', capabilities: { secureStorage: false }, store } as unknown as Host
   const page = createElement(QueryClientProvider, { client: new QueryClient() }, createElement(HostContext.Provider, { value: host }, createElement(Library)))
   const view = render(o.strict ? createElement(StrictMode, null, page) : page)
   const of = (...relations: string[]) => asked.filter((r) => relations.includes(r)).length
-  return { asked, of, view, onSessionChange, live: () => live }
+  return { asked, of, view, store, onSessionChange, live: () => live }
 }
 
 /** Waits until the page has asked for nothing for a while. */
@@ -105,5 +107,46 @@ describe('what the Vault asks for', () => {
     expect(v.live()).toBe(1)
     v.view.unmount()
     expect(v.live()).toBe(0)
+  })
+
+  it('reads each row once for a signed-in person, and shows the same designs in the same order', async () => {
+    const v = open({ signedIn: true })
+    await waitFor(() => expect(cards().length).toBeGreaterThan(40))
+    await quiet(v.asked)
+    // Popular and Recent.
+    expect(v.of('library_listings')).toBe(2)
+    expect(v.of('rpc/trending_listings')).toBe(1)
+    expect(v.of('rpc/recommended_listings')).toBe(1)
+    const popular = (await v.store.listListings({ sort: 'popular', limit: 12 })).items
+    const recent = (await v.store.listListings({ sort: 'new', limit: 12 })).items
+    const trending = await v.store.trending({ days: 7, limit: 12 })
+    const liked = await v.store.recommended({ limit: 12 })
+    const featured = trending[0]!.listing.id
+    const want = [popular, recent, trending, liked].flatMap((r) => r.map((c) => c.listing.id).filter((id) => id !== featured))
+    expect(cards()).toEqual(want)
+  })
+
+  it('reads the grid once for a signed-in person', async () => {
+    setLibraryFilter({ view: 'grid' })
+    const v = open({ signedIn: true })
+    await waitFor(() => expect(cards()).toHaveLength(12))
+    await quiet(v.asked)
+    expect(v.of('library_listings')).toBe(1)
+  })
+
+  it('reads each row once for a visitor, without asking for an account', async () => {
+    const v = open({ signedIn: false })
+    await waitFor(() => expect(cards()).toHaveLength(33))
+    await quiet(v.asked)
+    expect(v.of('library_listings')).toBe(2)
+    expect(v.of('rpc/trending_listings')).toBe(1)
+    expect(v.of('profiles')).toBe(0)
+  })
+
+  it('shows the rows without waiting for the retries of an account that cannot be read', async () => {
+    const v = open({ signedIn: true, sessionFails: true })
+    // The first retry alone waits a second.
+    await waitFor(() => expect(cards().length).toBeGreaterThanOrEqual(33), { timeout: 900 })
+    expect(v.of('library_listings')).toBe(2)
   })
 })
