@@ -395,6 +395,42 @@ pub fn file_line(base: u32, rel: u32, progress: &[u32]) -> u32 {
     }
 }
 
+/// [`file_line`] for one layer's offsets in turn. Offsets mostly rise, so the place in the progress lines moves on
+/// from the last one and starts over only when an offset is lower.
+pub(crate) struct FileLines<'a> {
+    base: u32,
+    rest: &'a [u32],
+    skipped: usize,
+    last: u32,
+}
+
+impl<'a> FileLines<'a> {
+    pub(crate) fn new(base: u32, progress: &'a [u32]) -> Self {
+        let from = progress.partition_point(|&p| p <= base);
+        Self {
+            base,
+            rest: progress.get(from..).unwrap_or(&[]),
+            skipped: 0,
+            last: 0,
+        }
+    }
+
+    pub(crate) fn line(&mut self, rel: u32) -> u32 {
+        if rel < self.last {
+            self.skipped = 0;
+        }
+        self.last = rel;
+        let own = self.base.saturating_add(rel);
+        let after = |skipped: usize| own.saturating_add(u32::try_from(skipped).unwrap_or(u32::MAX));
+        while let Some(&p) = self.rest.get(self.skipped)
+            && p <= after(self.skipped)
+        {
+            self.skipped += 1;
+        }
+        after(self.skipped)
+    }
+}
+
 /// Line offsets that are not known: the layer's G-code did not match its paths.
 pub const LINE_UNKNOWN: u32 = u32::MAX;
 
@@ -422,19 +458,18 @@ pub fn relative(layers: &[(u32, LayerExtras)]) -> (Vec<SegExtra>, Vec<u8>) {
 /// `first_emitted` the index of the first layer that has G-code (0, or the resume layer). The tables are sized up
 /// front and each layer's extras are freed once copied.
 pub fn finish(layers: Vec<(u32, LayerExtras)>, first_emitted: u32, gcode: &str) -> (Vec<SegExtra>, Vec<u8>) {
-    let marker_lines = layer_lines(gcode);
-    let progress = progress_lines(gcode);
+    let (marker_lines, progress) = crate::par::join(|| layer_lines(gcode), || progress_lines(gcode));
     let mut segs = Vec::with_capacity(layers.iter().map(|l| l.1.segs.len()).sum());
     let mut travels = Vec::with_capacity(layers.iter().map(|l| l.1.travels.len()).sum());
     for (index, extras) in layers {
-        let base = index
+        let mut lines = index
             .checked_sub(first_emitted)
             .and_then(|k| marker_lines.get(k as usize))
-            .copied();
+            .map(|&base| FileLines::new(base, &progress));
         segs.extend(extras.segs.into_iter().map(|mut s| {
-            s.line = match base {
+            s.line = match &mut lines {
                 // Offset 0 is the marker, never a move: the path was not found.
-                Some(b) if extras.matched && s.line != 0 => file_line(b, s.line, &progress),
+                Some(l) if extras.matched && s.line != 0 => l.line(s.line),
                 _ => 0,
             };
             s
@@ -490,6 +525,38 @@ mod tests {
         let lines: Vec<u32> = (1..=4).map(|r| file_line(1, r, &p)).collect();
         assert_eq!(lines, vec![2, 4, 5, 7]);
         assert_eq!(file_line(1, 2, &[]), 3);
+    }
+
+    #[test]
+    fn lines_read_in_turn_are_the_lines_looked_up_one_by_one() {
+        // a small generator of its own, so the cases are the same in every run
+        let mut seed = 7u32;
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % n
+        };
+        for gap in [1, 2, 5, 40] {
+            let mut at = 0;
+            let progress: Vec<u32> = (0..200)
+                .map(|_| {
+                    at += 1 + next(gap);
+                    at
+                })
+                .collect();
+            for base in [0, 1, 17, 150, 9000] {
+                let mut lines = FileLines::new(base, &progress);
+                let mut rel = 0;
+                for _ in 0..400 {
+                    // mostly rising, sometimes the same again, sometimes back
+                    rel = if next(9) == 0 {
+                        next(rel + 1)
+                    } else {
+                        rel + next(4)
+                    };
+                    assert_eq!(lines.line(rel), file_line(base, rel, &progress), "{base} {rel}");
+                }
+            }
+        }
     }
 
     #[test]

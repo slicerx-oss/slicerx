@@ -528,17 +528,21 @@ pub fn stitch_lines(chunks: &[&[u8]], layer_lines: &[u32], progress_lines: &[u32
             let block = c.get(at..at + i.segments * EXTRA_BYTES).unwrap_or(&[]);
             if i.layer_lines {
                 let mut l = 0usize;
+                let lines_of = |l: usize| {
+                    let base = (layer0 + l).checked_sub(skip).and_then(|j| layer_lines.get(j));
+                    base.map(|&b| crate::extras::FileLines::new(b, progress_lines))
+                };
+                let mut lines = lines_of(l);
                 let (records, _) = block.as_chunks::<EXTRA_BYTES>();
                 for (k, rec) in records.iter().enumerate() {
                     while l + 1 < i.layers && rd32(c, i.layer_start + (l + 1) * 4)? as usize <= k {
                         l += 1;
+                        lines = lines_of(l);
                     }
                     let [f0, f1, f2, f3, r0, r1, r2, r3] = *rec;
                     let rel = u32::from_le_bytes([r0, r1, r2, r3]);
-                    let line = match (layer0 + l).checked_sub(skip).and_then(|j| layer_lines.get(j)) {
-                        Some(&base) if rel != crate::extras::LINE_UNKNOWN => {
-                            crate::extras::file_line(base, rel, progress_lines)
-                        }
+                    let line = match &mut lines {
+                        Some(at) if rel != crate::extras::LINE_UNKNOWN => at.line(rel),
                         _ => 0,
                     };
                     b.extend_from_slice(&[f0, f1, f2, f3]);
