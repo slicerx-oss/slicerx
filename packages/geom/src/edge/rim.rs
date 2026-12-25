@@ -231,15 +231,44 @@ impl<'a> Ctx<'a> {
             .map_or(-1.0, f64::signum);
         let along = vec3::dot(vec3::sub(self.centroid(cyl_tri), center), normal).signum();
         let plane_room = self.plane_room(pf, &rim_keys, center, radius, out, &radial);
-        let cyl_room = self
+        let height = |p: V3| along * vec3::dot(vec3::sub(p, center), normal);
+        let wall: Vec<[V3; 3]> = self
             .faces
             .ids
             .iter()
             .enumerate()
             .filter(|&(_, &f)| f == cf)
-            .flat_map(|(t, _)| self.mesh.corners(self.mesh.triangles[t]))
-            .map(|p| along * vec3::dot(vec3::sub(p, center), normal))
-            .fold(0.0, f64::max);
+            .map(|(t, _)| self.mesh.corners(self.mesh.triangles[t]))
+            .collect();
+        let mut cyl_room = wall.iter().flatten().map(|&p| height(p)).fold(0.0, f64::max);
+        if along > 0.0 {
+            // A fillet or chamfer at a root stands against the cylinder all the way round, so a slanted end leaves
+            // it the shortest side: over each corner of the rim, the highest the cylinder's edges reach there.
+            let turn = tol / radius;
+            let mut tall = vec![0.0_f64; corners];
+            for (p, q) in wall.iter().flat_map(|c| (0..3).map(|j| (c[j], c[(j + 1) % 3]))) {
+                let (mut a, mut b) = ((angle(p), height(p)), (angle(q), height(q)));
+                let mut span = (b.0 - a.0).rem_euclid(2.0 * PI);
+                if span > PI {
+                    (a, b) = (b, a);
+                    span = 2.0 * PI - span;
+                }
+                let first = corner_at.partition_point(|&c| c < a.0 - turn);
+                for i in (first..first + corners).map(|i| i % corners) {
+                    let d = (corner_at[i] - a.0 + turn).rem_euclid(2.0 * PI) - turn;
+                    if d > span + turn {
+                        break;
+                    }
+                    let h = if span > turn {
+                        a.1 + (b.1 - a.1) * (d / span).clamp(0.0, 1.0)
+                    } else {
+                        a.1.max(b.1)
+                    };
+                    tall[i] = tall[i].max(h);
+                }
+            }
+            cyl_room = tall.into_iter().fold(cyl_room, f64::min);
+        }
         Some(Rim {
             center,
             normal,
@@ -637,5 +666,88 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("distanceMm") && err.contains('7'), "{err}");
+    }
+
+    #[test]
+    fn a_fillet_at_a_slanted_bosss_root_fits_its_short_side() {
+        // a boss 20 mm wide, cut at a slant from 5 mm tall at x = 5 to 20 mm at x = 25
+        let above = build::extrude(
+            &[Polygon::simple(vec![
+                [0.0, 6.25],
+                [30.0, 28.75],
+                [30.0, 60.0],
+                [0.0, 60.0],
+            ])],
+            &Frame {
+                origin: [0.0, 40.0, 0.0],
+                u: [1.0, 0.0, 0.0],
+                v: [0.0, 0.0, 1.0],
+                w: [0.0, -1.0, 0.0],
+            },
+            0.0,
+            60.0,
+        )
+        .unwrap();
+        let o = BooleanOptions::default();
+        let boss = boolean::boolean(&[post(10.0, 5.0, 40.0)], &[above], BoolOp::Difference, &o)
+            .unwrap()
+            .0;
+        let plate = build::box_mesh([-25.0, -30.0, 0.0], [55.0, 50.0, 5.0]);
+        let m = boolean::boolean(&[plate, boss], &[], BoolOp::Union, &o)
+            .unwrap()
+            .0;
+        let (t, at) = near_rim(&m, 5.0, true, 10.0);
+        let p = pick_edge(&m, t, at).unwrap();
+        assert!(p.supported && !p.convex, "{:?}", p.reason);
+        let fillet = |radius| Profile::Fillet {
+            radius,
+            tolerance: 0.01,
+        };
+        let r = apply(&m, &[p.edge], fillet(4.0), &o).unwrap();
+        assert!(r.report.watertight && r.report.shells == 1);
+        let high = apply(&m, &[p.edge], fillet(8.0), &o).map(|r| r.report.volume_change_mm3);
+        assert!(
+            high.as_ref().is_err_and(|e| e.to_string().contains("radiusMm")),
+            "{high:?}"
+        );
+        assert!((p.max_radius_mm - 5.0).abs() < 1e-3, "{}", p.max_radius_mm);
+    }
+
+    #[test]
+    fn a_boss_whose_mesh_rows_are_turned_keeps_its_height() {
+        // rows of corners at these heights, every other one turned by half a side, as a remeshed boss has them
+        let rows = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.5), (15.0, 0.0), (20.0, 0.5)];
+        let n = 64;
+        let mut boss = TriMesh::default();
+        for (z, turned) in rows {
+            for j in 0..n {
+                let a = 2.0 * PI * (f64::from(j) + turned) / f64::from(n);
+                boss.push_vertex([15.0 + 5.0 * a.m_cos(), 10.0 + 5.0 * a.m_sin(), z]);
+            }
+        }
+        let foot = boss.push_vertex([15.0, 10.0, 0.0]);
+        let top = boss.push_vertex([15.0, 10.0, 20.0]);
+        for j in 0..n {
+            let k = (j + 1) % n;
+            for (i, w) in (0..).zip(rows.windows(2)) {
+                let (a, b, c, d) = (i * n + j, i * n + k, (i + 1) * n + k, (i + 1) * n + j);
+                boss.triangles.extend(if w[1].1 < w[0].1 {
+                    [[a, c, d], [a, b, c]]
+                } else {
+                    [[a, b, d], [b, c, d]]
+                });
+            }
+            boss.triangles.extend([[foot, k, j], [top, 4 * n + j, 4 * n + k]]);
+        }
+        let plate = build::box_mesh([-25.0, -30.0, 0.0], [55.0, 50.0, 5.0]);
+        let o = BooleanOptions::default();
+        let mut m = boolean::boolean(&[plate, boss], &[], BoolOp::Union, &o)
+            .unwrap()
+            .0;
+        m.faces = None;
+        let (t, at) = near_rim(&m, 5.0, true, 5.0);
+        let p = pick_edge(&m, t, at).unwrap();
+        assert!(p.supported && !p.convex, "{:?}", p.reason);
+        assert!((p.max_radius_mm - 15.0).abs() < 1e-3, "{}", p.max_radius_mm);
     }
 }
