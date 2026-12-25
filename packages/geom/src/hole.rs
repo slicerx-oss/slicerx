@@ -208,14 +208,31 @@ pub fn find_on_axis(mesh: &TriMesh, at: V3, axis: V3) -> Result<Hole> {
         .collect();
     crate::order::sort_by_key(&mut round, |r| crate::order::f64_key(r.0));
     let mut why = None;
-    for (_, t) in round {
-        match find(mesh, u32::try_from(t).unwrap_or(u32::MAX), at) {
-            Ok(h) => return Ok(h),
-            Err(e) => match under_countersink(mesh, &faces, t) {
-                Some(h) => return Ok(h),
-                None => why = why.or(Some(e)),
-            },
+    // the narrowest hole, and of holes that wide in line (two walls of a bracket) the one nearest the point
+    let mut best: Option<(f64, f64, Hole)> = None;
+    for (radius, t) in round {
+        if best.is_some_and(|(r, ..)| radius > r + tol) {
+            break;
         }
+        let found = match find(mesh, u32::try_from(t).unwrap_or(u32::MAX), at) {
+            Ok(h) => Some(h),
+            Err(e) => {
+                let h = under_countersink(mesh, &faces, t);
+                if h.is_none() {
+                    why = why.or(Some(e));
+                }
+                h
+            }
+        };
+        let Some(h) = found else { continue };
+        let down = vec3::dot(vec3::sub(h.entry, at), h.axis);
+        let off = (down - down.clamp(0.0, h.depth_mm)).abs();
+        if best.is_none_or(|(_, d, _)| off < d) {
+            best = Some((best.map_or(radius, |b| b.0), off, h));
+        }
+    }
+    if let Some((.., h)) = best {
+        return Ok(h);
     }
     // a round face there that is not a hole says why; with none, the face nearest the point says what is there
     if let Some(e) = why {
@@ -359,16 +376,28 @@ pub fn locate(mesh: &TriMesh, hole: &Hole) -> Result<Hole> {
         let off = vec3::len(vec3::sub(d, vec3::scale(a, vec3::dot(d, a))));
         vec3::dot(a, axis).abs() > 0.9999 && off < tol && (2.0 * r - hole.diameter_mm).abs() < tol
     };
-    let t = faces
-        .ids
-        .iter()
-        .position(|&f| matches!(faces.table.get(f as usize), Some(&Surface::Cylinder { origin, axis: a, radius }) if on_line(origin, a, radius)))
-        .ok_or_else(gone)?;
-    let found = find(mesh, u32::try_from(t).map_err(|_| gone())?, hole.entry)?;
-    if vec3::dot(found.axis, axis) < 0.9999 {
-        return Err(gone());
+    // holes in line (two walls of a bracket) are walls of their own on one axis: the one that starts nearest is meant
+    let mut best: Option<(f64, Hole)> = None;
+    let mut why = None;
+    for (f, s) in faces.table.iter().enumerate() {
+        if !matches!(*s, Surface::Cylinder { origin, axis: a, radius } if on_line(origin, a, radius)) {
+            continue;
+        }
+        let Some(t) = faces.ids.iter().position(|&id| id as usize == f) else {
+            continue;
+        };
+        match find(mesh, u32::try_from(t).map_err(|_| gone())?, hole.entry) {
+            Ok(h) if vec3::dot(h.axis, axis) >= 0.9999 => {
+                let off = vec3::len(vec3::sub(h.entry, hole.entry));
+                if best.is_none_or(|(d, _)| off < d) {
+                    best = Some((off, h));
+                }
+            }
+            Ok(_) => {}
+            Err(e) => why = why.or(Some(e)),
+        }
     }
-    Ok(found)
+    best.map(|(_, h)| h).ok_or_else(|| why.unwrap_or_else(gone))
 }
 
 /// The hole made to `spec` in place: a larger one cut around it, a smaller one cut after the old one is filled. The
@@ -840,6 +869,52 @@ mod tests {
                 })
         });
         u32::try_from(t.expect("no wall")).unwrap()
+    }
+
+    #[test]
+    fn of_two_holes_in_line_the_picked_one_is_found_again() {
+        let mut m = bracket_minus(&[
+            build::cylinder(&along_x(0.0), 2.5, -1.0, 4.0, 48),
+            build::cylinder(&along_x(0.0), 2.5, 26.0, 31.0, 48),
+        ]);
+        m.faces = Some(crate::faces::recognize(&m));
+        let spec = HoleSpec {
+            diameter_mm: 8.0,
+            depth_mm: None,
+            counterbore: None,
+            countersink: None,
+        };
+        for (x0, x1, end) in [(0.0, 3.0, 0.0), (27.0, 30.0, 30.0)] {
+            let h = find(&m, wall_between(&m, x0, x1), [end, 10.0, 15.0]).unwrap();
+            assert!((h.entry[0] - end).abs() < 1e-6, "{h:?}");
+            let again = locate(&m, &h).unwrap();
+            assert!((again.entry[0] - end).abs() < 1e-6, "from {end}: {again:?}");
+            // the other wall keeps its 5 mm hole
+            let (out, _) = apply(&m, &h, &spec, &BooleanOptions::default()).unwrap();
+            let wide = find_on_axis(&out, [30.0 - end, 10.0, 15.0], [1.0, 0.0, 0.0]).unwrap();
+            assert!((wide.diameter_mm - 5.0).abs() < 1e-6, "from {end}: {wide:?}");
+            assert!(
+                (wide.entry[0] - (30.0 - end)).abs() < 1e-6,
+                "from {end}: {wide:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn of_two_holes_in_line_the_one_at_the_point_is_found() {
+        let mut m = bracket_minus(&[
+            build::cylinder(&along_x(0.0), 2.5, -1.0, 4.0, 48),
+            build::cylinder(&along_x(0.0), 2.5, 26.0, 31.0, 48),
+        ]);
+        m.faces = Some(crate::faces::recognize(&m));
+        let got = [0.0, 3.0, 27.0, 30.0].map(|x| {
+            let h = find_on_axis(&m, [x, 10.0, 15.0], [1.0, 0.0, 0.0]).unwrap();
+            (h.entry[0] - x, h.depth_mm - 3.0)
+        });
+        assert!(
+            got.iter().all(|g| g.0.abs() < 1e-6 && g.1.abs() < 1e-6),
+            "entry off by, depth off by: {got:?}"
+        );
     }
 
     #[test]
