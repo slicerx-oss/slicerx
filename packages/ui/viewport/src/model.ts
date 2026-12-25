@@ -16,6 +16,7 @@ import {
 import type { FilamentFinish, ViewportObject, ViewportPart } from './types'
 import { allExact, creasedArrays, CREASE_DEG, featureEdges, smoothNormals, type CreasedArrays } from './mesh-math'
 import type { MeshBuildPool } from './mesh-pool'
+import { blockRaycast } from './pick-blocks'
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import type { LineMaterial } from 'three/addons/lines/LineMaterial.js'
@@ -241,6 +242,7 @@ export function buildObject(obj: ViewportObject, material: (p: ViewportPart) => 
       byNormals.set(s.normals, s)
     }
     const mesh = new Mesh(s.mesh, material(p))
+    mesh.raycast = blockRaycast
     mesh.castShadow = true
     mesh.receiveShadow = true
     mesh.userData.objectId = obj.id
