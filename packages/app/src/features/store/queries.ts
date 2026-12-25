@@ -54,23 +54,42 @@ export async function signOutSession(store: StoreClient, client: QueryClient): P
   await putSession(client, null)
 }
 
-/** The signed-in member, kept current when the session changes or the window regains focus (after signing in on the website). */
-export function useSession(): { session: Session | null; ready: boolean } {
-  const store = useStore()
-  const client = useQueryClient()
-  const q = useQuery({ queryKey: ['session'], queryFn: async () => (store ? store.session() : null), enabled: Boolean(store), staleTime: 30_000 })
-  useEffect(() => {
-    if (!store) return
+/** The session watchers in use: one per query cache and store, however many components read the session. */
+const watchers = new WeakMap<QueryClient, Map<StoreClient, { users: number; stop: () => void }>>()
+
+/** Keeps the cached session current until the returned function is called. Every caller shares one subscription. */
+function watchSession(store: StoreClient, client: QueryClient): () => void {
+  let stores = watchers.get(client)
+  if (!stores) watchers.set(client, (stores = new Map()))
+  const shared = stores
+  let watcher = shared.get(store)
+  if (!watcher) {
     const off = store.onSessionChange((s) => void putSession(client, s))
     const refresh = () => {
       if (document.visibilityState === 'visible') void client.invalidateQueries({ queryKey: ['session'] })
     }
     document.addEventListener('visibilitychange', refresh)
-    return () => {
+    const stop = () => {
       off()
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [store, client])
+    shared.set(store, (watcher = { users: 0, stop }))
+  }
+  const mine = watcher
+  mine.users++
+  return () => {
+    if (--mine.users > 0) return
+    shared.delete(store)
+    mine.stop()
+  }
+}
+
+/** The signed-in member, kept current when the session changes or the window regains focus (after signing in on the website). */
+export function useSession(): { session: Session | null; ready: boolean } {
+  const store = useStore()
+  const client = useQueryClient()
+  const q = useQuery({ queryKey: ['session'], queryFn: async () => (store ? store.session() : null), enabled: Boolean(store), staleTime: 30_000 })
+  useEffect(() => (store ? watchSession(store, client) : undefined), [store, client])
   return { session: q.data ?? null, ready: !store || q.isSuccess || q.isError }
 }
 
