@@ -99,6 +99,8 @@ struct Work {
     boundary: Vec<bool>,
     version: Vec<u32>,
     dead: Vec<bool>,
+    /// vertices whose triangles are all alive and have a usable normal: left where they are, they keep their faces
+    sound: Vec<bool>,
 }
 
 impl Work {
@@ -121,6 +123,45 @@ impl Work {
             .collect()
     }
 
+    /// the neighbors of `v` in ascending order, each with the number of triangles of `v` it is in
+    fn ring(&self, v: u32) -> Vec<(u32, usize)> {
+        let mut all: Vec<u32> = self.vtris[v as usize]
+            .iter()
+            .flat_map(|&t| self.tris[t as usize])
+            .filter(|&w| w != v)
+            .collect();
+        all.sort_unstable();
+        all.chunk_by(|x, y| x == y).map(|c| (c[0], c.len())).collect()
+    }
+
+    /// the number of vertices next to both `a` and `b`; only the shorter list of triangles is sorted
+    fn common(&self, a: u32, b: u32) -> usize {
+        let (short, long) = if self.vtris[a as usize].len() <= self.vtris[b as usize].len() {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        let near = self.neighbors(short);
+        let mut met = vec![false; near.len()];
+        for &t in &self.vtris[long as usize] {
+            for v in self.tris[t as usize] {
+                if v != long
+                    && let Ok(i) = near.binary_search(&v)
+                {
+                    met[i] = true;
+                }
+            }
+        }
+        met.iter().filter(|m| **m).count()
+    }
+
+    fn is_sound(&self, v: u32) -> bool {
+        self.vtris[v as usize].iter().all(|&t| {
+            let l = vec3::len(self.normal(self.tris[t as usize], None));
+            self.alive[t as usize] && l > 1e-40 && l.is_finite()
+        })
+    }
+
     fn normal(&self, t: [u32; 3], moved: Option<(u32, V3)>) -> V3 {
         let p = |i: u32| match moved {
             Some((m, at)) if m == i => at,
@@ -130,9 +171,13 @@ impl Work {
     }
 
     fn plan(&self, a: u32, b: u32) -> Option<(f64, V3)> {
-        let shared = self.shared(a, b);
-        let boundary_edge = shared.len() == 1;
-        if shared.is_empty() || shared.len() > 2 {
+        self.plan_edge(a, b, self.shared(a, b).len(), || self.common(a, b))
+    }
+
+    /// [`Work::plan`] for an edge with `shared` triangles, whose ends have `common` neighbors in common
+    fn plan_edge(&self, a: u32, b: u32, shared: usize, common: impl Fn() -> usize) -> Option<(f64, V3)> {
+        let boundary_edge = shared == 1;
+        if shared == 0 || shared > 2 {
             return None;
         }
         let (ba, bb) = (self.boundary[a as usize], self.boundary[b as usize]);
@@ -141,16 +186,14 @@ impl Work {
         }
         // link condition: the only vertices next to both are the tips of the
         // faces on the edge
-        let (na, nb) = (self.neighbors(a), self.neighbors(b));
-        let common = na.iter().filter(|v| nb.binary_search(v).is_ok()).count();
-        if common != shared.len() {
+        if common() != shared {
             return None;
         }
         let mut q = self.q[a as usize];
         add(&mut q, &self.q[b as usize]);
         let (pa, pb) = (self.pos[a as usize], self.pos[b as usize]);
         let mid = vec3::scale(vec3::add(pa, pb), 0.5);
-        let mut cands: Vec<V3> = if ba && !bb {
+        let cands: Vec<V3> = if ba && !bb {
             vec![pa]
         } else if bb && !ba {
             vec![pb]
@@ -161,15 +204,21 @@ impl Work {
             c.extend(optimum(&q));
             c
         };
-        cands.retain(|&p| self.keeps_faces(a, b, p));
-        cands
-            .into_iter()
-            .map(|p| (eval(&q, p).max(0.0), p))
-            .min_by(|x, y| x.0.total_cmp(&y.0))
+        // cheapest first, equal costs in the order above: the test for turned faces is the slow part
+        let mut cands: Vec<(f64, V3)> = cands.into_iter().map(|p| (eval(&q, p).max(0.0), p)).collect();
+        cands.sort_by(|x, y| x.0.total_cmp(&y.0));
+        cands.into_iter().find(|&(_, p)| self.keeps_faces(a, b, p))
     }
 
+    #[allow(
+        clippy::float_cmp,
+        reason = "a candidate is the vertex's own position or it is not"
+    )]
     fn keeps_faces(&self, a: u32, b: u32, p: V3) -> bool {
         for (v, other) in [(a, b), (b, a)] {
+            if self.sound[v as usize] && p == self.pos[v as usize] {
+                continue;
+            }
             for &t in &self.vtris[v as usize] {
                 let tri = self.tris[t as usize];
                 if tri.contains(&other) {
@@ -186,8 +235,8 @@ impl Work {
         true
     }
 
-    fn push(&self, heap: &mut BinaryHeap<Reverse<Entry>>, a: u32, b: u32) {
-        if let Some((cost, _)) = self.plan(a, b) {
+    fn push(&self, heap: &mut BinaryHeap<Reverse<Entry>>, a: u32, b: u32, plan: Option<(f64, V3)>) {
+        if let Some((cost, _)) = plan {
             heap.push(Reverse(Entry {
                 cost: cost.to_bits(),
                 a,
@@ -234,6 +283,7 @@ pub fn simplify(mesh: &TriMesh, opts: &SimplifyOptions) -> Result<(TriMesh, Simp
         boundary: vec![false; n],
         version: vec![0; n],
         dead: vec![false; n],
+        sound: Vec::new(),
     };
     let mut edge_faces: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
     for (i, t) in w.tris.iter().enumerate() {
@@ -283,10 +333,11 @@ pub fn simplify(mesh: &TriMesh, opts: &SimplifyOptions) -> Result<(TriMesh, Simp
         }
     }
 
+    w.sound = (0..n as u32).map(|v| w.is_sound(v)).collect();
     let mut heap = BinaryHeap::new();
     // push order doesn't matter here: entries order fully, so the heap pops one sequence
     for &(x, y) in edge_faces.keys() {
-        w.push(&mut heap, x, y);
+        w.push(&mut heap, x, y, w.plan(x, y));
     }
     let mut alive_count = w.tris.len();
     let (mut collapses, mut worst) = (0usize, 0.0_f64);
@@ -314,6 +365,9 @@ pub fn simplify(mesh: &TriMesh, opts: &SimplifyOptions) -> Result<(TriMesh, Simp
         let shared = w.shared(a, b);
         for &t in &shared {
             w.alive[t as usize] = false;
+            for v in w.tris[t as usize] {
+                w.sound[v as usize] = false;
+            }
         }
         alive_count -= shared.len();
         for t in std::mem::take(&mut w.vtris[b as usize]) {
@@ -339,8 +393,26 @@ pub fn simplify(mesh: &TriMesh, opts: &SimplifyOptions) -> Result<(TriMesh, Simp
         w.version[a as usize] += 1;
         collapses += 1;
         worst = worst.max(cost);
-        for nb in w.neighbors(a) {
-            w.push(&mut heap, a.min(nb), a.max(nb));
+        let ring = w.ring(a);
+        for &(nb, _) in &ring {
+            w.sound[nb as usize] = false;
+        }
+        w.sound[a as usize] = w.is_sound(a);
+        // `a` can have very many triangles, so what its edges need from it is read once
+        for &(nb, on_edge) in &ring {
+            let common = || {
+                let near = w.neighbors(nb);
+                near.iter()
+                    .filter(|&v| ring.binary_search_by_key(v, |r| r.0).is_ok())
+                    .count()
+            };
+            // counted in the triangles of the edge's first vertex, as `plan` does: the list of `nb` keeps dead ones
+            let plan = if a < nb {
+                w.plan_edge(a, nb, on_edge, common)
+            } else {
+                w.plan_edge(nb, a, w.shared(nb, a).len(), common)
+            };
+            w.push(&mut heap, a.min(nb), a.max(nb), plan);
         }
     }
 
