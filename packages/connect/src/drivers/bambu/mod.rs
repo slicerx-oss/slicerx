@@ -3626,7 +3626,12 @@ impl PrinterSession for BambuSession {
         let last = {
             let v = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
             last_job_record(&v, now_s())
-        };
+        }
+        // The report has no end time, so a job this session did not see end gets no duration.
+        .map(|r| crate::types::PrintRecord {
+            duration_s: None,
+            ..r
+        });
         // The job the printer still shows, unless the session already recorded it ending.
         if let Some(r) = last
             && !h

@@ -1163,6 +1163,36 @@ async fn bambu_a1_mini_without_ams_prints_from_the_external_spool() {
     assert!(line.contains("\"use_ams\":false"), "{line}");
 }
 
+// The report has a job's start time and no end time. A session that saw the job end knows how long it
+// took; one opened later lists the job without a duration, which would otherwise grow with the clock.
+#[tokio::test]
+async fn bambu_history_gives_no_duration_for_a_job_that_ended_before_the_session() {
+    let (mocks, saw_it, _) = bambu_as(serde_json::json!({}), &[(0, "A1")]).await;
+    wait_state(saw_it.as_ref(), PrinterState::Printing).await;
+    mocks
+        .control(
+            "/set",
+            serde_json::json!({ "mock": "bambu", "state": "finished", "startedAgoS": 36_000 }),
+        )
+        .await;
+    wait_state(saw_it.as_ref(), PrinterState::Finished).await;
+    let h = saw_it.history().await.unwrap();
+    assert!(h[0].duration_s.is_some_and(|d| d >= 36_000.0), "{h:?}");
+
+    let mut cfg = config("a1", "bambu-lan", mocks.port("bambu"));
+    cfg.serial = Some(mocks.str("serial"));
+    cfg.credential_ref = Some("bambu-code".to_owned());
+    let later = BambuConnector::new(Arc::new(MemoryGate::new()))
+        .connect(&cfg, &secrets(&[("bambu-code", mocks.str("accessCode"))]))
+        .await
+        .unwrap();
+    let h = later.history().await.unwrap();
+    assert_eq!(h.len(), 1, "{h:?}");
+    assert_eq!(h[0].outcome, "completed");
+    assert!(h[0].started_at.is_some(), "{h:?}");
+    assert_eq!(h[0].duration_s, None, "{h:?}");
+}
+
 // An H2D with both external spools loaded: the left (254) is slot 1 and the right (255) slot 2,
 // after the AMS and AMS HT slots, and a plate mapped to them goes out with each spool's own id in
 // `ams_mapping2` and -1 in `ams_mapping`.

@@ -186,13 +186,14 @@ export async function startMocks(opts: StartOptions = {}): Promise<RunningMocks>
       return { json: { id: cloudOffer(spec) } }
     }
     // POST /set {mock, state}: moves a fake printer to a state, as if its job finished or failed
-    // on its own. A finished or failed job keeps its name, as real printers show it.
+    // on its own. A finished or failed job keeps its name, as real printers show it. `startedAgoS` moves its start back.
     if (req.path === '/set' && req.method === 'POST') {
-      const b = req.json() as { mock: string; state: PrinterState }
+      const b = req.json() as { mock: string; state: PrinterState; startedAgoS?: number }
       const m = machines.get(b.mock)
       if (!m) return { status: 404 }
       m.state = b.state
       m.canceled = false
+      if (b.startedAgoS !== undefined) m.startedAt = Math.floor(Date.now() / 1000) - b.startedAgoS
       if (b.state === 'idle') m.job = undefined
       else if (m.job && b.state === 'finished') m.job = { ...m.job, progress: 1, timeLeftS: 0 }
       m.log.push(`set ${b.state}`)
