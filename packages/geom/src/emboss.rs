@@ -755,7 +755,14 @@ fn check_fit(region: &[RegionPoly], polys: &[Polygon]) -> Result<()> {
             }
         }
     }
-    if polys.iter().all(|p| locate(region, p.outer[0]).is_some()) {
+    // no edge of the face is near an outline by now, so one point of a hole tells whether the text runs around it; a
+    // crack in the mesh is a hole of no area
+    let over_hole = region
+        .iter()
+        .flat_map(|r| &r.holes)
+        .filter(|h| poly2d::signed_area(&h.pts) < -MARGIN_MM * MARGIN_MM)
+        .any(|h| polys.iter().any(|p| poly2d::point_in_ring(h.pts[0], &p.outer)));
+    if !over_hole && polys.iter().all(|p| locate(region, p.outer[0]).is_some()) {
         Ok(())
     } else {
         Err(fail())
@@ -1165,5 +1172,44 @@ mod tests {
         let r = emboss_text(&big, &s).unwrap();
         println!("30k mesh label: {:?} ({} tris)", t.elapsed(), r.triangles.len());
         assert!(r.edge_report().is_watertight());
+    }
+
+    #[test]
+    fn text_over_a_hole_does_not_fit() {
+        let hole = build::cylinder(
+            &Frame {
+                origin: [20.0, 20.0, 0.0],
+                ..Frame::WORLD
+            },
+            1.5,
+            -1.0,
+            6.0,
+            48,
+        );
+        let m = crate::boolean::boolean(
+            &[box_mesh([0.0; 3], [40.0, 40.0, 5.0])],
+            &[hole],
+            crate::boolean::BoolOp::Difference,
+            &crate::boolean::BooleanOptions::default(),
+        )
+        .unwrap()
+        .0;
+        let square = [Polygon::simple(poly2d::rect([-5.0, -5.0], [5.0, 5.0]))];
+        let at = [20.0, 20.0, 5.0];
+        let up = Some([0.0, 0.0, 1.0]);
+        let mut around = spec("O", at, 20.0, 1.0, EmbossMode::Emboss);
+        around.normal = up;
+        for r in [
+            emboss_text(&m, &around),
+            emboss_polygons(&m, &square, at, up, None, 1.0, EmbossMode::Emboss),
+        ] {
+            match r {
+                Ok(r) => panic!("made with {:?}", r.edge_report()),
+                Err(e) => assert!(e.to_string().contains("does not fit"), "{e}"),
+            }
+        }
+        // beside the hole it goes on
+        let r = emboss_text(&m, &spec("O", [10.0, 10.0, 5.0], 8.0, 1.0, EmbossMode::Emboss)).unwrap();
+        assert!(r.edge_report().is_watertight(), "{:?}", r.edge_report());
     }
 }
