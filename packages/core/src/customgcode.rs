@@ -1395,7 +1395,7 @@ fn add_defaults(c: &mut Context<'_>, cfg: &PrintConfig, tools: usize) {
 /// The profile's start G-code made safe for a resumed print: X and Y are homed
 /// but Z is not, and nothing probes the bed, draws a purge line or moves the
 /// nozzle down to the bed. `bottom_z` is the height the resumed layer starts at.
-/// None when the start is only a firmware macro (its steps cannot be told apart),
+/// None when the start calls a firmware macro (its steps cannot be told apart),
 /// so the caller falls back to the built-in resume sequence.
 pub(crate) fn resume_start(
     cfg: &PrintConfig,
@@ -1406,6 +1406,33 @@ pub(crate) fn resume_start(
         return Ok(None);
     };
     Ok(filter_resume_start(&text, bottom_z))
+}
+
+/// Klipper and Bambu commands beside `SET_...` that set something or wait, and move nothing.
+const STILL_COMMANDS: &[&str] = &[
+    "ACTIVATE_EXTRUDER",
+    "BED_MESH_CLEAR",
+    "BED_MESH_PROFILE",
+    "CLEAR_PAUSE",
+    "RESPOND",
+    "SAVE_GCODE_STATE",
+    "SKEW_PROFILE",
+    "SYNC",
+    "TEMPERATURE_WAIT",
+];
+
+/// True when `cmd` may be a macro of the printer (`PRINT_START`, `M98`), which can home Z, probe or purge.
+fn may_be_macro(cmd: &str) -> bool {
+    let mut cs = cmd.chars();
+    let numbered = matches!(cs.next(), Some('G' | 'M' | 'T' | 'P'))
+        && cs.next().is_some_and(|c| c.is_ascii_digit() || c == '-');
+    // Bambu's own start has headings without a `;` (`===== heat`), which are no command.
+    let named = !numbered && cmd.contains(|c: char| c.is_ascii_alphabetic());
+    // `M98P"start.g"` is `M98` too; `M981` is not.
+    let macro_file = cmd
+        .strip_prefix("M98")
+        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()));
+    macro_file || (named && !cmd.starts_with("SET_") && !STILL_COMMANDS.contains(&cmd))
 }
 
 /// See [`resume_start`].
@@ -1449,6 +1476,7 @@ pub(crate) fn filter_resume_start(text: &str, bottom_z: f64) -> Option<String> {
                 let too_low = num('Z').is_some_and(|z| z < bottom_z - 0.01);
                 !(extrudes || too_low)
             }
+            c if may_be_macro(c) => return None,
             _ => true,
         };
         if keep {
@@ -1456,7 +1484,7 @@ pub(crate) fn filter_resume_start(text: &str, bottom_z: f64) -> Option<String> {
             out.push('\n');
         }
     }
-    // Only a macro call (PRINT_START and the like): nothing here can be filtered.
+    // Nothing that homes or heats: the built-in sequence does both.
     (motion_commands > 0).then_some(out)
 }
 
@@ -1583,6 +1611,22 @@ G1 X100 E12 F1000 ; purge\nG1 E5\nG1 E-1\nG1 Z10\nG92 E0\nBED_MESH_CALIBRATE\n";
         assert_eq!(filter_resume_start("G28 Z\nG28 X Y Z", 5.0).unwrap(), "G28 X Y\n");
         // A start that is only a macro call cannot be filtered.
         assert!(filter_resume_start("PRINT_START BED=60 EXTRUDER=215\n", 5.0).is_none());
+    }
+
+    #[test]
+    fn a_macro_beside_other_commands_is_not_kept_for_a_resume() {
+        for start in [
+            "M140 S0\nM104 S0\nSTART_PRINT EXTRUDER_TEMP=220 BED_TEMP=60\n",
+            "M190 S60\nM109 S220\nPRINT_START EXTRUDER=220 BED=60\n",
+            "M190 S60\nM98 P\"0:/macros/print_start.g\"\n",
+            "M190 S60\nM98P\"0:/macros/print_start.g\"\n",
+        ] {
+            assert_eq!(filter_resume_start(start, 20.0), None, "{start}");
+        }
+        // Firmware commands that move nothing stay, and so do a tool pick and a heading without a `;`.
+        let start =
+            "SET_VELOCITY_LIMIT ACCEL_TO_DECEL=2500\nCLEAR_PAUSE\n====== heat\nT0\nM981 S0\nM109 S220\n";
+        assert_eq!(filter_resume_start(start, 20.0).as_deref(), Some(start));
     }
 
     #[cfg(feature = "import")]
