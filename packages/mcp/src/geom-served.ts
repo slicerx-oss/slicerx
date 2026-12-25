@@ -41,6 +41,9 @@ interface Job {
 }
 
 const HELLO_BYTES = new TextEncoder().encode(HELLO)
+// what a pipe hands over at once, and the largest buffer kept between answers
+const PIECE_BYTES = 65_536
+const KEPT_BYTES = 2 ** 20
 // how many times the look at whether a binary serves is made in a row while the binary ends without a word
 const PROBES = 3
 
@@ -160,9 +163,10 @@ export function servedGeomEngine(bin: string, o: ServedOptions): DesignEngine {
       const c = spawn(bin, serveArgs, { stdio: ['pipe', 'pipe', 'ignore'] })
       track(c)
       let greeted = false
-      // this process's bytes not yet read as frames: its own, so bytes it sends after it has ended (a process it left
-      // holding its output) never mix with the next one's
-      let pending: Uint8Array = new Uint8Array(0)
+      // this process's bytes not yet read as frames, the first `used` of a buffer that doubles as an answer grows: its
+      // own, so bytes it sends after it has ended (a process it left holding its output) never mix with the next one's
+      let buf = new Uint8Array(PIECE_BYTES)
+      let used = 0
       const refuse = () => {
         if (greeted) return
         clearTimeout(timer)
@@ -179,7 +183,16 @@ export function servedGeomEngine(bin: string, o: ServedOptions): DesignEngine {
       c.stdout!.on('data', (d: Buffer) => {
         // a process that ended, or was replaced, answers no call: what it still sends is dropped
         if (greeted && child !== c) return
-        pending = concat(pending, new Uint8Array(d))
+        if (used + d.length > buf.length) {
+          let size = buf.length * 2
+          while (size < used + d.length) size *= 2
+          const grown = new Uint8Array(size)
+          grown.set(buf.subarray(0, used))
+          buf = grown
+        }
+        buf.set(d, used)
+        used += d.length
+        let pending: Uint8Array = buf.subarray(0, used)
         if (!greeted) {
           if (pending.length < HELLO_BYTES.length) return
           if (!HELLO_BYTES.every((b, i) => pending[i] === b)) return refuse()
@@ -196,6 +209,11 @@ export function servedGeomEngine(bin: string, o: ServedOptions): DesignEngine {
           running = null
           job?.done(f.frame.slice())
         }
+        if (pending.length === used) return
+        buf.copyWithin(0, used - pending.length, used)
+        used = pending.length
+        // a big answer's buffer goes once it is read
+        if (used === 0 && buf.length > KEPT_BYTES) buf = new Uint8Array(PIECE_BYTES)
       })
       // a served process waiting for its next call does not hold the server open
       hold(c, false)

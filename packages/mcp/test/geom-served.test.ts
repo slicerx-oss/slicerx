@@ -6,11 +6,12 @@
 // one served engine, where no body is freed while another replay still uses it. Then the engine process killed from
 // outside, under a call and between steps: the call says it ended before it answered (only the server's own time limit
 // says the deadline), and a design replays once more on a new process.
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearReplayCache } from '@slicerx/cad-history'
+import { HELLO } from '@slicerx/cad-history/served'
 import { geomEngine } from '../src/geom'
 import { paintCodes, servedGeomEngine } from '../src/geom-served'
 import { connect, data, text } from './helpers'
@@ -343,4 +344,60 @@ describe.skipIf(process.platform === 'win32' || !existsSync('/proc/self/cmdline'
     expect(text(box)).toContain('boom at kernel.rs:1:1')
     expect(read().filter((l) => l.panic)).toHaveLength(1)
   }, 30_000)
+})
+
+/** An engine that sends each answer in the pieces the call names, after a frame nobody asked for beside its HELLO. */
+const PIECES = `#!${process.execPath}
+const frame = (o) => {
+  const text = Buffer.from(JSON.stringify(o))
+  const head = Buffer.alloc(4)
+  head.writeUInt32LE(text.length)
+  return Buffer.concat([head, text, Buffer.alloc(4)])
+}
+let got = Buffer.alloc(0)
+process.stdout.write(Buffer.concat([Buffer.from(process.env.SX_TEST_HELLO), frame({ id: 0, result: 'stray' })]))
+process.stdin.on('end', () => process.exit(0))
+process.stdin.on('data', (d) => {
+  got = Buffer.concat([got, d])
+  while (got.length >= 4 && got.length >= 8 + got.readUInt32LE(0)) {
+    const n = got.readUInt32LE(0)
+    const { id, request } = JSON.parse(got.subarray(4, 4 + n))
+    got = got.subarray(8 + n)
+    const numbers = Array.from({ length: request.numbers }, (_, i) => (i * 7919 + request.numbers) % 100003)
+    let out = frame({ id, result: { numbers } })
+    const send = (k) => {
+      if (!out.length) return
+      const size = request.pieces[Math.min(k, request.pieces.length - 1)]
+      process.stdout.write(out.subarray(0, size), () => setImmediate(send, k + 1))
+      out = out.subarray(size)
+    }
+    send(0)
+  }
+})
+`
+
+describe.skipIf(process.platform === 'win32')('an answer in pieces', () => {
+  it('reads the same whatever the pieces, big and small answers in turn, and drops a frame nobody asked for', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sx-geom-pieces-'))
+    dirs.push(dir)
+    const bin = join(dir, 'sx-geom')
+    writeFileSync(bin, PIECES)
+    chmodSync(bin, 0o755)
+    vi.stubEnv('SX_TEST_HELLO', HELLO)
+    const engine = servedGeomEngine(bin, { perCall: () => Promise.reject(new Error('not served')) })
+    const one = Array.from({ length: 40 }, () => 1)
+    for (const [numbers, pieces] of [
+      [3, [1]],
+      [600_000, [...one, 7, 7, 7, 65_536]],
+      [5, [7]],
+      [60_000, [65_536]],
+      [600_000, [100_000, 3, 65_536]],
+      [2, [4096]],
+    ] as const) {
+      const r = (await engine('test.pieces', { numbers, pieces })) as { numbers: number[] }
+      expect(r.numbers).toHaveLength(numbers)
+      expect(r.numbers.every((v, i) => v === (i * 7919 + numbers) % 100003)).toBe(true)
+    }
+    expect(engine.stops()).toBe(0)
+  }, 60_000)
 })
