@@ -454,6 +454,34 @@ export function extrasFromBuffers(b: PreviewBuffers): PreviewExtras | null {
   return { fanPct: fan, nozzleC: temp, retractions: new Float32Array(retr), seams: new Float32Array(seams), lifts: new Float32Array(lifts) }
 }
 
+/** Segments per block a click tests first: a path's neighbors in print order are mostly neighbors on the plate. */
+const PICK_BLOCK = 256
+
+/** Per block of segments, a sphere round them (center x, y, z and radius) and the widest bead's half width, mm. */
+function pickBlocks(b: PreviewBuffers): Float32Array {
+  const S = b.segmentCount
+  const f = new Float32Array(b.raw, b.segmentsOffset, S * 8)
+  const u16 = new Uint16Array(b.raw, b.segmentsOffset, S * 16)
+  const out = new Float32Array(Math.ceil(S / PICK_BLOCK) * 5)
+  for (let q = 0, i = 0; i < S; q += 5) {
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, um = 0
+    for (const end = Math.min(S, i + PICK_BLOCK); i < end; i++) {
+      const k = i * 8
+      const ax = f[k] as number, ay = f[k + 1] as number, bx = f[k + 2] as number, by = f[k + 3] as number, z = f[k + 4] as number
+      x0 = Math.min(x0, ax, bx)
+      x1 = Math.max(x1, ax, bx)
+      y0 = Math.min(y0, ay, by)
+      y1 = Math.max(y1, ay, by)
+      z0 = Math.min(z0, z)
+      z1 = Math.max(z1, z)
+      um = Math.max(um, u16[i * 16 + SXPV_SEGMENT.widthUm / 2] as number)
+    }
+    // a little over, for rounding to 32 bit numbers
+    out.set([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 + 0.001, um / 2000 + 0.001], q)
+  }
+  return out
+}
+
 function layerOfSegment(b: PreviewBuffers, segment: number): number {
   let lo = 0
   let hi = b.layerCount - 1
@@ -638,6 +666,8 @@ export class Toolpaths {
   private readonly markerRange = { value: [0, 0] as [number, number] }
   private buf: PreviewBuffers | null = null
   private rangesReady = false
+  /** pickBlocks of the preview, made at its first click. */
+  private blocks: Float32Array | null = null
   private travels: LineSegments | null = null
   private travelsOn = false
   private readonly head = new ToolheadRig()
@@ -778,6 +808,7 @@ export class Toolpaths {
     this.buf = buffers
     this.extras = null
     this.extrasPending = false
+    this.blocks = null
     this.gcodeMarkers = {}
     this.uniforms.uHasExtras.value = 0
     this.buildMarkers()
@@ -1164,7 +1195,21 @@ export class Toolpaths {
     const dx = dir.x, dy = dir.y, dz = dir.z
     let best = -1
     let bestT = Infinity
+    const blocks = (this.blocks ??= pickBlocks(b))
     for (let i = from; i < to; i++) {
+      // at the start of a block (or of the range in it), over it when nothing in it can be the nearest hit
+      if (i === from || i % PICK_BLOCK === 0) {
+        const q = Math.floor(i / PICK_BLOCK) * 5
+        const cx = (blocks[q] as number) - ox, cy = (blocks[q + 1] as number) - oy, cz = (blocks[q + 2] as number) - oz
+        const tc = dx * cx + dy * cy + dz * cz
+        const R = blocks[q + 3] as number
+        // the hit radius grows along the ray, so the block's far side has the largest
+        const reach = R + (blocks[q + 4] as number) + 2.5 * (tc + R) * pxAngle
+        if (tc + R <= 0 || tc - R >= bestT || cx * cx + cy * cy + cz * cz - tc * tc > reach * reach) {
+          i = (Math.floor(i / PICK_BLOCK) + 1) * PICK_BLOCK - 1
+          continue
+        }
+      }
       const k = i * 8
       const feature = bytes[i * SXPV_SEGMENT_BYTES + SXPV_SEGMENT.feature] ?? 0
       if (!((mask >> feature) & 1)) continue

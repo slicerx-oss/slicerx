@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The SlicerX contributors
 import { describe, expect, it } from 'vitest'
 import { FEATURE } from '@slicerx/contracts'
-import type { InstancedBufferGeometry, InterleavedBufferAttribute, Mesh } from 'three'
+import { Vector3, type InstancedBufferGeometry, type InterleavedBufferAttribute, type Mesh } from 'three'
 import { Toolpaths } from '../src/toolpaths'
 import { buildPreview, type Seg } from './sxpv-fixture'
 
@@ -89,6 +89,81 @@ describe('Toolpaths pick', () => {
     expect(t.pick(new Vector3(5, 0, 50), down, 0)).toMatchObject({ layer: 0 })
     t.setFeatureMask(0x7fff & ~(1 << FEATURE.sparseInfill))
     expect(t.pick(new Vector3(5, 5, 50), down, 0)).toBeNull()
+  })
+})
+
+describe('Toolpaths pick on a long print', () => {
+  let seed = 5
+  const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+
+  /** Every drawn segment tested in turn: what pick answers, without its blocks. */
+  function everyOne(t: Toolpaths, mask: number, o: Vector3, d: Vector3, pxAngle: number): number | null {
+    const b = t.buffers!
+    const f = new Float32Array(b.raw, b.segmentsOffset, b.segmentCount * 8)
+    const bytes = new Uint8Array(b.raw, b.segmentsOffset, b.segmentCount * 32)
+    const u16 = new Uint16Array(b.raw, b.segmentsOffset, b.segmentCount * 16)
+    const [from, to] = t.visibleRange()
+    let best: number | null = null
+    let bestT = Infinity
+    for (let i = from; i < to; i++) {
+      if (!((mask >> bytes[i * 32 + 24]!) & 1)) continue
+      const [ax, ay, bx, by, z] = [f[i * 8]!, f[i * 8 + 1]!, f[i * 8 + 2]!, f[i * 8 + 3]!, f[i * 8 + 4]!]
+      const [ex, ey, wx, wy, wz] = [bx - ax, by - ay, o.x - ax, o.y - ay, o.z - z]
+      const de = d.x * ex + d.y * ey
+      const dw = d.x * wx + d.y * wy + d.z * wz
+      const den = ex * ex + ey * ey - de * de
+      const s = Math.min(1, Math.max(0, den > 1e-9 ? (ex * wx + ey * wy - de * dw) / den : 0))
+      const at = de * s - dw
+      if (at <= 0 || at >= bestT) continue
+      const r = u16[i * 16 + 10]! / 2000 + 2.5 * at * pxAngle
+      if ((o.x + d.x * at - ax - ex * s) ** 2 + (o.y + d.y * at - ay - ey * s) ** 2 + (o.z + d.z * at - z) ** 2 > r * r) continue
+      best = i
+      bestT = at
+    }
+    return best
+  }
+
+  /** Layers of wandering walls and long infill lines, beads of several widths and features among them. */
+  function print(x0: number) {
+    const features = [FEATURE.outerWall, FEATURE.innerWall, FEATURE.sparseInfill, FEATURE.skirt]
+    return buildPreview(
+      Array.from({ length: 12 }, (_, k) => {
+        let at: [number, number] = [x0, 0]
+        return Array.from({ length: 700 + k * 13 }, (_, i): Seg => {
+          const long = i % 40 > 30
+          const to: [number, number] = long ? [x0 + rnd() * 80, rnd() * 80] : [at[0] + rnd() * 2 - 0.9, at[1] + rnd() * 2 - 0.9]
+          const seg: Seg = { a: at, b: to, feature: features[Math.floor(i / 100) % 4]!, widthUm: 300 + Math.floor(rnd() * 500) }
+          at = to
+          return seg
+        })
+      }),
+    )
+  }
+
+  it('hits the segment that testing every one hits, in any range and with features hidden', () => {
+    const t = new Toolpaths()
+    let hits = 0
+    let misses = 0
+    // a second preview on the plate is picked by its own segments
+    for (const x0 of [0, 60]) {
+      t.set(print(x0))
+      for (let i = 0; i < 600; i++) {
+        const lo = Math.floor(rnd() * 12)
+        t.setRange(lo, lo + Math.floor(rnd() * (12 - lo)), rnd() < 0.5 ? null : Math.floor(rnd() * 700))
+        const mask = rnd() < 0.5 ? 0x7fff : 0x7fff & ~(1 << FEATURE.outerWall)
+        t.setFeatureMask(mask)
+        const inside = i % 5 === 0
+        const o = inside ? new Vector3(x0 + rnd() * 80, rnd() * 80, rnd() * 3) : new Vector3(x0 + rnd() * 300 - 110, rnd() * 300 - 110, 5 + rnd() * 200)
+        const d = new Vector3(x0 + rnd() * 100 - 10, rnd() * 100 - 10, rnd() * 2.4).sub(o).normalize()
+        const pxAngle = [0, 0.0005, 0.005][i % 3]!
+        const want = everyOne(t, mask, o, d, pxAngle)
+        expect(t.pick(o, d, pxAngle)?.segment ?? null).toBe(want)
+        if (want === null) misses++
+        else hits++
+      }
+    }
+    expect(hits).toBeGreaterThan(200)
+    expect(misses).toBeGreaterThan(100)
   })
 })
 
