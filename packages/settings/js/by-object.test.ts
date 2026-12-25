@@ -249,4 +249,13 @@ describe('the distance between footprints', () => {
     }
     expect(close).toBeGreaterThan(300)
   })
+
+  it('measures a footprint with no area however far its bounds are', () => {
+    // hullDistance answers 0 for a corner in line with a flat sheet on edge, near or far
+    const sheet: Pt[] = [[20, 60], [40, 60]]
+    const far = rect(200, 60, 10, 10)
+    expect(hullDistance(sheet, far)).toBe(0)
+    const plan = byObjectPlan([{ id: 's', name: 's', hull: sheet, top: 20 }, { id: 'f', name: 'f', hull: far, top: 20 }], P1S)
+    expect(plan.pairs.map((p) => [p.a.id, p.b.id, p.gapMm])).toEqual([['s', 'f', 0]])
+  })
 })

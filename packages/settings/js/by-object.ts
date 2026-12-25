@@ -687,8 +687,9 @@ export function byObjectPlan(shapes: readonly ByObjectShape[], cfg: Record<strin
       const [a, b] = [shapes[i]!, shapes[j]!]
       // The later one's brim, skirt and support pad are moves too, held to the radius like its walls.
       const reach = reaches[j]!
-      // too far apart by their bounds alone
-      if (boundGap(bounds[i]!, bounds[j]!) - reach >= need + 1e-6) continue
+      // Too far apart by their bounds alone. A footprint with no area (a flat sheet on edge) is always measured:
+      // hullDistance counts a corner in line with it as touching.
+      if (a.hull.length > 2 && b.hull.length > 2 && boundGap(bounds[i]!, bounds[j]!) - reach >= need + 1e-6) continue
       const gap = Math.max(0, hullDistance(a.hull, b.hull) - reach)
       const hit = radiusHit(gap, need, head.estimated)
       if (hit) pairs.push({ a: { id: a.id, name: a.name }, b: { id: b.id, name: b.name }, gapMm: gap, reachMm: reach, severity: hit === 'block' ? 'block' : pairSeverity(a, b, head) })
