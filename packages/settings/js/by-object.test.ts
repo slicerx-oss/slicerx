@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 The SlicerX contributors
+import type { SettingValue } from '@slicerx/contracts'
 import { describe, expect, it } from 'vitest'
-import { arrangeRules, byObjectHead, byObjectOrder, byObjectPlan, CELL_MM, convexHull, gantryLane, gantryMeets, grownHull, headMeets, hullDistance, LANE_SAFETY_MM, overRod, pairSeverity, type ByObjectShape, type Pt } from './by-object'
+import { arrangeRules, byObjectHead, byObjectOrder, byObjectPlan, CELL_MM, convexHull, gantryLane, gantryMeets, grownHull, headMeets, hullDistance, LANE_SAFETY_MM, overRod, pairSeverity, radiusHit, shapeReach, type ByObjectShape, type Pt } from './by-object'
 
 /** A `w` by `d` box footprint with its front left corner at `x`, `y`. */
 const rect = (x: number, y: number, w: number, d: number): Pt[] => [[x, y], [x + w, y], [x + w, y + d], [x, y + d]]
@@ -162,5 +163,90 @@ describe('the print order arrange gives a by-object plate', () => {
     const plan = byObjectPlan([shape('t', 30, 100, 45), shape('a', 200, 161, 10)], P1S)
     expect(plan.tall).toEqual([])
     expect(byObjectPlan([shape('t', 30, 100, 45), shape('a', 200, 160, 10)], P1S).tall.map((t) => t.what)).toEqual(['gantry'])
+  })
+})
+
+describe('the distance between footprints', () => {
+  let seed = 11
+  const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+
+  /** Every corner against every edge, containment and crossings first: what hullDistance answers, bit for bit. */
+  function plain(a: readonly Pt[], b: readonly Pt[]): number {
+    const edges = (h: readonly Pt[]) => h.map((p, k): [Pt, Pt] => [p, h[(k + 1) % h.length]!])
+    const turn = (p: Pt, q: Pt, r: Pt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    const inside = (h: readonly Pt[], p: Pt) => {
+      const turns = edges(h).map(([s, e]) => turn(s, e, p))
+      return !(turns.some((c) => c > 0) && turns.some((c) => c < 0))
+    }
+    const cross = edges(a).some(([p, q]) => edges(b).some(([r, s]) => turn(p, q, r) * turn(p, q, s) < 0 && turn(r, s, p) * turn(r, s, q) < 0))
+    if (a.some((p) => inside(b, p)) || b.some((p) => inside(a, p)) || cross) return 0
+    const toEdge = (p: Pt, [s, e]: [Pt, Pt]) => {
+      const [dx, dy] = [e[0] - s[0], e[1] - s[1]]
+      const len2 = dx * dx + dy * dy
+      const t = len2 > 0 ? Math.min(1, Math.max(0, ((p[0] - s[0]) * dx + (p[1] - s[1]) * dy) / len2)) : 0
+      return Math.hypot(p[0] - (s[0] + t * dx), p[1] - (s[1] + t * dy))
+    }
+    return [...a.flatMap((p) => edges(b).map((e) => toEdge(p, e))), ...b.flatMap((p) => edges(a).map((e) => toEdge(p, e)))].reduce((x, y) => Math.min(x, y))
+  }
+
+  const circle = (x: number, y: number, r: number, n: number): Pt[] => Array.from({ length: n }, (_, k) => [x + r * Math.cos((2 * Math.PI * k) / n), y + r * Math.sin((2 * Math.PI * k) / n)])
+  const at = (): Pt => [rnd() * 120, rnd() * 120]
+  const shapes: Record<string, () => Pt[]> = {
+    cloud: () => {
+      const [x, y] = at()
+      const size = 2 + rnd() * 50
+      return convexHull(Array.from({ length: 1 + Math.floor(rnd() * 24) }, (): Pt => [x + rnd() * size, y + rnd() * size]))
+    },
+    box: () => rect(Math.round(rnd() * 12) * 10, Math.round(rnd() * 12) * 10, 10, 20),
+    sliver: () => {
+      const [x, y] = at()
+      return convexHull([[x, y], [x + 40, y + 40], [x + 20, y + 20 + 10 ** -(3 + rnd() * 12)]])
+    },
+    // three corners in line, on a line the others share
+    line: () => {
+      const d = Math.round(rnd() * 1000) / 10
+      return [[d, d], [d + 5, d + 5], [d + 10, d + 10]]
+    },
+    point: () => [at()],
+    segment: () => [at(), at()],
+    round: () => circle(...at(), 3 + rnd() * 20, 24 + Math.floor(rnd() * 40)),
+  }
+
+  it('is the same to the last bit as every corner against every edge', () => {
+    const kinds = Object.values(shapes)
+    let apart = 0
+    for (let i = 0; i < 12_000; i++) {
+      const [a, b] = [kinds[i % kinds.length]!(), kinds[Math.floor(i / kinds.length) % kinds.length]!()]
+      const want = plain(a, b)
+      const got = hullDistance(a, b)
+      if (!Object.is(got, want)) expect({ a, b, got }).toEqual({ a, b, got: want })
+      if (want > 0) apart++
+    }
+    expect(apart).toBeGreaterThan(4000)
+    expect(apart).toBeLessThan(11_500)
+    for (const [x, y] of [[41, 0], [40, 0], [30, 30], [90, 15]]) expect(Object.is(hullDistance(circle(0, 0, 20, 360), circle(x!, y!, 20, 360)), plain(circle(0, 0, 20, 360), circle(x!, y!, 20, 360)))).toBe(true)
+    expect(hullDistance([], rect(0, 0, 1, 1))).toBe(Infinity)
+  })
+
+  it('leaves no close pair out of a plan, with brims, supports and settings of their own', () => {
+    let close = 0
+    for (let i = 0; i < 300; i++) {
+      const cfg: Record<string, SettingValue> = { ...P1S, ...(rnd() < 0.4 ? { brim_type: 'outer_only', brim_width: 5 } : {}), ...(rnd() < 0.3 ? { enable_support: true } : {}), ...(rnd() < 0.3 ? { skirt_loops: 2 } : {}) }
+      const plate = Array.from({ length: 2 + Math.floor(rnd() * 5) }, (_, k): ByObjectShape => {
+        const hull = circle(rnd() * 256, rnd() * 256, 5 + rnd() * 15, 24)
+        return { id: `o${k}`, name: `o${k}`, hull, top: 1 + rnd() * 80, supported: rnd() < 0.5, ...(rnd() < 0.3 ? { settings: { brim_type: 'outer_only', brim_width: 8 } } : {}) }
+      })
+      const plan = byObjectPlan(plate, cfg, { ...byObjectHead(cfg), estimated: i % 2 === 0 })
+      const want = plate.flatMap((a, k) =>
+        plate.slice(k + 1).flatMap((b) => {
+          const reachMm = shapeReach(b, cfg)
+          const gapMm = Math.max(0, plain(a.hull, b.hull) - reachMm)
+          return radiusHit(gapMm, plan.needMm, i % 2 === 0) ? [{ a: a.id, b: b.id, gapMm, reachMm }] : []
+        }),
+      )
+      expect(plan.pairs.map((p) => ({ a: p.a.id, b: p.b.id, gapMm: p.gapMm, reachMm: p.reachMm }))).toEqual(want)
+      close += want.length
+    }
+    expect(close).toBeGreaterThan(300)
   })
 })

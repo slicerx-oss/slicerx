@@ -473,11 +473,34 @@ export function grownHull(hull: readonly Pt[], d: number): Pt[] {
   return convexHull(pts)
 }
 
-function segmentDistance(p: Pt, a: Pt, b: Pt): number {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
-  const len2 = dx * dx + dy * dy
-  const t = len2 > 0 ? Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) : 0
-  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
+/** How far apart two bounds are, never more than what they bound. */
+function boundGap(a: readonly number[], b: readonly number[]): number {
+  return Math.hypot(Math.max(0, a[0]! - b[2]!, b[0]! - a[2]!), Math.max(0, a[1]! - b[3]!, b[1]! - a[3]!))
+}
+
+/** The least distance from a corner of `from` to an edge of `to`, or `best` when that is less. */
+function cornerDistance(from: readonly Pt[], to: readonly Pt[], best: number): number {
+  let limit = best * best * (1 + 1e-9)
+  for (const p of from) {
+    const px = p[0]
+    const py = p[1]
+    let a = to[0]!
+    for (let k = 1; k <= to.length; k++) {
+      const b = to[k === to.length ? 0 : k]!
+      const dx = b[0] - a[0]
+      const dy = b[1] - a[1]
+      const len2 = dx * dx + dy * dy
+      const t = len2 > 0 ? Math.min(1, Math.max(0, ((px - a[0]) * dx + (py - a[1]) * dy) / len2)) : 0
+      const x = px - (a[0] + t * dx)
+      const y = py - (a[1] + t * dy)
+      a = b
+      // hypot is slow, so only where it can lower the answer
+      if (x * x + y * y > limit) continue
+      best = Math.min(best, Math.hypot(x, y))
+      limit = best * best * (1 + 1e-9)
+    }
+  }
+  return best
 }
 
 function contains(poly: readonly Pt[], p: Pt): boolean {
@@ -488,8 +511,9 @@ function contains(poly: readonly Pt[], p: Pt): boolean {
     const c = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
     if (c > 0) pos = true
     if (c < 0) neg = true
+    if (pos && neg) return false
   }
-  return !(pos && neg)
+  return true
 }
 
 /** Whether an edge of one polygon crosses an edge of the other (they can overlap with no corner inside). */
@@ -508,12 +532,10 @@ function crosses(a: readonly Pt[], b: readonly Pt[]): boolean {
 /** Distance between two convex polygons, 0 when they touch or overlap. */
 export function hullDistance(a: readonly Pt[], b: readonly Pt[]): number {
   if (a.length === 0 || b.length === 0) return Infinity
-  if (a.some((p) => contains(b, p)) || b.some((p) => contains(a, p)) || crosses(a, b)) return 0
-  let best = Infinity
-  for (const [from, to] of [[a, b], [b, a]] as const) {
-    for (const p of from) for (let k = 0; k < to.length; k++) best = Math.min(best, segmentDistance(p, to[k]!, to[(k + 1) % to.length]!))
-  }
-  return best
+  if (a.some((p) => contains(b, p)) || b.some((p) => contains(a, p))) return 0
+  // edges of polygons whose bounds are apart cannot cross
+  if (!(boundGap(boundXy(a), boundXy(b)) > 1e-6) && crosses(a, b)) return 0
+  return cornerDistance(b, a, cornerDistance(a, b, Infinity))
 }
 
 /**
@@ -586,16 +608,15 @@ export function arrangeReach(o: ByObjectShape, cfg: Record<string, SettingValue>
   return Math.max(shapeReach(o, cfg), shapeReach({ ...o, hull: o.hull.map(([x, y]): Pt => [y, x]) }, cfg))
 }
 
-/** The y span of everything `o` prints, mm: its footprint and what prints round it. */
-function printSpan(o: ByObjectShape, cfg: Record<string, SettingValue>): Span {
+/** The y span of everything `o` prints, mm: its footprint and what prints round it (`reach`, its shapeReach). */
+function printSpan(o: ByObjectShape, reach: number): Span {
   const [lo, hi] = ySpan(o.hull)
-  const reach = reachOf(o, cfg)
   return [lo - reach, hi + reach]
 }
 
 /** True when the gantry, printing `later` after `earlier`, passes over it (gantryMeets). */
-function inLane(earlier: ByObjectShape, later: ByObjectShape, cfg: Record<string, SettingValue>, toRod: number): boolean {
-  return gantryMeets(ySpan(earlier.hull), printSpan(later, cfg), toRod)
+function inLane(earlier: ByObjectShape, later: ByObjectShape, laterReach: number, toRod: number): boolean {
+  return gantryMeets(ySpan(earlier.hull), printSpan(later, laterReach), toRod)
 }
 
 /** True when an object `topMm` tall is taller than the gantry rod clears: nothing in its lane may print after it. */
@@ -616,9 +637,9 @@ export function byObjectOrder(shapes: readonly ByObjectShape[], cfg: Record<stri
   const back: ByObjectShape[] = []
   while (rest.length > 0) {
     // The last place still open takes an object that has nothing after it in its lane.
-    const free = rest.filter((o) => !back.some((later) => inLane(o, later, cfg, toRod)))
+    const free = rest.filter((o) => !back.some((later) => inLane(o, later, reachOf(later, cfg), toRod)))
     if (free.length === 0) break
-    const meets = (o: ByObjectShape) => rest.filter((x) => x !== o && (inLane(o, x, cfg, toRod) || inLane(x, o, cfg, toRod))).length
+    const meets = (o: ByObjectShape) => rest.filter((x) => x !== o && (inLane(o, x, reachOf(x, cfg), toRod) || inLane(x, o, reachOf(o, cfg), toRod))).length
     const pick = free.reduce((best, o) => {
       const key = (x: ByObjectShape) => [x.top > lid ? 0 : 1, meets(x), -x.top]
       const [k, b] = [key(o), key(best)]
@@ -658,12 +679,16 @@ export function byObjectPlan(shapes: readonly ByObjectShape[], cfg: Record<strin
   // Objects under the nozzle height never meet the hotend, only the nozzle.
   const short = shapes.every((o) => o.top < num(cfg['nozzle_height'], 2.5))
   const need = short ? 2 * (0.5 * OUTER_NOZZLE_MM - 0.1) : clearanceRadius(cfg)
+  const reaches = shapes.map((o) => reachOf(o, cfg))
+  const bounds = shapes.map((o) => boundXy(o.hull))
   const pairs: ByObjectPair[] = []
   for (let i = 0; i < shapes.length; i++) {
     for (let j = i + 1; j < shapes.length; j++) {
       const [a, b] = [shapes[i]!, shapes[j]!]
       // The later one's brim, skirt and support pad are moves too, held to the radius like its walls.
-      const reach = reachOf(b, cfg)
+      const reach = reaches[j]!
+      // too far apart by their bounds alone
+      if (boundGap(bounds[i]!, bounds[j]!) - reach >= need + 1e-6) continue
       const gap = Math.max(0, hullDistance(a.hull, b.hull) - reach)
       const hit = radiusHit(gap, need, head.estimated)
       if (hit) pairs.push({ a: { id: a.id, name: a.name }, b: { id: b.id, name: b.name }, gapMm: gap, reachMm: reach, severity: hit === 'block' ? 'block' : pairSeverity(a, b, head) })
@@ -672,7 +697,7 @@ export function byObjectPlan(shapes: readonly ByObjectShape[], cfg: Record<strin
   // The gantry passes over an earlier object while a later one prints in its lane.
   const tall: ByObjectTall[] = []
   shapes.slice(0, -1).forEach((o, i) => {
-    const under = shapes.slice(i + 1).some((later) => inLane(o, later, cfg, toRod))
+    const under = shapes.slice(i + 1).some((later, k) => inLane(o, later, reaches[i + 1 + k]!, toRod))
     const limit = under ? rod : lid
     if (o.top > limit) tall.push({ id: o.id, name: o.name, topMm: o.top, what: under ? 'gantry' : 'lid', limitMm: limit })
   })
