@@ -140,20 +140,12 @@ pub fn find(mesh: &TriMesh, t: u32, at: V3) -> Result<Hole> {
         .iter()
         .min_by(|a, b| near(a).total_cmp(&near(b)))
         .ok_or_else(|| not_a_hole(mesh, t))?;
-    let (far, through) = if let Some(f) = openings.iter().find(|r| !std::ptr::eq(**r, entry)) {
-        (*f, true)
-    } else if let Some(f) = floors.first() {
-        (*f, false)
-    } else {
-        return Err(Error::invalid(
+    let (depth, through) = far_end(entry, &openings, &floors).ok_or_else(|| {
+        Error::invalid(
             "hole",
             "the hole does not end at a flat face or a flat floor; pick a plain round hole",
-        ));
-    };
-    let depth = vec3::dot(vec3::sub(entry.center, far.center), entry.normal);
-    if depth <= 1e-6 {
-        return Err(not_a_hole(mesh, t));
-    }
+        )
+    })?;
     Ok(Hole {
         entry: entry.center,
         axis: entry.normal,
@@ -161,6 +153,24 @@ pub fn find(mesh: &TriMesh, t: u32, at: V3) -> Result<Hole> {
         depth_mm: depth,
         through,
     })
+}
+
+/// How far the round wall runs from its rim `start` to its other end, and whether it is open there (one of `open`) or
+/// closed (one of `closed`). One cut through two walls leaves both holes on one face, and so does a rod through a block:
+/// the end is the next rim along the axis, and none when that one belongs to another wall.
+pub(crate) fn far_end(start: &Rim, open: &[&Rim], closed: &[&Rim]) -> Option<(f64, bool)> {
+    let rims = open
+        .iter()
+        .map(|r| (r, true))
+        .chain(closed.iter().map(|r| (r, false)));
+    rims.map(|(r, is_open)| {
+        let run = vec3::dot(vec3::sub(start.center, r.center), start.normal);
+        (run, is_open, vec3::dot(r.normal, start.normal))
+    })
+    .filter(|e| e.0 > 1e-6)
+    .min_by(|a, b| a.0.total_cmp(&b.0))
+    .filter(|&(_, is_open, facing)| is_open == (facing < 0.0))
+    .map(|(run, is_open, _)| (run, is_open))
 }
 
 /// The hole whose axis line runs through `at` along `axis` (either way round), entered from the end nearest `at`:
@@ -797,6 +807,72 @@ mod tests {
             (out.volume() - want).abs() < 0.02 * hole,
             "{} {want}",
             out.volume()
+        );
+    }
+
+    fn along_x(x: f64) -> Frame {
+        Frame {
+            origin: [x, 10.0, 15.0],
+            u: [0.0, 1.0, 0.0],
+            v: [0.0, 0.0, 1.0],
+            w: [1.0, 0.0, 0.0],
+        }
+    }
+
+    /// a U bracket with walls at x 0 to 3 and 27 to 30, less `tools`
+    fn bracket_minus(tools: &[TriMesh]) -> TriMesh {
+        let o = BooleanOptions::default();
+        let boxes = [
+            build::box_mesh([0.0; 3], [30.0, 20.0, 3.0]),
+            build::box_mesh([0.0; 3], [3.0, 20.0, 25.0]),
+            build::box_mesh([27.0, 0.0, 0.0], [30.0, 20.0, 25.0]),
+        ];
+        let u = boolean::boolean(&boxes, &[], BoolOp::Union, &o).unwrap().0;
+        boolean::boolean(&[u], tools, BoolOp::Difference, &o).unwrap().0
+    }
+
+    /// a triangle of the hole's wall between `x0` and `x1`
+    fn wall_between(m: &TriMesh, x0: f64, x1: f64) -> u32 {
+        let t = (0..m.triangles.len()).find(|&t| {
+            m.normal(m.triangles[t])[0].abs() < 1e-9
+                && m.corners(m.triangles[t]).iter().all(|p| {
+                    (x0 - 1e-6..=x1 + 1e-6).contains(&p[0]) && (p[1] - 10.0).m_hypot(p[2] - 15.0) < 2.6
+                })
+        });
+        u32::try_from(t.expect("no wall")).unwrap()
+    }
+
+    #[test]
+    fn a_hole_through_two_walls_ends_at_its_own_wall() {
+        let m = bracket_minus(&[build::cylinder(&along_x(0.0), 2.5, -1.0, 31.0, 48)]);
+        let spec = HoleSpec {
+            diameter_mm: 3.0,
+            depth_mm: None,
+            counterbore: None,
+            countersink: None,
+        };
+        let ring = PI * (2.5f64.m_powi(2) - 1.5f64.m_powi(2)) * 3.0;
+        let ends = [
+            (0.0, 3.0, 0.0),
+            (0.0, 3.0, 3.0),
+            (27.0, 30.0, 27.0),
+            (27.0, 30.0, 30.0),
+        ];
+        let got = ends.map(|(x0, x1, end)| {
+            let h = find(&m, wall_between(&m, x0, x1), [end, 10.0, 15.0]).map_err(|e| e.to_string())?;
+            let (_, r) = apply(&m, &h, &spec, &BooleanOptions::default()).map_err(|e| e.to_string())?;
+            Ok::<_, String>((h.entry[0] - end, h.through, h.depth_mm, r.volume_change_mm3))
+        });
+        assert!(
+            got.iter().all(|g| {
+                g.as_ref().is_ok_and(|&(off, through, depth, added)| {
+                    off.abs() < 1e-6
+                        && through
+                        && (depth - 3.0).abs() < 1e-6
+                        && (added - ring).abs() < 0.03 * ring
+                })
+            }),
+            "entry off by, through, depth, added (want {ring}): {got:#?}"
         );
     }
 }

@@ -156,17 +156,7 @@ pub fn find(mesh: &TriMesh, t: u32, at: V3) -> Result<ThreadTarget> {
         .iter()
         .min_by(|a, b| near(a).total_cmp(&near(b)))
         .ok_or_else(not_round)?;
-    let (far, open_end) = if let Some(f) = ends.iter().find(|r| !std::ptr::eq(**r, start)) {
-        (*f, true)
-    } else if let Some(f) = roots.first() {
-        (*f, false)
-    } else {
-        return Err(not_round());
-    };
-    let length = vec3::dot(vec3::sub(start.center, far.center), start.normal);
-    if length <= 1e-6 {
-        return Err(not_round());
-    }
+    let (length, open_end) = hole::far_end(start, &ends, &roots).ok_or_else(not_round)?;
     Ok(ThreadTarget {
         start: start.center,
         axis: start.normal,
@@ -641,5 +631,27 @@ mod tests {
         );
         let flat = build::box_mesh([0.0; 3], [10.0; 3]);
         assert!(find(&flat, 0, [5.0, 5.0, 0.0]).is_err());
+    }
+
+    #[test]
+    fn a_rod_through_a_block_is_threaded_up_to_the_block() {
+        let block = build::box_mesh([0.0, 0.0, 10.0], [30.0, 20.0, 20.0]);
+        let m = boolean::boolean(
+            &[block, post([15.0, 10.0], 4.0, 0.0, 32.0)],
+            &[],
+            BoolOp::Union,
+            &BooleanOptions::default(),
+        )
+        .unwrap()
+        .0;
+        let got = [(31.0, 32.0, 12.0), (1.0, 0.0, 10.0)].map(|(z, start, length)| {
+            let (t, at) = side(&m, [15.0, 10.0], z);
+            let r = find(&m, t, [at[0], at[1], z]).unwrap();
+            (r.start[2] - start, r.length_mm - length, r.open_end)
+        });
+        assert!(
+            got.iter().all(|g| g.0.abs() < 1e-6 && g.1.abs() < 1e-6 && !g.2),
+            "off in start, off in length, open end: {got:?}"
+        );
     }
 }
