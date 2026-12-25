@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use sx_connect::{SecretStore, Secrets};
 
-/// The keychain first; on Windows, a file sealed with DPAPI when the keychain refuses a write.
+/// Writes to the keychain first; on Windows, to a file sealed with DPAPI when the keychain refuses.
 pub struct KeychainOrFile {
     keychain: Arc<dyn SecretStore>,
     dir: PathBuf,
@@ -39,6 +39,12 @@ impl KeychainOrFile {
         let sealed = std::fs::read(self.path(name)).ok()?;
         String::from_utf8(unprotect(&sealed)?).ok()
     }
+
+    fn write_file(&self, name: &str, value: &str) -> std::io::Result<()> {
+        let sealed = protect(value.as_bytes()).ok_or(std::io::ErrorKind::Unsupported)?;
+        sx_connect::create_private_dir(&self.dir)?;
+        sx_connect::write_private(&self.path(name), &sealed)
+    }
 }
 
 impl std::fmt::Debug for KeychainOrFile {
@@ -49,7 +55,9 @@ impl std::fmt::Debug for KeychainOrFile {
 
 impl Secrets for KeychainOrFile {
     fn get(&self, name: &str) -> Option<String> {
-        self.keychain.get(name).or_else(|| self.read_file(name))
+        // A sealed copy is there only when the keychain refused the last write, so it is newer than what the
+        // keychain still holds.
+        self.read_file(name).or_else(|| self.keychain.get(name))
     }
 }
 
@@ -57,18 +65,16 @@ impl SecretStore for KeychainOrFile {
     fn set(&self, name: &str, value: &str) -> sx_connect::Result<()> {
         match self.keychain.set(name, value) {
             Ok(()) => {
-                // The keychain took it: no older sealed copy is left to disagree with it.
+                // The keychain took it: no older sealed copy is left to disagree with it. One that cannot be
+                // removed gets the new value.
                 let _ = std::fs::remove_file(self.path(name));
+                if self.read_file(name).is_some_and(|old| old != value) {
+                    self.write_file(name, value)
+                        .map_err(|e| sx_connect::Error::Config(format!("keychain write failed: {e}")))?;
+                }
                 Ok(())
             }
-            Err(refused) => {
-                let Some(sealed) = protect(value.as_bytes()) else {
-                    return Err(refused);
-                };
-                sx_connect::create_private_dir(&self.dir)
-                    .and_then(|()| sx_connect::write_private(&self.path(name), &sealed))
-                    .map_err(|_| refused)
-            }
+            Err(refused) => self.write_file(name, value).map_err(|_| refused),
         }
     }
 
@@ -152,14 +158,25 @@ unsafe fn take_blob(blob: windows::Win32::Security::Cryptography::CRYPT_INTEGER_
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(test)))]
 fn protect(_: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(test)))]
 fn unprotect(_: &[u8]) -> Option<Vec<u8>> {
     None
+}
+
+/// Tests away from Windows: stands in for DPAPI, so which copy is read is tested everywhere.
+#[cfg(all(not(windows), test))]
+fn protect(data: &[u8]) -> Option<Vec<u8>> {
+    Some(data.iter().map(|b| b ^ 0x5a).collect())
+}
+
+#[cfg(all(not(windows), test))]
+fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
+    protect(sealed)
 }
 
 #[cfg(test)]
@@ -231,6 +248,49 @@ mod tests {
         again.delete("printer-p1s").unwrap();
         assert_eq!(again.get("printer-p1s"), None);
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A keychain that takes writes until `refuse` is set, and still gives out what it holds after that.
+    #[derive(Default)]
+    struct Turning {
+        held: MemorySecrets,
+        refuse: std::sync::atomic::AtomicBool,
+    }
+    impl Secrets for Turning {
+        fn get(&self, name: &str) -> Option<String> {
+            self.held.get(name)
+        }
+    }
+    impl SecretStore for Turning {
+        fn set(&self, name: &str, value: &str) -> sx_connect::Result<()> {
+            if self.refuse.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(sx_connect::Error::Config("keychain write failed".into()));
+            }
+            self.held.set(name, value)
+        }
+        fn delete(&self, name: &str) -> sx_connect::Result<()> {
+            self.held.delete(name)
+        }
+    }
+
+    #[test]
+    fn a_changed_code_wins_over_the_one_the_keychain_still_holds() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let d = dir("changed");
+        let keychain = Arc::new(Turning::default());
+        let s = KeychainOrFile::new(keychain.clone(), d.clone());
+        s.set("printer-p1s", "11111111").unwrap();
+        keychain.refuse.store(true, Relaxed);
+        s.set("printer-p1s", "22222222").unwrap();
+        assert_eq!(s.get("printer-p1s").as_deref(), Some("22222222"));
+        // Once the keychain takes writes again, its copy is the only one.
+        keychain.refuse.store(false, Relaxed);
+        s.set("printer-p1s", "33333333").unwrap();
+        assert_eq!(s.get("printer-p1s").as_deref(), Some("33333333"));
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+        s.delete("printer-p1s").unwrap();
+        assert_eq!(s.get("printer-p1s"), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 
