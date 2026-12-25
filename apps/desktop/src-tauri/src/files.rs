@@ -309,9 +309,17 @@ fn pick_target(
 }
 
 /// Writes `bytes` to the path the save dialog gave and registers the file. An older file there stays whole until the
-/// new one is.
+/// new one is. Where only the file picked may be written, and nothing beside it, the bytes go straight into it.
 fn save_picked(files: &OpenFiles, path: PathBuf, bytes: &[u8]) -> Result<FileRef, String> {
-    replace_file(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    replace_file(&path, bytes)
+        .or_else(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied && !staging(&path).exists() {
+                std::fs::write(&path, bytes)
+            } else {
+                Err(e)
+            }
+        })
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(files.add(path))
 }
 
@@ -596,6 +604,24 @@ mod tests {
             ]
         );
         assert_eq!(pick("plate.sx3mf", "bracket.sx3mf"), d.join("bracket.sx3mf"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Root writes into any folder, so this shows the rule only for another user.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_picked_in_a_folder_that_takes_no_new_file_is_still_written() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = std::env::temp_dir().join(format!("sx-save-closed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("plate.gcode");
+        std::fs::write(&p, b"first").unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let saved = save_picked(&OpenFiles::default(), p.clone(), b"second");
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(saved.map(|f| f.size), Ok(6));
+        assert_eq!(std::fs::read(&p).unwrap(), b"second");
         let _ = std::fs::remove_dir_all(&d);
     }
 
