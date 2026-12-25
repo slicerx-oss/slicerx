@@ -2,13 +2,14 @@
 // Copyright (C) 2026 The SlicerX contributors
 // Checks the browser build against its budgets: the JS that
 // loads before the viewport and WASM (the entry chunk and its static imports)
-// at most 188 KB gzip, and each WASM module at most 1.0 MB gzip (the slicer engine's sx_wasm is only
+// at most 188 KB gzip, all JS the page links before its first render at most 330 KB,
+// and each WASM module at most 1.0 MB gzip (the slicer engine's sx_wasm is only
 // reported). The STEP reader (OpenCASCADE, loaded only when a STEP file opens) has a budget of its own and must
 // not be reachable from the shell, and so do the full geometry engine (the modeling tools and the heavier
 // modules, loaded the first time a call needs them) and the B-rep kernel (exact solids, packages/brep, loaded the
 // first time a call needs one). It also fails when printer, filament or G-code profile data
 // lands in a startup chunk, and when a startup chunk names an icon that is not in the startup icon table.
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
@@ -17,6 +18,8 @@ import { gzipSync } from 'node:zlib'
 const dist = process.argv[2] ? resolve(process.argv[2]) : join(import.meta.dirname, '..', 'dist')
 const manifest = JSON.parse(readFileSync(join(dist, '.vite', 'manifest.json'), 'utf8'))
 const SHELL_KB = 188
+// All JS the page links in its head: the shell and what main.tsx waits for before the first render (startup-preload.ts).
+const LINKED_KB = 330
 const WASM_KB = 1056
 // The slicer engine's module (sx_wasm) is only reported against this reference, never failed on it (see below).
 const SLICER_WASM_KB = 1444
@@ -56,6 +59,13 @@ for (const [file, size] of rows) console.log(`${(size / 1024).toFixed(1).padStar
 console.log(`shell JS: ${(shell / 1024).toFixed(1)} KB gzip (budget ${SHELL_KB} KB)`)
 
 let failed = shell > SHELL_KB * 1024
+const page = join(dist, 'index.html')
+if (existsSync(page)) {
+  const names = new Set([...readFileSync(page, 'utf8').matchAll(/<(?:script|link)[^>]*(?:src|href)="[^"]*?(static\/[^"]+\.js)"/g)].map((m) => m[1]))
+  const linked = [...names].reduce((sum, file) => sum + gz(file), 0)
+  console.log(`JS before the first render: ${(linked / 1024).toFixed(1)} KB gzip in ${names.size} files (budget ${LINKED_KB} KB)`)
+  if (linked > LINKED_KB * 1024) failed = true
+}
 // Printer, filament and G-code profile data load on demand. It must never sit in a chunk the shell loads at startup.
 const PROFILE_MARKERS = ['Bambu PLA Basic', 'Polymaker PolyTerra', 'PRINT_START EXTRUDER', 'M620 S[next_extruder]']
 for (const key of seen) {

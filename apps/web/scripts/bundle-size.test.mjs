@@ -61,3 +61,21 @@ test('fails a shell over the budget, counting the chunks the entry imports', () 
     rmSync(dist, { recursive: true, force: true })
   }
 })
+
+test('counts what the page links before the first render against a budget of its own', () => {
+  const dist = build({ entry: bulk(60), shared: bulk(60), lazy: bulk(100) })
+  try {
+    const links = (n) => {
+      writeFileSync(join(dist, 'index.html'), ['<script type="module" crossorigin src="/studio/static/entry.js"></script>', ...['shared', 'later', 'more'].slice(0, n).map((f) => `<link rel="modulepreload" crossorigin href="/studio/static/${f}.js">`)].join('\n'))
+      return check(dist)
+    }
+    writeFileSync(join(dist, 'static/more.js'), bulk(150))
+    const under = links(2)
+    assert.equal(under.code, 0, under.out)
+    assert.match(under.out, /JS before the first render: \d+\.\d KB gzip in 3 files \(budget 330 KB\)/)
+    const over = links(3)
+    assert.equal(over.code, 1, over.out)
+  } finally {
+    rmSync(dist, { recursive: true, force: true })
+  }
+})
