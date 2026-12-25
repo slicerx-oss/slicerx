@@ -23,6 +23,43 @@ import { COLD_START_MS, plateReady, prepareContext, preparePage, test } from './
 
 export type JourneyOptions = { journeyPrefs: Record<string, unknown> }
 
+/**
+ * Drops the autosave before each later load of the shared page. The work a test left unsaved would be offered back by the
+ * load of a test after it, in a dialog that holds the app's shortcuts until it is answered. preparePage dismisses the
+ * offer, but only at the next look at the page, so a key pressed right after the load went into the dialog.
+ */
+function startsWithoutLeftWork(page: Page): void {
+  const drop = () =>
+    page
+      .evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            const req = indexedDB.open('slicerx-projects', 1)
+            req.onupgradeneeded = () => req.result.createObjectStore('snapshots', { keyPath: 'id' })
+            req.onerror = () => resolve()
+            req.onsuccess = () => {
+              const tx = req.result.transaction('snapshots', 'readwrite')
+              tx.objectStore('snapshots').delete('autosave')
+              tx.oncomplete = tx.onabort = () => {
+                req.result.close()
+                resolve()
+              }
+            }
+          }),
+      )
+      .catch(() => undefined)
+  const goto = page.goto.bind(page)
+  const reload = page.reload.bind(page)
+  page.goto = (async (...args: Parameters<Page['goto']>) => {
+    await drop()
+    return goto(...args)
+  }) as Page['goto']
+  page.reload = (async (...args: Parameters<Page['reload']>) => {
+    await drop()
+    return reload(...args)
+  }) as Page['reload']
+}
+
 export const journey = test.extend<object, JourneyOptions & { app: Page }>({
   journeyPrefs: [{ workspace: 'prepare', settingsMode: 'advanced', pilot: { mode: 'off' } }, { scope: 'worker', option: true }],
   app: [
@@ -49,6 +86,7 @@ export const journey = test.extend<object, JourneyOptions & { app: Page }>({
       interceptFileDialogs(page)
       await page.goto('./')
       await plateReady(page)
+      startsWithoutLeftWork(page)
       await use(page)
       await context.close()
     },
