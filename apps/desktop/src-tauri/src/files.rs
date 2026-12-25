@@ -258,11 +258,44 @@ pub async fn save_file(
         return Err("save_file expects raw bytes".into());
     };
     let name = crate::header::text(&request, "x-sx-name").unwrap_or_else(|| "plate.gcode".to_owned());
-    let Some(fp) = app.dialog().file().set_file_name(&name).blocking_save_file() else {
-        return Ok(None);
-    };
-    let path = fp.into_path().map_err(|e| e.to_string())?;
-    save_picked(&state, path, bytes).map(Some)
+    let picked = pick_target(&name, |dir, name| {
+        let mut dialog = app.dialog().file().set_file_name(name);
+        if let Some(dir) = dir {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog
+            .blocking_save_file()
+            .map(|fp| fp.into_path().map_err(|e| e.to_string()))
+            .transpose()
+    })?;
+    picked.map(|path| save_picked(&state, path, bytes)).transpose()
+}
+
+/// Where a save goes: what `ask` (the save dialog, opened in a folder with a suggested name) answers. A project named
+/// without an ending the app opens gets .sx3mf. The dialog only asked about replacing the name as it was typed, so
+/// when the full name is taken it asks again with that one.
+fn pick_target(
+    name: &str,
+    mut ask: impl FnMut(Option<&std::path::Path>, &str) -> Result<Option<PathBuf>, String>,
+) -> Result<Option<PathBuf>, String> {
+    let project = writable_in_place(std::path::Path::new(name));
+    let (mut dir, mut name) = (None, name.to_owned());
+    loop {
+        let Some(picked) = ask(dir.as_deref(), &name)? else {
+            return Ok(None);
+        };
+        if !project || crate::opened::wanted(&picked) {
+            return Ok(Some(picked));
+        }
+        let mut full = picked.file_name().unwrap_or_default().to_owned();
+        full.push(".sx3mf");
+        let path = picked.with_file_name(&full);
+        if !path.exists() {
+            return Ok(Some(path));
+        }
+        dir = picked.parent().map(PathBuf::from);
+        name = full.to_string_lossy().into_owned();
+    }
 }
 
 /// Writes `bytes` to the path the save dialog gave and registers the file. An older file there stays whole until the
@@ -488,6 +521,43 @@ mod tests {
         std::fs::create_dir_all(staging(&p)).unwrap();
         assert!(replace_file(&p, b"third").is_err());
         assert_eq!(std::fs::read(&p).unwrap(), b"second");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_project_named_without_its_ending_gets_it() {
+        let d = std::env::temp_dir().join(format!("sx-ending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let pick = |suggested: &str, typed: &str| {
+            pick_target(suggested, |_, _| Ok(Some(d.join(typed))))
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(pick("plate.sx3mf", "bracket"), d.join("bracket.sx3mf"));
+        assert_eq!(pick("plate.sx3mf", "bracket v1.2"), d.join("bracket v1.2.sx3mf"));
+        assert_eq!(pick("plate.sx3mf", "bracket.SX3MF"), d.join("bracket.SX3MF"));
+        // An ending picked on purpose stays, and so does the name of anything that is not a project.
+        assert_eq!(pick("plate.sx3mf", "bracket.3mf"), d.join("bracket.3mf"));
+        assert_eq!(pick("plate.gcode", "bracket"), d.join("bracket"));
+        assert_eq!(pick_target("plate.sx3mf", |_, _| Ok(None)), Ok(None));
+
+        // The full name is taken: the dialog asks about that file before it is replaced.
+        std::fs::write(d.join("bracket.sx3mf"), b"first").unwrap();
+        let mut asked = Vec::new();
+        let answer = pick_target("plate.sx3mf", |dir, name| {
+            asked.push((dir.map(PathBuf::from), name.to_owned()));
+            Ok((asked.len() == 1).then(|| d.join("bracket")))
+        });
+        assert_eq!(answer, Ok(None));
+        assert_eq!(
+            asked,
+            [
+                (None, "plate.sx3mf".to_owned()),
+                (Some(d.clone()), "bracket.sx3mf".to_owned())
+            ]
+        );
+        assert_eq!(pick("plate.sx3mf", "bracket.sx3mf"), d.join("bracket.sx3mf"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
