@@ -167,7 +167,10 @@ rerun_once() { # step names command...
     cargo-test|cargo-workspace|gcode-goldens|parity)
       # shellcheck disable=SC2086
       ( "$@" -- --exact $names ) > "$rl" 2>&1
-      while IFS= read -r n; do grep -qxF -- "test $n ... ok" "$rl" && echo "$n"; done <<< "$names" ;;
+      # two crates may each have a test of that name, so it passed only when none of them failed
+      while IFS= read -r n; do
+        grep -qxF -- "test $n ... ok" "$rl" && ! grep -qxF -- "test $n ... FAILED" "$rl" && echo "$n"
+      done <<< "$names" ;;
     e2e|e2e-timing)
       files=$(grep -oE '[^ ]+\.spec\.[cm]?[jt]s' <<< "$names" | sort -u | tr '\n' ' ')
       [ -n "$files" ] || return 0
@@ -198,10 +201,14 @@ step() {
   local open=0 n s tried="" flaky_names="" cap=0
   # vitest prints a failure twice, as "FAIL file > test" and as a bare "× test 12ms"; the first names the file the rerun needs
   if [ "$name" = vitest ] && grep -qE '^[^ ]+[.](test|spec)[.][cm]?[jt]sx? > ' <<< "$names"; then names=$(grep -v '^× ' <<< "$names"); fi
-  # cargo ends a failed test run with a line of its own that is no test
-  if grep -qvE '^error: test failed, to rerun' <<< "$names"; then names=$(grep -vE '^error: test failed, to rerun' <<< "$names"); fi
-  # the list of names is capped; with more failures than names, a rerun of the named ones proves nothing
+  # the list of names is capped; with more failures than names, a rerun of the named ones proves nothing. cargo's own lines,
+  # dropped below, take places in the list too, so they count.
   [ "$(wc -l <<< "$names" | tr -d ' ')" -ge 15 ] && cap=1
+  # cargo ends a failed test binary, and the whole run, with a line of its own that is no test. A binary that crashed has
+  # that line and no result, so its failure has no other name: then the lines stay.
+  local own='^error: (test failed, to rerun|[0-9]+ targets? failed)' died
+  died=$(plain_log "$out/$name.log" | awk '/^error: test failed, to rerun/ { n++ } /^test result: FAILED/ { n-- } END { print n + 0 }')
+  if [ "$died" -le 0 ] && grep -qvE "$own" <<< "$names"; then names=$(grep -vE "$own" <<< "$names"); fi
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     if [ "$(list_status "$n")" = quarantined ]; then printf '%s\tquarantined\t%s\n' "$name" "$n" >> "$out/failures.txt"
@@ -272,6 +279,8 @@ else
   skip wasm-size-gate "no engine or geom change since $base"
 fi
 
+# --no-fail-fast: cargo runs every test binary even after one fails. The rerun of a failed step runs the failed tests by
+# name, so a binary that never ran would never be looked at.
 if [ "$tier" = per-merge ]; then
   if [ -n "$base" ] && ! touched '\.(ts|tsx|js|mjs|json|css)$|(^|/)package\.json$|pnpm-lock\.yaml'; then
     skip vitest "no JS or TS change since ${base:0:8}"; skip tsc "no JS or TS change since ${base:0:8}"
@@ -285,11 +294,11 @@ if [ "$tier" = per-merge ]; then
   fi
   crates=$(touched_crates)
   if [ "$crates" = WORKSPACE ]; then
-    step cargo-test cargo test --workspace
+    step cargo-test cargo test --no-fail-fast --workspace
     step clippy cargo clippy --workspace --exclude slicerx-desktop --all-targets -- -D warnings
   elif [ -n "$crates" ]; then
     args=(); for c in $crates; do args+=(-p "$c"); done
-    step cargo-test cargo test "${args[@]}"
+    step cargo-test cargo test --no-fail-fast "${args[@]}"
     # The same lint gate as the hosted workflow, on the crates that changed.
     step clippy cargo clippy "${args[@]}" --all-targets -- -D warnings
   else skip cargo-test "no crate changed since ${base:0:8}"; skip clippy "no crate changed since ${base:0:8}"; fi
@@ -299,9 +308,9 @@ else
   step mcp-build pnpm --filter @slicerx/mcp --if-present build
   step vitest pnpm -r "${vitest_opts[@]}" --if-present test
   step tsc pnpm -r --no-bail --if-present typecheck
-  step cargo-workspace cargo test --workspace
+  step cargo-workspace cargo test --no-fail-fast --workspace
   step clippy cargo clippy --workspace --exclude slicerx-desktop --all-targets -- -D warnings
-  step parity cargo test -p sx-settings --test parity --test import_parity --test profiles_parity
+  step parity cargo test --no-fail-fast -p sx-settings --test parity --test import_parity --test profiles_parity
   if [ "$platform" = macos ] && command -v docker >/dev/null && docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^supabase_db_'; then
     step pgtap sh -c 'npx --yes supabase db reset --local && npx --yes supabase test db --local'
   else skip pgtap "no local Supabase stack on $platform"; fi
