@@ -74,7 +74,8 @@ pub(crate) fn load_plates(bytes: &[u8], name: &str) -> Result<Vec<(u32, Mesh)>> 
                 } else {
                     mesh.notes.push(crate::layers::LAYER_HEIGHTS_DIFFER.to_owned());
                 }
-                for o in objects {
+                for mut o in objects {
+                    own_part_names(&mesh, &mut o);
                     // Each item's parts where it puts them, since one mesh has no place of its own.
                     let o = o.placed();
                     mesh.parts.extend(o.parts);
@@ -92,6 +93,35 @@ pub(crate) fn load_plates(bytes: &[u8], name: &str) -> Result<Vec<(u32, Mesh)>> 
             })
         })
         .collect())
+}
+
+/// Names the parts of `o` apart from the parts already in `mesh` that have the same name and other settings: settings go
+/// by part name, so on one mesh the first part's would apply to both. Such a part is named after its object's id as well.
+fn own_part_names(mesh: &Mesh, o: &mut Mesh) {
+    fn settings_of<'m>(m: &'m Mesh, name: &str) -> Option<&'m serde_json::Value> {
+        m.part_settings.iter().find(|(n, _)| n == name).map(|(_, s)| s)
+    }
+    let id = o.placement.as_ref().map_or(0, |p| p.object);
+    let mut names: Vec<String> = o.parts.iter().map(|p| p.name.clone()).collect();
+    names.sort_unstable();
+    names.dedup();
+    for name in names {
+        let own = settings_of(o, &name);
+        let taken = |n: &str| mesh.parts.iter().any(|p| p.name == n) && settings_of(mesh, n) != own;
+        let mut free = name.clone();
+        while taken(&free) {
+            free = format!("{free} #{id}");
+        }
+        if free == name {
+            continue;
+        }
+        for p in o.parts.iter_mut().filter(|p| p.name == name) {
+            p.name.clone_from(&free);
+        }
+        for (n, _) in o.part_settings.iter_mut().filter(|(n, _)| *n == name) {
+            n.clone_from(&free);
+        }
+    }
 }
 
 /// Every plate with each build item as a mesh of its own, named after its object, in plate order.
@@ -2711,6 +2741,44 @@ mod tests {
             mesh.volumes[0].settings,
             serde_json::json!({ "wall_loops": "6", "sparse_infill_density": "20%" })
         );
+    }
+
+    /// Two objects whose meshes have no name both call their part "part 1". On a plate read as one mesh each still
+    /// finds its own settings by name, or none.
+    #[test]
+    fn parts_of_two_objects_keep_their_own_settings_on_one_mesh() {
+        let model = format!(
+            r#"<model unit="millimeter"><resources>{}<object id="10" type="model"><components><component objectid="2"/></components></object><object id="20" type="model"><components><component objectid="2" transform="1 0 0 0 1 0 0 0 1 60 0 0"/></components></object></resources><build><item objectid="10"/><item objectid="20"/></build></model>"#,
+            CUBE_OBJECT.replace(r#" name="cube""#, "")
+        );
+        let five = r#"<metadata key="wall_loops" value="5"/>"#;
+        let two = r#"<metadata key="wall_loops" value="2"/>"#;
+        for (a, b, want) in [
+            (five, two, [Some("5"), Some("2")]),
+            (five, "", [Some("5"), None]),
+            ("", two, [None, Some("2")]),
+            (five, five, [Some("5"), Some("5")]),
+        ] {
+            let settings =
+                format!(r#"<config><object id="10">{a}</object><object id="20">{b}</object></config>"#);
+            let bytes = zip(&[
+                ("3D/3dmodel.model", model.as_bytes(), true),
+                ("Metadata/model_settings.config", settings.as_bytes(), false),
+            ]);
+            let mesh = load_plates(&bytes, "p.3mf").unwrap().remove(0).1;
+            // As the slice looks a part's settings up.
+            let got: Vec<Option<&str>> = mesh
+                .parts
+                .iter()
+                .map(|p| {
+                    mesh.part_settings
+                        .iter()
+                        .find(|(n, _)| *n == p.name)
+                        .and_then(|(_, s)| s["wall_loops"].as_str())
+                })
+                .collect();
+            assert_eq!(got, want, "{:?}", mesh.part_settings);
+        }
     }
 
     #[test]
