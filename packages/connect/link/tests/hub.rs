@@ -4227,6 +4227,27 @@ fn slot_card(id: &str, setting: &Value) -> Value {
     })
 }
 
+// A Bambu Lab printer takes its four speed levels and three fans, not the ranges of other printers.
+#[tokio::test]
+async fn a_bambu_print_is_changed_within_its_own_speed_levels_and_fans() {
+    let link = hub(None).await;
+    let mocks = common::Mocks::start("bambu", &[]).await;
+    let mut app = paired(&link).await;
+    add_bambu(&mut app, &mocks).await;
+    mocks.set_state("bambu", "printing").await;
+    let r = until(&mut app, "adjust.limits", |r| r["result"]["running"] == true).await;
+    assert_eq!(
+        r["result"]["speed"],
+        json!({ "levels": [50, 100, 124, 166] }),
+        "{r}"
+    );
+    assert_eq!(
+        r["result"]["fan"]["fans"],
+        json!(["part", "aux", "chamber"]),
+        "{r}"
+    );
+}
+
 #[tokio::test]
 async fn an_ams_slot_is_written_only_from_the_app_with_a_card_a_person_approved() {
     let link = hub(None).await;

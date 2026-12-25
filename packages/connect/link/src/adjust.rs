@@ -64,7 +64,7 @@ fn target(t: f64) -> Option<u16> {
 }
 
 pub(crate) fn limits(plugin: &str, st: &PrinterStatus) -> Limits {
-    let bambu = plugin == "bambu";
+    let bambu = matches!(plugin, "bambu-lan" | "bambu");
     let nozzle = st
         .nozzles
         .first()
