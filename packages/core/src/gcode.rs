@@ -6175,6 +6175,43 @@ fn e_reset_line(flavor: GcodeFlavor) -> &'static [u8] {
 /// See [`e_reset_line`]; the line still resets the extruder if finalize never sees it.
 pub(crate) const E_CARRY: &[u8] = b"G92 E0 ;@E";
 
+/// `text` in pieces of at least `size` bytes that each end with a line, for passes that read a whole file on several
+/// threads. The lines of a piece are in [`chunk_lines`].
+pub(crate) fn line_chunks(text: &[u8], size: usize) -> Vec<&[u8]> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(end) = rest
+        .get(size..)
+        .and_then(|r| r.iter().position(|&b| b == b'\n'))
+        .map(|i| size + i + 1)
+        .filter(|&end| end < rest.len())
+    {
+        let (head, tail) = rest.split_at(end);
+        out.push(head);
+        rest = tail;
+    }
+    out.push(rest);
+    out
+}
+
+/// The lines of piece `k` of [`line_chunks`]. Together the pieces have the lines `split` gives for the whole text: only
+/// the last one has a line after its final newline.
+pub(crate) fn chunk_lines<'a>(chunks: &[&'a [u8]], k: usize) -> impl Iterator<Item = &'a [u8]> + use<'a> {
+    let chunk = chunks.get(k).copied().unwrap_or_default();
+    let last = k + 1 >= chunks.len();
+    let own = chunk.strip_suffix(b"\n").filter(|_| !last).unwrap_or(chunk);
+    own.split(|&b| b == b'\n')
+}
+
+/// The newlines in `text`.
+pub(crate) fn newlines(text: &[u8]) -> usize {
+    #[allow(
+        clippy::naive_bytecount,
+        reason = "the compiler vectorizes this count; no crate for it"
+    )]
+    text.iter().filter(|&&b| b == b'\n').count()
+}
+
 /// Removes the [`E_CARRY`] resets of a whole file and adds to every later extruder position the position
 /// the extruder had reached before each of them, so the distances run on through the file as Orca writes them
 /// for flavors that never reset the extruder. Positions before the first reset (the start G-code) stay.

@@ -1201,6 +1201,16 @@ pub fn finalize_timed(
     thumbnail: Option<&crate::thumbnail::Thumb>,
     cfg: Option<&crate::config::PrintConfig>,
 ) -> (Vec<u8>, Timing) {
+    finalize_in_chunks(gcode, thumbnail, cfg, SCAN)
+}
+
+/// [`finalize_timed`], looking through `size` bytes at a time for the lines it has to read ([`lines_to_read`]).
+fn finalize_in_chunks(
+    gcode: &[u8],
+    thumbnail: Option<&crate::thumbnail::Thumb>,
+    cfg: Option<&crate::config::PrintConfig>,
+    size: usize,
+) -> (Vec<u8>, Timing) {
     // Orca's preheat before tool changes needs the whole file (it looks back across layers).
     let preheated;
     let gcode = match cfg.filter(|c| crate::preheat::wanted(c)) {
@@ -1338,7 +1348,6 @@ pub fn finalize_timed(
     let mut out = Vec::with_capacity(gcode.len() + times.len() * 16 + 512);
     let (mut layer, mut done) = (0usize, 0.0f64);
     let mut last = (u32::MAX, u32::MAX);
-    let mut lines = gcode.split(|&b| b == b'\n').enumerate().peekable();
     // Orca's progress pair: the share done, rounded down, and the minutes left (`time_in_minutes`).
     #[allow(
         clippy::cast_possible_truncation,
@@ -1358,9 +1367,17 @@ pub fn finalize_timed(
     let mut fan_known = false;
     // After a tool change, until the next layer fan line: the part fan lines between are the change's own.
     let mut changing = false;
-    while let Some((li, line)) = lines.next() {
+    // The moves in between go out as they are, in one piece.
+    let mut copied = 0usize;
+    for (li, at) in lines_to_read(gcode, size, |li| {
+        line_times.get(li).filter(|_| per_move).map(|&t| progress(t))
+    }) {
+        out.extend_from_slice(gcode.get(copied..at).unwrap_or(&[]));
+        let rest = gcode.get(at..).unwrap_or(&[]);
+        let line = rest.split(|&b| b == b'\n').next().unwrap_or(&[]);
         // The piece after the final newline has none of its own.
-        let newline = lines.peek().is_some();
+        let newline = line.len() < rest.len();
+        copied = at + line.len() + usize::from(newline);
         if let Some(cmd) = line.strip_suffix(FAN_MARK) {
             let cmd = cmd.trim_ascii_end();
             let now = match fan_change(cmd, footer.blocks) {
@@ -1539,7 +1556,7 @@ pub fn finalize_timed(
         }
         // Progress after every move whose pair changed, as Orca's post-processing writes it.
         if per_move
-            && matches!(line.get(..3), Some(b"G0 " | b"G1 " | b"G2 " | b"G3 "))
+            && is_move(line)
             && let Some(&at) = line_times.get(li)
         {
             let pair = progress(at);
@@ -1549,7 +1566,75 @@ pub fn finalize_timed(
             }
         }
     }
+    out.extend_from_slice(gcode.get(copied..).unwrap_or(&[]));
     (out, timing)
+}
+
+/// Bytes [`lines_to_read`] looks through at a time on one thread.
+const SCAN: usize = 512 * 1024;
+
+fn is_move(line: &[u8]) -> bool {
+    matches!(line.get(..3), Some(b"G0 " | b"G1 " | b"G2 " | b"G3 "))
+}
+
+/// The lines [`finalize_timed`] has to read one by one, as their number and where they start, in order: all of them up
+/// to the first layer, and from there on all but the moves it would write as they are. Those carry no mark, and the
+/// progress `pair` at their line is the one of the move before. One thread looks through `size` bytes at a time and
+/// always gives the first move it meets, so with 0 every line is read.
+fn lines_to_read(
+    gcode: &[u8],
+    size: usize,
+    pair: impl Fn(usize) -> Option<(u32, u32)> + Sync + Send,
+) -> Vec<(usize, usize)> {
+    let mut read = Vec::new();
+    let mut at = 0usize;
+    for (li, line) in gcode.split(|&b| b == b'\n').enumerate() {
+        if line.starts_with(b";LAYER_CHANGE") {
+            break;
+        }
+        read.push((li, at));
+        at += line.len() + 1;
+    }
+    let Some(body) = gcode.get(at..) else {
+        return read;
+    };
+    let chunks = crate::gcode::line_chunks(body, size);
+    let newlines = crate::par::map(&chunks, |c| crate::gcode::newlines(c));
+    let mut starts = Vec::with_capacity(chunks.len());
+    let mut li = read.len();
+    for (k, (chunk, n)) in chunks.iter().zip(newlines).enumerate() {
+        starts.push((k, li, at));
+        li += n;
+        at += chunk.len();
+    }
+    let found = crate::par::map(&starts, |&(k, first, start)| {
+        let marks = chunks.get(k).is_some_and(|c| c.windows(4).any(|w| w == b"_GP_"));
+        let mut found = Vec::new();
+        let mut at = start;
+        // The pair of the move before in this chunk; none after a line that may write another.
+        let mut before = None;
+        for (li, line) in (first..).zip(crate::gcode::chunk_lines(&chunks, k)) {
+            let plain = is_move(line)
+                && !line.ends_with(FAN_MARK)
+                && !(marks && line.windows(4).any(|w| w == b"_GP_"));
+            if plain {
+                let now = Some(pair(li));
+                if now != before {
+                    found.push((li, at));
+                }
+                before = now;
+            } else {
+                found.push((li, at));
+                if line == b";@P" {
+                    before = None;
+                }
+            }
+            at += line.len() + 1;
+        }
+        found
+    });
+    read.extend(found.into_iter().flatten());
+    read
 }
 
 /// `gcode_add_line_number` (Orca's `gcode_add_line_number` in GCode/PostProcessor.cpp): every command line
@@ -1817,6 +1902,53 @@ mod tests {
             "{out}"
         );
         assert_eq!(finalize(b"G28\n"), b"G28\n");
+    }
+
+    #[test]
+    fn the_finished_file_is_the_same_however_much_is_looked_through_at_a_time() {
+        let mut body = String::from(
+            "; header\n;@P\nG28\nM106 S20\nG1 X5 F3000\n;_GP_ESTIMATED_PRINTING_TIME_PLACEHOLDER\n",
+        );
+        for i in 0..12 {
+            let _ = write!(
+                body,
+                ";LAYER_CHANGE\n;Z:{i}\nM106 S{} ;@N\n;TYPE:Outer wall\n",
+                40 + i / 4
+            );
+            for k in 0..30 {
+                let _ = writeln!(body, "G1 X{} Y{k} E.5 F{}", k * 7 % 50, 600 + 40 * i);
+            }
+            body += match i % 6 {
+                0 => "T1\nM106 S255\nG0 X3 Y3\nM106 S0\n",
+                1 => "G1 X9 ;_GP_PRINT_TIME_SEC_PLACEHOLDER\nM117 _GP_USED_FILAMENT_LENGTH_PLACEHOLDER\n",
+                2 => "\n;@P\nG2 X9 Y9 I2 J2 E1\r\nG3 X1 Y1 I2 J2 E1\n",
+                3 => "M600\nG1 Z4\n\n g1 x4\nG1\n",
+                4 => "G4 S70\nM106 P1 S30\nG0 X8 Y8\nG0 X9 Y9 ;@N\nG0 X1 Y1\n",
+                _ => "T0\n;WIPE_START\nG1 X2 E-.2\n;WIPE_END\n",
+            };
+            body += &layer_marker(20.0, &[100_000, 50_000], &[1, 2]);
+        }
+        body += "M104 S0\n";
+        let cfg = PrintConfig::default();
+        for flavor in [GcodeFlavor::Marlin2, GcodeFlavor::Klipper] {
+            for marks in ["m73=1", "m73=0", "m73=1 blocks=1", "m73=1 ecarry=1"] {
+                let text = body.clone() + &footer_marker(&cfg, 2, 12, flavor).replace("m73=1", marks);
+                for text in [text.as_str(), text.trim_end()] {
+                    for cfg in [None, Some(&cfg)] {
+                        let all = finalize_in_chunks(text.as_bytes(), None, cfg, 0);
+                        assert!(all.0.len() > 5000);
+                        for size in [1, 40, 333, 2000, SCAN] {
+                            let some = finalize_in_chunks(text.as_bytes(), None, cfg, size);
+                            assert!(some == all, "{flavor:?} {marks} {size}");
+                        }
+                    }
+                }
+            }
+        }
+        // every line is read with 0, and few of the moves otherwise
+        let lines = lines_to_read(body.as_bytes(), 0, |_| None).len();
+        assert_eq!(lines, body.split('\n').count());
+        assert!(lines_to_read(body.as_bytes(), SCAN, |_| None).len() < lines / 2);
     }
 
     #[test]

@@ -69,10 +69,13 @@ fn totals(gcode: &[u8], filaments: usize) -> Totals {
     };
     // Tool commands (`T0` to the last filament; Bambu's T255 and T1000 are not tools).
     let mut last: Option<usize> = None;
-    for line in gcode.split(|&b| b == b'\n') {
-        let Some(rest) = line.strip_prefix(b"T") else {
-            continue;
-        };
+    let chunks = crate::gcode::line_chunks(gcode, 512 * 1024);
+    let commands = crate::par::map(&chunks, |c| {
+        c.split(|&b| b == b'\n')
+            .filter_map(|l| l.strip_prefix(b"T"))
+            .collect::<Vec<_>>()
+    });
+    for rest in commands.into_iter().flatten() {
         let digits: Vec<u8> = rest.iter().copied().take_while(u8::is_ascii_digit).collect();
         if digits.is_empty()
             || rest
