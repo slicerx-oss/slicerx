@@ -43,6 +43,7 @@ export async function startOctoPrint(m: MockMachine, opts: { apiKey?: string } =
     }
     if (p === '/api/files/local' && req.method === 'POST') {
       const f = await readFilePart(req)
+      if (m.uploadDelayMs > 0) await new Promise((r) => setTimeout(r, m.uploadDelayMs))
       m.upload(f.name, f.data)
       return { status: 201, json: { files: { local: { name: f.name, path: f.name } }, done: true } }
     }

@@ -57,6 +57,7 @@ export async function startDuet(m: MockMachine, opts: { password?: string } = {}
     }
     if (p === '/rr_upload' && req.method === 'POST') {
       const name = (req.query.get('name') ?? '').replace(/^0:\/gcodes\//, '')
+      if (m.uploadDelayMs > 0) await new Promise((r) => setTimeout(r, m.uploadDelayMs))
       m.upload(name, req.body)
       return { json: { err: 0 } }
     }

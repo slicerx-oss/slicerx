@@ -138,6 +138,7 @@ export async function startSnapmakerLuban(m: MockMachine, opts: { confirmAfter?:
     if (!authed(f.get('token'))) return { status: 401, json: { code: 401 } }
     if (p === '/api/v1/prepare_print') {
       const file = await readFilePart(req)
+      if (m.uploadDelayMs > 0) await new Promise((r) => setTimeout(r, m.uploadDelayMs))
       m.upload(file.name, file.data)
       prepared = file.name
       return { json: {} }

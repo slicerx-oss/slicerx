@@ -487,6 +487,57 @@ async fn duet_contract() {
     .await;
 }
 
+// A board writes a large file to its storage slowly, so an upload may take longer than the 10 seconds
+// every other request gets.
+#[tokio::test]
+async fn an_upload_may_take_longer_than_other_requests() {
+    let gate = Arc::new(MemoryGate::new());
+    let mocks = Mocks::start("duet,octoprint,prusalink,snapmaker-luban", &[]).await;
+    let mut luban = config("p", "snapmaker", mocks.port("snapmaker-luban"));
+    luban.credential_ref = Some("k".to_owned());
+    let snapmaker = SnapmakerConnector::new(gate.clone());
+    let token = snapmaker
+        .authorize(&luban, Duration::from_secs(20))
+        .await
+        .unwrap()
+        .expect("a token");
+    let cases: Vec<(Box<dyn PrinterConnector>, &str, sx_connect::PrinterConfig)> = vec![
+        (
+            Box::new(DuetConnector::new(gate.clone())),
+            "duet",
+            config("p", "duet", mocks.port("duet")),
+        ),
+        (
+            Box::new(OctoPrintConnector::new(gate.clone())),
+            "octoprint",
+            config("p", "octoprint", mocks.port("octoprint")),
+        ),
+        (
+            Box::new(PrusaLinkConnector::new(gate.clone())),
+            "prusalink",
+            config("p", "prusalink", mocks.port("prusalink")),
+        ),
+        (Box::new(snapmaker), "snapmaker-luban", luban),
+    ];
+    let sec = secrets(&[("k", token)]);
+    let sent = futures::future::join_all(cases.iter().map(|(conn, mock, cfg)| {
+        let (gate, mocks, sec) = (&gate, &mocks, &sec);
+        async move {
+            let s = conn.connect(cfg, sec).await.unwrap();
+            mocks.set_upload_delay(mock, 11_000).await;
+            let f = job_file("big.gcode", JobKind::Gcode);
+            let t = gate.mint(
+                sx_connect::Action::Upload,
+                "p",
+                &sx_connect::params::upload("p", &f.name, &f.sha256),
+            );
+            (*mock, s.upload(f, &t).await.err().map(|e| e.to_string()))
+        }
+    }))
+    .await;
+    assert!(sent.iter().all(|(_, e)| e.is_none()), "{sent:?}");
+}
+
 #[tokio::test]
 async fn elegoo_sdcp_contract() {
     let gate = Arc::new(MemoryGate::new());

@@ -33,7 +33,8 @@ pub(crate) fn client(cfg: &PrinterConfig) -> Result<Client> {
 }
 
 /// How long an upload may take: five minutes as OrcaSlicer allows, and longer for a file that needs
-/// it at 64 KiB a second (a slow Wi-Fi link).
+/// it at 64 KiB a second (a slow Wi-Fi link). The client's own limit covers the whole request, the
+/// file included.
 pub(crate) fn upload_timeout(bytes: usize) -> Duration {
     let slow = u64::try_from(bytes / (64 * 1024)).unwrap_or(u64::MAX);
     Duration::from_secs(300_u64.max(slow).min(4 * 3600))
