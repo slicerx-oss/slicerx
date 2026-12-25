@@ -224,6 +224,16 @@ impl Shared {
         )
     }
 
+    /// Whether a job may be open: `CurrentStatus` holds 1 (printing or paused), or was never sent.
+    fn job_open(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get("CurrentStatus")
+            .and_then(Value::as_array)
+            .is_none_or(|a| a.iter().any(|v| v.as_i64() == Some(1)))
+    }
+
     fn ingest(&self, text: &str) {
         let Ok(v) = serde_json::from_str::<Value>(text) else {
             return;
@@ -824,7 +834,16 @@ impl PrinterSession for ElegooSession {
             self.id(),
             &params::start(self.id(), file, &opts),
         )?;
-        self.require("start a job", &[PrinterState::Idle, PrinterState::Finished])?;
+        // The error of the last file stays in the status while the machine is idle, and the next file may
+        // start; an error during a paused job leaves the job open.
+        if self.shared.job_open() {
+            self.require("start a job", &[PrinterState::Idle, PrinterState::Finished])?;
+        } else {
+            self.require(
+                "start a job",
+                &[PrinterState::Idle, PrinterState::Finished, PrinterState::Error],
+            )?;
+        }
         self.command(
             128,
             json!({

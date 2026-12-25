@@ -590,6 +590,48 @@ async fn elegoo_history_reads_the_printers_task_list() {
     );
 }
 
+// The printer keeps the error number of a file it turned down while it stands idle, and the next file
+// starts all the same. A paused print with an error number is still a print, so nothing starts over it.
+#[tokio::test]
+async fn elegoo_starts_the_next_file_after_a_failed_one() {
+    let gate = Arc::new(MemoryGate::new());
+    let mocks = Mocks::start("elegoo", &[]).await;
+    let cfg = config("bay-6", "elegoo", mocks.port("elegoo"));
+    let s = ElegooConnector::new(gate.clone())
+        .connect(&cfg, &secrets(&[]))
+        .await
+        .unwrap();
+    let f = job_file("cube.gcode", JobKind::Gcode);
+    let t = gate.mint(
+        sx_connect::Action::Upload,
+        "bay-6",
+        &sx_connect::params::upload("bay-6", &f.name, &f.sha256),
+    );
+    let rf = s.upload(f, &t).await.unwrap();
+    let start = || async {
+        let opts = StartOptions::default();
+        let t = gate.mint(
+            sx_connect::Action::Start,
+            "bay-6",
+            &sx_connect::params::start("bay-6", &rf, &opts),
+        );
+        s.start(&rf, opts, &t).await
+    };
+
+    mocks.set_state("elegoo", "paused").await;
+    mocks
+        .control("/elegoo", serde_json::json!({ "errorNumber": 1 }))
+        .await;
+    wait_state(s.as_ref(), PrinterState::Error).await;
+    expect_code(start().await, ErrorCode::BadState);
+
+    mocks.set_state("elegoo", "idle").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.status().await.unwrap().state, PrinterState::Error);
+    start().await.unwrap();
+    wait_state(s.as_ref(), PrinterState::Printing).await;
+}
+
 // A caller that gives up while the session is opening (the bridge's watcher times out after 10
 // seconds) leaves no connection behind to sign in and reconnect on its own.
 #[tokio::test]

@@ -14,8 +14,8 @@ export const MOCK_MAINBOARD = '000000000001d354'
 // Centauri Carbon codes while printing; once idle the sub status keeps its last value (9 complete).
 const PRINT_STATUS: Record<string, number> = { idle: 0, finished: 9, error: 0, offline: 0, preparing: 8, printing: 13, paused: 10 }
 
-/** Free storage the attributes report, in bytes. Tests lower it through `extra`. */
-export interface ElegooExtra { remainingMemory: number }
+/** Free storage the attributes report, in bytes, and the `PrintInfo.ErrorNumber` of the last job, kept until the next one starts. Tests set them through `extra`. */
+export interface ElegooExtra { remainingMemory: number; errorNumber?: number }
 
 function attributesMessage(m: MockMachine, extra: ElegooExtra): string {
   return JSON.stringify({
@@ -30,7 +30,7 @@ function attributesMessage(m: MockMachine, extra: ElegooExtra): string {
   })
 }
 
-function statusMessage(m: MockMachine): string {
+function statusMessage(m: MockMachine, extra: ElegooExtra): string {
   const n = m.fx.nozzles[0]
   const active = m.state === 'printing' || m.state === 'paused' || m.state === 'preparing'
   return JSON.stringify({
@@ -45,6 +45,7 @@ function statusMessage(m: MockMachine): string {
       LightStatus: { SecondLight: true },
       PrintInfo: {
         Status: PRINT_STATUS[m.state] ?? 0,
+        ErrorNumber: extra.errorNumber ?? 0,
         CurrentLayer: active ? m.job?.layer ?? 0 : 0,
         TotalLayer: active ? m.job?.layerCount ?? 0 : 0,
         CurrentTicks: m.job ? Math.round(m.job.progress * 3600) : 0,
@@ -63,7 +64,7 @@ function statusMessage(m: MockMachine): string {
 export async function startElegoo(m: MockMachine, extra: ElegooExtra = { remainingMemory: 8_000_000_000 }) {
   const sockets = new Set<Socket>()
   const uploads = new Map<string, { name: string; chunks: Buffer[]; got: number }>()
-  const broadcast = () => { const f = frame(statusMessage(m)); for (const s of sockets) s.write(f) }
+  const broadcast = () => { const f = frame(statusMessage(m, extra)); for (const s of sockets) s.write(f) }
   let port = 0
 
   // Faults. SDCP V3.0.0 has no filament runout code and no door: a runout pauses the print as a pause command
@@ -99,7 +100,7 @@ export async function startElegoo(m: MockMachine, extra: ElegooExtra = { remaini
     const rid = msg.Data?.RequestID ?? ''
     const args = msg.Data?.Data ?? {}
     try {
-      if (cmd === 0) return void sock.write(frame(statusMessage(m)))
+      if (cmd === 0) return void sock.write(frame(statusMessage(m, extra)))
       if (cmd === 1) {
         respond(sock, cmd, rid, { Ack: 0 })
         return void sock.write(frame(attributesMessage(m, extra)))
@@ -114,8 +115,10 @@ export async function startElegoo(m: MockMachine, extra: ElegooExtra = { remaini
       }
       if (cmd === 258) return respond(sock, cmd, rid, { Ack: 0, FileList: [...m.files.values()].map((f) => ({ name: `/local/${f.name}`, usedSize: f.size, totalSize: 0, storageType: 0, type: 1 })) })
       // Each state change below pushes a status report after this answer.
-      if (cmd === 128) m.start(String(args.Filename).replace(/^\/local\//, ''))
-      else if (cmd === 129) m.pause()
+      if (cmd === 128) {
+        m.start(String(args.Filename).replace(/^\/local\//, ''))
+        extra.errorNumber = 0
+      } else if (cmd === 129) m.pause()
       else if (cmd === 130) m.cancel()
       else if (cmd === 131) m.resume()
       else if (cmd === 386) return respond(sock, cmd, rid, { Ack: 0, VideoUrl: `http://127.0.0.1:${port}/video` })

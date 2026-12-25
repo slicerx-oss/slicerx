@@ -338,10 +338,15 @@ export async function startMocks(opts: StartOptions = {}): Promise<RunningMocks>
       if (b.signedIn !== undefined) duetExtra.signedIn = b.signedIn
       return { json: { signedIn: duetExtra.signedIn } }
     }
-    // POST /elegoo {remainingMemory}: the free storage the Elegoo fake's attributes report, in bytes.
+    // POST /elegoo {remainingMemory?, errorNumber?}: the free storage the Elegoo fake's attributes report, in bytes, and
+    // the error number its status carries until the next job starts.
     if (req.path === '/elegoo' && req.method === 'POST') {
-      const b = req.json() as { remainingMemory?: number }
+      const b = req.json() as { remainingMemory?: number; errorNumber?: number }
       if (b.remainingMemory !== undefined) elegooExtra.remainingMemory = b.remainingMemory
+      if (b.errorNumber !== undefined) {
+        elegooExtra.errorNumber = b.errorNumber
+        machines.get('elegoo')?.changed()
+      }
       return { json: { remainingMemory: elegooExtra.remainingMemory } }
     }
     // POST /snapmaker {drop?, decline?, forget?, enclosure?}: the Snapmaker 2.0 fake drops the next `drop` status
