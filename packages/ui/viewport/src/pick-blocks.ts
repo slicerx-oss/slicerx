@@ -43,16 +43,16 @@ const inverse = new Matrix4()
 const box = new Box3()
 const size = new Vector3()
 
-/** Mesh.raycast with the same hits, for a mesh with an index. */
+/** Mesh.raycast with the same hits: by blocks for a big mesh with an index, one material and no draw range of its own. */
 export function blockRaycast(this: Mesh, raycaster: Raycaster, intersects: Intersection[]): void {
   const g = this.geometry
-  if (!g.index || g.index.count < MIN_TRIANGLES * 3) return Mesh.prototype.raycast.call(this, raycaster, intersects)
+  const { start, count } = g.drawRange
+  if (!g.index || g.index.count < MIN_TRIANGLES * 3 || start > 0 || count < g.index.count || Array.isArray(this.material)) return Mesh.prototype.raycast.call(this, raycaster, intersects)
   const boxes = blockBoxes(g)
   if (g.boundingBox === null) g.computeBoundingBox()
   // room for rounding in the local ray, and for a flat block
   const pad = g.boundingBox!.getSize(size).length() * 1e-4
   ray.copy(raycaster.ray).applyMatrix4(inverse.copy(this.matrixWorld).invert())
-  const { start, count } = g.drawRange
   try {
     // blocks next to each other go to three.js as one range
     let from = -1

@@ -88,4 +88,31 @@ describe('picking through block boxes', () => {
     loose.raycast = blockRaycast
     expect(new Raycaster(new Vector3(0, 0, 10), new Vector3(0, 0, -1)).intersectObject(loose, false)).toHaveLength(1)
   })
+
+  it('keeps to a draw range and to material groups', () => {
+    const mesh = part(new SphereGeometry(12, 200, 120))
+    const g = mesh.geometry
+    const caster = new Raycaster(new Vector3(121, 91, 200), new Vector3(0, 0, -1))
+    const both = () => {
+      const now: Intersection[] = []
+      const all: Intersection[] = []
+      mesh.raycast(caster, now)
+      Mesh.prototype.raycast.call(mesh, caster, all)
+      expect(read(now)).toEqual(read(all))
+      return all.map((h) => h.faceIndex!)
+    }
+    ;(mesh.material as MeshBasicMaterial).side = DoubleSide
+    const [first, second] = both()
+    expect(second).toBeGreaterThan(first!)
+    g.setDrawRange(0, second! * 3)
+    expect(both()).toEqual([first])
+    g.setDrawRange(second! * 3, Infinity)
+    expect(both()).toEqual([second])
+    g.setDrawRange(0, Infinity)
+    // the later triangles first, so the hits come in the groups' order
+    g.addGroup(second! * 3, Infinity, 0)
+    g.addGroup(0, second! * 3, 1)
+    mesh.material = [new MeshBasicMaterial({ side: DoubleSide }), new MeshBasicMaterial({ side: DoubleSide })]
+    expect(both()).toEqual([second, first])
+  })
 })
