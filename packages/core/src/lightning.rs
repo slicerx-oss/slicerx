@@ -514,6 +514,20 @@ impl Forest {
         c
     }
 
+    /// Which nodes a root still reaches: pruning, straightening and realigning only unlink the ones they drop.
+    fn live(&self) -> Vec<bool> {
+        let mut live = vec![false; self.nodes.len()];
+        let mut open = self.roots.clone();
+        while let Some(i) = open.pop() {
+            if let (Some(seen), Some(n)) = (live.get_mut(i), self.node(i))
+                && !std::mem::replace(seen, true)
+            {
+                open.extend(&n.children);
+            }
+        }
+        live
+    }
+
     fn valence(&self, i: usize) -> usize {
         self.node(i)
             .map_or(0, |n| usize::from(!n.root) + n.children.len())
@@ -1338,8 +1352,10 @@ pub(crate) fn plan_with(areas: &[Shapes], given: Option<Vec<Shapes>>, p: &Params
             supporting_radius,
             origin,
         };
-        for i in 0..forest.nodes.len() {
-            ctx.register(&forest, i);
+        for (i, live) in forest.live().into_iter().enumerate() {
+            if live {
+                ctx.register(&forest, i);
+            }
         }
         // New branches for what nothing holds up yet.
         if !overhang.is_empty() && !outline.is_empty() {
@@ -1584,6 +1600,29 @@ mod tests {
         // Every line stays within a hair of the square.
         for l in lines.iter().flatten().flatten() {
             assert!(l[0] > 9.9 && l[0] < 40.1 && l[1] > 9.9 && l[1] < 40.1, "{l:?}");
+        }
+    }
+
+    #[test]
+    fn branches_go_on_down_a_part_that_widens() {
+        // A flat 20 mm top on walls that lean out 0.3 mm a layer going down, more than the walls reach (0.2 mm): the
+        // branches under the top come down to the walls layer by layer, and none hangs in the air.
+        let areas: Vec<Shapes> = (0..40)
+            .map(|l| 0.3 * f64::from(39 - l))
+            .map(|out| square(100.0 - out, 100.0 - out, 20.0 + 2.0 * out))
+            .collect();
+        let lines = plan(&areas, &params());
+        let mm: Vec<f64> = lines
+            .iter()
+            .map(|l| {
+                l.iter()
+                    .flat_map(|l| l.windows(2))
+                    .map(|w| dist(w[0], w[1]))
+                    .sum()
+            })
+            .collect();
+        for (l, held) in mm.iter().enumerate().skip(20) {
+            assert!(*held > 10.0, "{held} mm on layer {l}: {mm:?}");
         }
     }
 
