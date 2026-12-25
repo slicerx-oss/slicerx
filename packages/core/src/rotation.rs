@@ -108,7 +108,10 @@ impl<'a> Eval<'a> {
                     start_z = fill_z;
                     limit_z = self.plan.top(i);
                     joint = None;
+                    // Tokens in a row that gave no turn: spent run-once ones and ones that repeat 0 times.
+                    let mut idle = 0;
                     loop {
+                        idle += 1;
                         if !stop.get(t).copied().unwrap_or(true) {
                             let tk = self.tokens.get(t).copied().unwrap_or_default();
                             noop = false;
@@ -175,6 +178,7 @@ impl<'a> Eval<'a> {
                                     limit_z = self.plan.top(idx) + over as f64 * self.layer_height;
                                 }
                                 repeats = (repeats - 1).max(0);
+                                idle = 0;
                             } else {
                                 noop = true;
                             }
@@ -184,7 +188,8 @@ impl<'a> Eval<'a> {
                             }
                         }
                         t = (t + 1) % len;
-                        if stop.iter().all(|&s| s) {
+                        // A whole round without a turn would go on forever: the angle reached stays.
+                        if idle >= len || stop.iter().all(|&s| s) {
                             break;
                         }
                         if !((t != 0 && noop) || stop.get(t).copied().unwrap_or(false)) {
@@ -356,6 +361,20 @@ mod tests {
         let a = angles("+90/4", 8);
         assert!((a[0] - 22.5).abs() < 1e-9 && (a[3] - 90.0).abs() < 1e-9, "{a:?}");
         assert!((a[7] - 180.0).abs() < 1e-9, "{a:?}");
+    }
+
+    #[test]
+    fn a_spent_run_once_token_beside_a_zero_repeat_ends() {
+        for t in ["0!,90*0", "0!,90*", "0!,90*0,45!"] {
+            // On a thread of its own, so a template that never ends fails instead of stopping the test run.
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tx.send(angles(t, 4)));
+            let a = rx.recv_timeout(std::time::Duration::from_secs(5));
+            let a = a.unwrap_or_else(|_| panic!("{t} never ends"));
+            assert!(a[0].abs() < 1e-9 && a.iter().all(|v| v.is_finite()), "{t}: {a:?}");
+        }
+        // Run-once tokens that are spent are still passed over to reach the one that turns.
+        assert_eq!(angles("0!,90*0!,45", 4), vec![0.0, 45.0, 45.0, 45.0]);
     }
 
     #[test]
