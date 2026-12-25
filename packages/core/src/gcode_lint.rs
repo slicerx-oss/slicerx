@@ -263,105 +263,86 @@ struct Words<'a> {
     params: Vec<(String, &'a str)>,
 }
 
-/// How many bytes of `s` its leading digits take.
-fn digits(s: &str) -> usize {
-    s.bytes().take_while(u8::is_ascii_digit).count()
+/// The number after `letter` at the start of `code`, and what follows it. Firmware ends a numbered command at
+/// the end of its number, so `M104S999` is `M104 S999`.
+fn numbered(code: &str, letter: char) -> Option<(&str, &str)> {
+    let mut cs = code.chars();
+    let tail = cs
+        .next()
+        .filter(|c| c.eq_ignore_ascii_case(&letter))
+        .map(|_| cs.as_str())?;
+    let tail = tail.trim_start_matches([' ', '\t']);
+    let end = tail
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(tail.len());
+    let (number, rest) = tail.split_at(end);
+    number
+        .starts_with(|c: char| c.is_ascii_digit())
+        .then_some((number, rest))
 }
 
-/// Splits a G or M code from a first parameter right behind it, `M104S999`, which Marlin and Klipper read as
-/// `M104 S999`. Any other word comes back whole.
-fn split_code(word: &str) -> (&str, Option<&str>) {
-    let whole = (word, None);
-    let Some(tail) = word.strip_prefix(['G', 'M', 'g', 'm']) else {
-        return whole;
-    };
-    let mut len = digits(tail);
-    if len == 0 {
-        return whole;
-    }
-    if let Some(sub) = tail.get(len..).and_then(|t| t.strip_prefix('.')) {
-        let n = digits(sub);
-        len += if n > 0 { n + 1 } else { 0 };
-    }
-    match word.split_at_checked(len + 1) {
-        Some((code, rest)) if rest.starts_with(|c: char| c.is_ascii_alphabetic()) => (code, Some(rest)),
-        _ => whole,
-    }
-}
-
-/// Parameters written without spaces, `T0S999`: each a letter with its number or nothing. None for any other word.
-fn glued_params(word: &str) -> Option<Vec<(String, &str)>> {
-    let mut out = Vec::new();
-    let mut rest = word;
-    while let Some(k) = rest.chars().next() {
-        if !k.is_ascii_alphabetic() {
-            return None;
+/// The parameters of a numbered command as firmware reads them: a letter, then its value up to the next letter,
+/// with or without spaces around either.
+fn letter_params(mut rest: &str) -> Vec<(String, &str)> {
+    let mut params = Vec::new();
+    while let Some((at, key)) = rest.char_indices().find(|(_, c)| c.is_ascii_alphabetic()) {
+        let key = key.to_ascii_uppercase().to_string();
+        rest = rest
+            .get(at + 1..)
+            .unwrap_or("")
+            .trim_start_matches([' ', '\t', '=']);
+        if let Some((value, after)) = rest.strip_prefix('"').and_then(|r| r.split_once('"')) {
+            params.push((key, value));
+            rest = after;
+            continue;
         }
-        let tail = rest.get(1..)?;
-        let sign = usize::from(tail.starts_with(['-', '+']));
-        let whole = digits(tail.get(sign..)?);
-        let point = usize::from(tail.get(sign + whole..)?.starts_with('.'));
-        let part = if point > 0 {
-            digits(tail.get(sign + whole + 1..)?)
-        } else {
-            0
-        };
-        let len = if whole + part > 0 {
-            sign + whole + point + part
-        } else {
-            0
-        };
-        let (v, next) = tail.split_at_checked(len)?;
-        out.push((k.to_ascii_uppercase().to_string(), v));
-        rest = next;
+        // A value with an exponent counts whole, and what follows its first letter is read as parameters too.
+        // A trailing "*57" is a line checksum.
+        let word = rest
+            .split(|c: char| c.is_ascii_whitespace() || c == '*')
+            .next()
+            .unwrap_or("");
+        let end = rest
+            .find(|c: char| c.is_ascii_alphabetic() || c == '*')
+            .unwrap_or(rest.len());
+        let (value, after) = rest.split_at(end);
+        let whole = word.parse::<f64>().is_ok();
+        params.push((key, if whole { word } else { value.trim() }));
+        rest = after;
     }
-    Some(out)
-}
-
-/// The parameters of one word of a G or M code.
-fn code_params(word: &str) -> Vec<(String, &str)> {
-    // A trailing "*57" is a line checksum.
-    let w = word.split('*').next().unwrap_or(word);
-    let k = word.chars().next().unwrap_or_default();
-    let v = w.get(k.len_utf8()..).unwrap_or("");
-    if v.parse::<f64>().is_err()
-        && !w.is_empty()
-        && let Some(glued) = glued_params(w)
-    {
-        return glued;
-    }
-    vec![(k.to_ascii_uppercase().to_string(), v)]
+    params
 }
 
 fn parse_line(raw: &str) -> Option<Words<'_>> {
-    let code = raw.split(';').next().unwrap_or("").trim();
-    if code.is_empty() {
-        return None;
+    let mut code = raw.split(';').next().unwrap_or("").trim();
+    // "N123 G1 ..." line numbers and "*57" checksums.
+    if let Some((_, rest)) = numbered(code, 'N') {
+        code = rest.trim_start();
     }
-    let mut it = code.split_ascii_whitespace();
-    let mut first = it.next()?;
-    // "N123 G1 ..." or "N123G1 ..." line numbers and "*57" checksums.
-    if let Some(tail) = first.strip_prefix(['N', 'n']) {
-        let after = tail.get(digits(tail)..).unwrap_or("");
-        if after.len() < tail.len() {
-            if after.is_empty() {
-                first = it.next()?;
-            } else if after
-                .strip_prefix(['G', 'M', 'g', 'm'])
-                .is_some_and(|c| digits(c) > 0)
-            {
-                first = after;
-            }
+    for letter in ['G', 'M'] {
+        if let Some((number, rest)) = numbered(code, letter) {
+            return Some(Words {
+                cmd: format!("{letter}{number}"),
+                params: letter_params(rest),
+            });
         }
     }
-    let (code, glued) = split_code(first.split('*').next().unwrap_or(first));
-    let cmd = code.to_ascii_uppercase();
-    let params = glued
-        .into_iter()
-        .chain(it)
-        .flat_map(|w| match w.split_once('=') {
-            Some((k, v)) => vec![(k.to_ascii_uppercase(), v)],
-            None => code_params(w),
+    let mut it = code.split_ascii_whitespace();
+    let mut cmd = it.next()?.to_ascii_uppercase();
+    if let Some((c, _)) = cmd.split_once('*') {
+        cmd = c.to_owned();
+    }
+    let params = it
+        .filter_map(|w| {
+            if let Some((k, v)) = w.split_once('=') {
+                return Some((k.to_ascii_uppercase(), v));
+            }
+            let mut cs = w.chars();
+            let k = cs.next()?;
+            let v = w.get(k.len_utf8()..).unwrap_or("");
+            // A trailing "*57" is a line checksum.
+            let v = v.split('*').next().unwrap_or(v);
+            Some((k.to_ascii_uppercase().to_string(), v))
         })
         .collect();
     Some(Words { cmd, params })

@@ -120,41 +120,49 @@ interface Words {
   params: [string, string][]
 }
 
-/** A G or M code with its first parameter right behind it, `M104S999`, which Marlin and Klipper read as `M104 S999`. */
-const GLUED_CODE = /^([GM]\d+(?:\.\d+)?)([A-Z].*)$/i
+const NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/
+const INFINITE = /^[+-]?(inf|infinity)$/i
+const NOT_A_NUMBER = /^[+-]?nan$/i
 
-/** Parameters written without spaces, `T0S999`: each a letter with its number, a value nobody knows yet, or nothing. */
-const GLUED_PARAMS = /^(?:[A-Z](?:[-+]?(?:\d+\.?\d*|\.\d+)|\u0000)?)+$/i
-
-/** The parameters of one word of a G or M code. */
-function codeParams(word: string): [string, string][] {
-  // A trailing "*57" is a line checksum.
-  const w = word.split('*')[0] ?? ''
-  if (GLUED_PARAMS.test(w) && plainNumber(w.slice(1)) === undefined) return (w.match(/[A-Z][^A-Z]*/gi) ?? []).map((p) => [p.charAt(0).toUpperCase(), p.slice(1)])
-  const k = String.fromCodePoint(word.codePointAt(0)!)
-  return [[k.toUpperCase(), w.slice(k.length)]]
+/**
+ * The parameters of a numbered command as firmware reads them: a letter, then its value up to the next letter, with
+ * or without spaces around either.
+ */
+function letterParams(text: string): [string, string][] {
+  const params: [string, string][] = []
+  let rest = text
+  for (let at = rest.search(/[A-Za-z]/); at >= 0; at = rest.search(/[A-Za-z]/)) {
+    const key = rest.charAt(at).toUpperCase()
+    rest = rest.slice(at + 1).replace(/^[ \t=]+/, '')
+    const quoted = /^"([^"]*)"/.exec(rest)
+    if (quoted) {
+      params.push([key, quoted[1] ?? ''])
+      rest = rest.slice(quoted[0].length)
+      continue
+    }
+    // A value with an exponent counts whole, and what follows its first letter is read as parameters too.
+    // A trailing "*57" is a line checksum.
+    const word = /^[^ \t\n\r\f\v*]*/.exec(rest)?.[0] ?? ''
+    const value = /^[^A-Za-z*]*/.exec(rest)?.[0] ?? ''
+    params.push([key, NUMBER.test(word) || INFINITE.test(word) || NOT_A_NUMBER.test(word) ? word : value.trim()])
+    rest = rest.slice(value.length)
+  }
+  return params
 }
 
 function parseLine(raw: string): Words | undefined {
-  const code = (raw.split(';')[0] ?? '').trim()
+  // "N123 G1 ..." line numbers and "*57" checksums.
+  const code = (raw.split(';')[0] ?? '').trim().replace(/^N[ \t]*\d[\d.]*[ \t]*/i, '')
   if (!code) return undefined
+  // Firmware ends a numbered command at the end of its number, so `M104S999` is `M104 S999`.
+  const numbered = /^([GM])[ \t]*(\d[\d.]*)/i.exec(code)
+  if (numbered) return { cmd: `${numbered[1]}${numbered[2]}`.toUpperCase(), params: letterParams(code.slice(numbered[0].length)) }
   const it = code.split(/[ \t\n\r\f\v]+/)
-  let first = it.shift()
+  const first = it.shift()
   if (first === undefined) return undefined
   let cmd = first.toUpperCase()
-  // "N123 G1 ..." or "N123G1 ..." line numbers and "*57" checksums.
-  if (cmd.length > 1 && cmd.startsWith('N') && /^\d+$/.test(cmd.slice(1))) {
-    first = it.shift()
-    if (first === undefined) return undefined
-    cmd = first.toUpperCase()
-  } else cmd = cmd.replace(/^N\d+(?=[GM]\d)/, '')
   const star = cmd.indexOf('*')
   if (star >= 0) cmd = cmd.slice(0, star)
-  const glued = GLUED_CODE.exec(cmd)
-  if (glued) {
-    cmd = glued[1]!
-    it.unshift(glued[2]!)
-  }
   const params: [string, string][] = []
   for (const w of it) {
     const eq = w.indexOf('=')
@@ -162,7 +170,9 @@ function parseLine(raw: string): Words | undefined {
       params.push([w.slice(0, eq).toUpperCase(), w.slice(eq + 1)])
       continue
     }
-    params.push(...codeParams(w))
+    const k = String.fromCodePoint(w.codePointAt(0)!)
+    // A trailing "*57" is a line checksum.
+    params.push([k.toUpperCase(), (w.slice(k.length).split('*')[0] ?? '')])
   }
   return { cmd, params }
 }
@@ -170,16 +180,13 @@ function parseLine(raw: string): Words | undefined {
 const param = (w: Words, key: string): string | undefined => w.params.find(([k]) => k === key)?.[1]
 const has = (w: Words, key: string): boolean => w.params.some(([k]) => k === key)
 
+/** Rust's `str::parse::<f64>` on a trimmed value: plain decimal numbers, `inf` and `nan` only. */
 function number(w: Words, key: string): number | undefined {
   const v = param(w, key)?.trim()
-  return v === undefined || v.includes(UNKNOWN) ? undefined : plainNumber(v)
-}
-
-/** Rust's `str::parse::<f64>`: plain decimal numbers, `inf` and `nan` only. */
-function plainNumber(v: string): number | undefined {
-  if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(v)) return Number(v)
-  if (/^[+-]?(inf|infinity)$/i.test(v)) return v.startsWith('-') ? -Infinity : Infinity
-  if (/^[+-]?nan$/i.test(v)) return NaN
+  if (v === undefined || v.includes(UNKNOWN)) return undefined
+  if (NUMBER.test(v)) return Number(v)
+  if (INFINITE.test(v)) return v.startsWith('-') ? -Infinity : Infinity
+  if (NOT_A_NUMBER.test(v)) return NaN
   return undefined
 }
 

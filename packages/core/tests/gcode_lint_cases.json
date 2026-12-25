@@ -947,6 +947,129 @@
      "error"
     ]
    ]
+  },
+  {
+   "text": "M104S999\nm109s999\nM302P1\nN5M104S999\nN6 M190S200*12\nM500S1\nM106S300",
+   "section": "start",
+   "trust": "untrusted",
+   "limits": {
+    "nozzleMaxC": 300,
+    "bedMaxC": 110,
+    "chamberMaxC": 60
+   },
+   "expect": [
+    [
+     1,
+     "nozzle_over_limit",
+     "error"
+    ],
+    [
+     2,
+     "nozzle_over_limit",
+     "error"
+    ],
+    [
+     3,
+     "cold_extrusion",
+     "error"
+    ],
+    [
+     4,
+     "nozzle_over_limit",
+     "error"
+    ],
+    [
+     5,
+     "bed_over_limit",
+     "error"
+    ],
+    [
+     6,
+     "eeprom_write",
+     "error"
+    ],
+    [
+     7,
+     "fan_out_of_range",
+     "error"
+    ]
+   ]
+  },
+  {
+   "text": "M104 T0S999\nM104 TS999\nM104 S 999\nM 104 S999\nM104 T0 S1e3",
+   "section": "start",
+   "trust": "trusted",
+   "limits": {
+    "nozzleMaxC": 300,
+    "bedMaxC": 110,
+    "chamberMaxC": 60
+   },
+   "expect": [
+    [
+     1,
+     "nozzle_over_limit",
+     "error"
+    ],
+    [
+     2,
+     "nozzle_over_limit",
+     "error"
+    ],
+    [
+     3,
+     "nozzle_over_limit",
+     "error"
+    ],
+    [
+     4,
+     "nozzle_over_limit",
+     "error"
+    ],
+    [
+     5,
+     "nozzle_over_limit",
+     "error"
+    ]
+   ]
+  },
+  {
+   "text": "G92E0X5",
+   "section": "layerChange",
+   "trust": "trusted",
+   "limits": {
+    "nozzleMaxC": 300,
+    "bedMaxC": 110,
+    "chamberMaxC": 60
+   },
+   "expect": [
+    [
+     1,
+     "position_override",
+     "error"
+    ]
+   ]
+  },
+  {
+   "text": "G28X0Y0\nM84E\nM302S160\nM109S200T0\nM106P1S255\nM106 P2 C\"Side fan\" S128\nG92E0",
+   "section": "start",
+   "trust": "untrusted",
+   "limits": {
+    "nozzleMaxC": 300,
+    "bedMaxC": 110,
+    "chamberMaxC": 60
+   },
+   "expect": []
+  },
+  {
+   "text": "M104S0\nM140S0",
+   "section": "end",
+   "trust": "untrusted",
+   "limits": {
+    "nozzleMaxC": 300,
+    "bedMaxC": 110,
+    "chamberMaxC": 60
+   },
+   "expect": []
   }
  ]
 }
