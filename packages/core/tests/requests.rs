@@ -4898,6 +4898,42 @@ fn small_perimeters_print_at_the_small_perimeter_speed() {
 }
 
 #[test]
+fn slow_down_layers_slows_small_perimeters_too() {
+    // The 6 mm square of the test above, its small perimeter speed 60 mm/s: a fifth of the way up from the first
+    // layer's 30 mm/s, layer 1 prints at 36 mm/s.
+    let mesh = Arc::new(one_box([0.0, 6.0], [0.0, 6.0], [0.0, 2.0]));
+    let req: SliceRequest = serde_json::from_value(json!({
+        "plate": {"objects": [{"mesh": "c", "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 100,100,0,1]}]},
+        "config": {
+            "brim_width": 0, "wall_loops": 2, "outer_wall_speed": 120, "inner_wall_speed": 200,
+            "slow_down_for_layer_cooling": false, "initial_layer_speed": 30, "slow_down_layers": 5,
+            "small_perimeter_threshold": 5, "small_perimeter_speed": "50%",
+        },
+        "options": {"flavor": "marlin2"},
+    }))
+    .unwrap();
+    let run = common::run_request(&req, &move |_: &str| Ok(mesh.clone())).unwrap();
+    assert_valid(&run);
+    let g = text(&run);
+    // The wall feed rates (mm/min) written on a layer.
+    let feeds = |n: usize| {
+        let layer = g.split(sx_core::extras::layer_mark(&g)).nth(n + 1).unwrap();
+        let (mut on, mut out) = (false, Vec::new());
+        for l in layer.lines() {
+            if let Some(t) = l.strip_prefix(";TYPE:") {
+                on = t == "Outer wall" || t == "Inner wall";
+            } else if on && l.starts_with("G1 ") && !l.contains(" E") {
+                out.extend(field(l, 'F'));
+            }
+        }
+        out.dedup();
+        out
+    };
+    assert_eq!(feeds(1), [2160.0]);
+    assert_eq!(feeds(5), [3600.0]);
+}
+
+#[test]
 fn fuzzy_skin_roughens_the_chosen_walls_the_same_way_every_time() {
     let cube = Arc::new(one_box([-10.0, 10.0], [-10.0, 10.0], [0.0, 3.0]));
     let run = |extra: Value| {

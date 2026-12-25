@@ -215,6 +215,7 @@ impl Speeds {
                 me.solid = ramp(infill, me.solid);
                 me.top = ramp(infill, me.top);
                 me.brim = ramp(infill, me.brim);
+                me.small = me.small.map(|(limit, v)| (limit, ramp(wall, v)));
             }
             me
         }
