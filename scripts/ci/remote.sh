@@ -22,8 +22,17 @@ shell=${!shell_var:-}; rhome=${!home_var:-/root/builds/ci}
 [ -n "$shell" ] || { echo "remote.sh: no $shell_var in ci.env" >&2; exit 2; }
 
 # One remote run at a time per remote; a newer sha waits for the lock rather than running on top.
+# The lock holds its run's pid, so one left by a killed run is taken over. A run writes the pid right after it makes the
+# lock, so a lock without one gets a second look first.
 lock=$STATE/remote-$name.lock
-for _ in $(seq 720); do mkdir "$lock" 2>/dev/null && break; sleep 10; done
+take_lock() {
+  if mkdir "$lock" 2>/dev/null; then echo $$ > "$lock/pid"; return 0; fi
+  local pid; pid=$(cat "$lock/pid" 2>/dev/null || { sleep 1; cat "$lock/pid" 2>/dev/null; })
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then return 1; fi
+  # Two runs that find the same dead pid both get here: the last one to write its pid keeps the lock.
+  rm -rf "$lock" && mkdir "$lock" 2>/dev/null && echo $$ > "$lock/pid" && sleep 1 && [ "$(cat "$lock/pid" 2>/dev/null)" = $$ ]
+}
+until take_lock; do sleep 10; done
 bundle=$(mktemp -t sxci)
 trap 'rm -rf "$lock" "$bundle"' EXIT
 
