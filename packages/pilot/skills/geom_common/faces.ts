@@ -83,7 +83,9 @@ export function flatFaces(tris: Tri[]): FaceSummary[] {
   tris.forEach((t, i) => {
     if (t.area <= 0) return
     const r = find(i)
-    groups.set(r, [...(groups.get(r) ?? []), i])
+    const g = groups.get(r)
+    if (g) g.push(i)
+    else groups.set(r, [i])
   })
   const round = (v: V3): V3 => v.map((c) => Math.round(c * 1000) / 1000) as V3
   const out: FaceSummary[] = []
