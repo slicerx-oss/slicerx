@@ -117,7 +117,8 @@ pub struct RemapCounts {
     pub changed_lines: usize,
     /// Tool selections (`T<n>`).
     pub tool_changes: usize,
-    /// Indexed temperature and pressure advance parameters (`T<n>` on M104, M109, M116 and M900).
+    /// Indexed temperature and pressure advance parameters (`T<n>` on M104, M109, M116 and M900), and Klipper's
+    /// `HEATER=extruder<n>` and `SENSOR=extruder<n>`.
     pub temperatures: usize,
     /// `INDEX=` on `SM_PRINT_PREEXTRUDE_FILAMENT`.
     pub preextrude_indexes: usize,
@@ -393,10 +394,24 @@ fn physical_tool_reference(words: &[&str], command: &str, tool_command: bool) ->
     }
 }
 
+/// The parameter and the tool index of a word that names an extruder the way Klipper does: `EXTRUDER=extruder1`, and
+/// as a heater or its sensor `HEATER=extruder1` and `SENSOR=extruder1`. The first extruder has no index.
+fn klipper_extruder(word: &str) -> Option<(&str, &str)> {
+    let (name, value) = word.split_once('=')?;
+    let index = value.strip_prefix("extruder")?;
+    let heater = matches!(name, "HEATER" | "SENSOR") && index.bytes().all(|b| b.is_ascii_digit());
+    (name == "EXTRUDER" || heater).then_some((name, index))
+}
+
 fn lowercase_tool_parameter(word: &str, command: &str, tool_command: bool) -> bool {
     ["INDEX=", "TOOL=", "EXTRUDER="].iter().any(|prefix| {
         word.get(..prefix.len())
             .is_some_and(|name| name.eq_ignore_ascii_case(prefix) && name != *prefix)
+    }) || word.split_once('=').is_some_and(|(name, value)| {
+        ["HEATER", "SENSOR"]
+            .iter()
+            .any(|p| name.eq_ignore_ascii_case(p) && name != *p)
+            && value.starts_with("extruder")
     }) || ((tool_command || matches!(command, "M104" | "M109" | "M116" | "M900"))
         && word.starts_with(['t', 'a']))
 }
@@ -444,13 +459,12 @@ fn rewrite_line(line: &str, pass: &mut Pass) -> Result<String, String> {
                 "INDEX={}",
                 mapped(word.trim_start_matches("INDEX="), pass)?
             ))
-        } else if word.starts_with("EXTRUDER=extruder") {
-            let index = word.trim_start_matches("EXTRUDER=extruder");
+        } else if let Some((name, index)) = klipper_extruder(word) {
             let target = mapped(if index.is_empty() { "0" } else { index }, pass)?;
             Some(if target == 0 {
-                "EXTRUDER=extruder".to_owned()
+                format!("{name}=extruder")
             } else {
-                format!("EXTRUDER=extruder{target}")
+                format!("{name}=extruder{target}")
             })
         } else {
             if word_index > 0
@@ -1079,6 +1093,35 @@ mod tests {
             lines[refusal.line.unwrap() - 1].split_whitespace().next(),
             Some("M104")
         );
+    }
+
+    #[test]
+    fn klipper_heater_names_move_with_their_tool() {
+        let map = BTreeMap::from([(0, 2), (1, 0)]);
+        let source = "T0\nSET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=220\n\
+                      TEMPERATURE_WAIT SENSOR=extruder MINIMUM=215\n\
+                      SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=60\n\
+                      SET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=0\nG1 X1 E1\nT1\nG1 X2 E1\n";
+        let out = remap_gcode(source.as_bytes(), &map).unwrap();
+        assert_eq!(
+            std::str::from_utf8(&out.data).unwrap(),
+            "T2\nSET_HEATER_TEMPERATURE HEATER=extruder TARGET=220\n\
+             TEMPERATURE_WAIT SENSOR=extruder2 MINIMUM=215\n\
+             SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=60\n\
+             SET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=0\nG1 X1 E1\nT0\nG1 X2 E1\n"
+        );
+        assert_eq!(out.counts.temperatures, 2);
+        // A tool that prints is held to the map here too, and a name in lowercase is refused like the others.
+        for text in [
+            "T0\nSET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=220\nG1 X1 E1\nT3\nG1 X2 E1\n",
+            "T0\nSET_HEATER_TEMPERATURE heater=extruder1 TARGET=220\n",
+        ] {
+            assert_eq!(
+                remap_gcode(text.as_bytes(), &map).unwrap_err().line,
+                Some(2),
+                "{text}"
+            );
+        }
     }
 
     #[test]
