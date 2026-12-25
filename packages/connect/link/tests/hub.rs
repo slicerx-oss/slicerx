@@ -856,6 +856,111 @@ async fn a_queue_card_answered_too_late_is_raised_again() {
     assert!(again.is_string() && again != first, "no new card: {again}");
 }
 
+/// One printer's long upload does not keep the hub from reading the others.
+#[tokio::test]
+async fn a_queued_upload_does_not_stop_the_watch_of_other_printers() {
+    let link = hub(None).await;
+    let mocks = common::Mocks::start("moonraker", &[]).await;
+    let other = common::Mocks::start("moonraker", &[]).await;
+    let mut ws = paired(&link).await;
+    add_bay4(&mut ws, &mocks).await;
+    let cfg = json!({ "id": "bay-5", "name": "Bay 5", "plugin": "moonraker", "host": "127.0.0.1", "port": other.port("moonraker"), "pollMs": 50 });
+    let r = call(&mut ws, 3, "printers.add", json!({ "config": cfg })).await;
+    assert_eq!(r["result"]["id"], "bay-5", "{r}");
+    let mut events = paired(&link).await;
+    let (f, _) = file("long.gcode", 62);
+    let _ = call(
+        &mut ws,
+        4,
+        "queue.add",
+        json!({ "printerId": "bay-4", "file": f }),
+    )
+    .await;
+    let card = wait_event(&mut ws, "approval", |c| c["origin"] == "queue").await;
+    mocks.set_upload_delay("moonraker", 4000).await;
+    let grant = call(
+        &mut ws,
+        5,
+        "approvals.grant",
+        json!({ "requestId": card["id"], "bedClear": true }),
+    );
+    let seen = async {
+        // The upload is under way, and the watcher is past the round it was in.
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        other.set_state("moonraker", "printing").await;
+        wait_event(&mut events, "bed", |b| {
+            b["printerId"] == "bay-5" && b["state"] == "busy"
+        })
+        .await;
+        starts(&mock_log(&mocks).await)
+    };
+    let (granted, started_by_then) = tokio::join!(grant, seen);
+    assert_eq!(granted["result"]["queued"], true, "{granted}");
+    assert_eq!(
+        started_by_then, 0,
+        "bay-5 was read only after the upload to bay-4 was over"
+    );
+    assert_eq!(starts(&mock_log(&mocks).await), 1);
+}
+
+/// A slow reading from before the hub's own start arrives after it: the job did not end.
+#[tokio::test]
+async fn a_late_reading_from_before_a_queued_start_does_not_end_the_job() {
+    let link = hub(None).await;
+    let mocks = common::Mocks::start("moonraker", &[]).await;
+    let mut ws = paired(&link).await;
+    add_bay4(&mut ws, &mocks).await;
+    let mut events = paired(&link).await;
+    let (f, _) = file("late.gcode", 66);
+    let _ = call(
+        &mut ws,
+        3,
+        "queue.add",
+        json!({ "printerId": "bay-4", "file": f }),
+    )
+    .await;
+    let card = wait_event(&mut ws, "approval", |c| c["origin"] == "queue").await;
+    mocks.set_upload_delay("moonraker", 1500).await;
+    let grant = call(
+        &mut ws,
+        4,
+        "approvals.grant",
+        json!({ "requestId": card["id"], "bedClear": true }),
+    );
+    let hold = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // Readings that begin during the upload answer after the start.
+        let slow = json!({ "mock": "moonraker", "statusHoldMs": 2500, "statusWindowMs": 500 });
+        mocks.control("/slow", slow).await;
+    };
+    let (granted, ()) = tokio::join!(grant, hold);
+    assert_eq!(granted["result"]["queued"], true, "{granted}");
+    let log = mock_log(&mocks).await;
+    assert_eq!(starts(&log), 1, "{log:?}");
+    assert!(
+        log.iter().any(|l| l == "status read held"),
+        "the printer is read during its upload: {log:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let mut beds = Vec::new();
+    while let Ok(Some(Ok(Message::Text(t)))) =
+        tokio::time::timeout(Duration::from_millis(300), events.next()).await
+    {
+        let v: Value = serde_json::from_str(t.as_str()).unwrap();
+        assert!(
+            v["event"] != "alert" || v["data"]["kind"] == "approval_waiting",
+            "the late reading raised an alert: {v}"
+        );
+        if v["event"] == "bed" {
+            beds.push(v["data"]["state"].clone());
+        }
+    }
+    assert!(
+        beds.contains(&json!("busy")) && !beds.contains(&json!("not_cleared")),
+        "the job counted as ended: {beds:?}"
+    );
+}
+
 // ---- state that survives a restart ----
 
 #[tokio::test]

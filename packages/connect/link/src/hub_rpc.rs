@@ -233,29 +233,60 @@ pub(crate) fn record(b: &Arc<Bridge>, id: &str, st: &PrinterStatus) {
 
 /// Reads a printer's status and records it. `None` when it did not answer.
 pub(crate) async fn observe(b: &Arc<Bridge>, id: &str) -> Option<PrinterStatus> {
-    let read = async { session(b, id).await.ok()?.status().await.ok() };
-    let st = tokio::time::timeout(STATUS_TIMEOUT, read).await.ok().flatten()?;
+    let st = read_status(b, id).await?;
     record(b, id, &st);
     Some(st)
+}
+
+async fn read_status(b: &Arc<Bridge>, id: &str) -> Option<PrinterStatus> {
+    let read = async { session(b, id).await.ok()?.status().await.ok() };
+    tokio::time::timeout(STATUS_TIMEOUT, read).await.ok().flatten()
+}
+
+/// The watcher's reading of one printer. It runs beside the hub's own starts, so an answer from
+/// before a start can arrive after it and look like that job's end. The bed record's epoch moves
+/// with every start: a reading it moved under is dropped, and the next round reads again.
+async fn watch_printer(b: &Arc<Bridge>, id: &str) {
+    let epoch = b.hub.bed(id).epoch;
+    if let Some(st) = read_status(b, id).await
+        && b.hub.bed(id).epoch == epoch
+    {
+        record(b, id, &st);
+    }
 }
 
 /// The watcher: every `watch_every`, read every printer, run the queue, and save what changed.
 /// Runs for the life of the bridge, whether or not a client is connected.
 pub(crate) async fn watch(b: Arc<Bridge>) {
+    // A queue round lasts as long as its uploads, so it runs beside the readings: a printer nobody
+    // reads for a while counts as one that may have run another job.
+    let turn = tokio::sync::Notify::new();
+    tokio::join!(read_printers(&b, &turn), queue_rounds(&b, &turn));
+}
+
+/// A queue round after each round of readings. Readings that end during a round ask for one more.
+async fn queue_rounds(b: &Arc<Bridge>, turn: &tokio::sync::Notify) {
+    loop {
+        turn.notified().await;
+        run_queue(b).await;
+    }
+}
+
+async fn read_printers(b: &Arc<Bridge>, turn: &tokio::sync::Notify) {
     let mut tick = tokio::time::interval(b.hub.watch_every);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
         let ids: Vec<String> = b.printers.lock().await.keys().cloned().collect();
-        futures::future::join_all(ids.iter().map(|id| observe(&b, id))).await;
-        run_queue(&b).await;
+        futures::future::join_all(ids.iter().map(|id| watch_printer(b, id))).await;
+        turn.notify_one();
         b.forget_closed_cards();
-        crate::watch::heater_steps(&b).await;
+        crate::watch::heater_steps(b).await;
         if b.hub.prune(now_ms()) {
             b.hub.save_queue();
         }
         if b.hub.take_dirty() | b.hub.push.take_changed() || b.hub.heartbeat_due() {
-            save(&b).await;
+            save(b).await;
         }
     }
 }
