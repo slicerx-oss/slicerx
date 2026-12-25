@@ -258,7 +258,17 @@ pub async fn save_file(
         return Err("save_file expects raw bytes".into());
     };
     let name = crate::header::text(&request, "x-sx-name").unwrap_or_else(|| "plate.gcode".to_owned());
-    let picked = pick_target(&name, |dir, name| {
+    ask_and_save(&app, &state, &name, bytes)
+}
+
+/// The save dialog with a suggested name, then the write. None when the user cancels.
+fn ask_and_save(
+    app: &AppHandle,
+    files: &OpenFiles,
+    name: &str,
+    bytes: &[u8],
+) -> Result<Option<FileRef>, String> {
+    let picked = pick_target(name, |dir, name| {
         let mut dialog = app.dialog().file().set_file_name(name);
         if let Some(dir) = dir {
             dialog = dialog.set_directory(dir);
@@ -268,7 +278,7 @@ pub async fn save_file(
             .map(|fp| fp.into_path().map_err(|e| e.to_string()))
             .transpose()
     })?;
-    picked.map(|path| save_picked(&state, path, bytes)).transpose()
+    picked.map(|path| save_picked(files, path, bytes)).transpose()
 }
 
 /// Where a save goes: what `ask` (the save dialog, opened in a folder with a suggested name) answers. A project named
@@ -307,8 +317,13 @@ fn save_picked(files: &OpenFiles, path: PathBuf, bytes: &[u8]) -> Result<FileRef
 
 /// Writes the raw request body over a project file the shell already knows by id (`x-sx-id`): one the
 /// user opened or saved before. Only .sx3mf projects are written this way; anything else goes through the dialog.
+/// A project a link brought is in the app's cache, where nobody chose to keep it: its first save asks where to.
 #[tauri::command]
-pub fn save_file_to(request: Request<'_>, state: State<'_, OpenFiles>) -> Result<Option<FileRef>, String> {
+pub async fn save_file_to(
+    app: AppHandle,
+    request: Request<'_>,
+    state: State<'_, OpenFiles>,
+) -> Result<Option<FileRef>, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("save_file_to expects raw bytes".into());
     };
@@ -331,12 +346,15 @@ pub fn save_file_to(request: Request<'_>, state: State<'_, OpenFiles>) -> Result
             crate::brand::get().name
         ));
     }
-    replace_file(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    if from_a_link(&path, crate::opened::link_folder(&app).ok().as_deref()) {
+        return ask_and_save(&app, &state, &name, bytes);
+    }
+    replace_file(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     Ok(Some(FileRef {
         id: id.to_string(),
         name,
@@ -354,6 +372,9 @@ fn staging(path: &std::path::Path) -> std::path::PathBuf {
     path.with_file_name(name)
 }
 
+/// Held while [`replace_file`] writes: two saves of one file at once would write the same staging file.
+static SAVING: Mutex<()> = Mutex::new(());
+
 /// Writes `bytes` over `path` so the old file stays whole until the new one is: written beside it, then
 /// renamed over it. A save that fails partway (a full disk, a drive pulled out) loses nothing. A symbolic link stays,
 /// and the file it points to is replaced.
@@ -362,12 +383,18 @@ fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
         Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).unwrap_or_else(|_| path.into()),
         _ => path.to_path_buf(),
     };
+    let _turn = SAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let tmp = staging(&target);
     let written = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &target));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     written
+}
+
+/// Whether `path` is in the folder links download to.
+fn from_a_link(path: &std::path::Path, links: Option<&std::path::Path>) -> bool {
+    links.is_some_and(|dir| path.starts_with(dir))
 }
 
 /// Save without a dialog only writes over SlicerX projects.
@@ -522,6 +549,17 @@ mod tests {
         assert!(replace_file(&p, b"third").is_err());
         assert_eq!(std::fs::read(&p).unwrap(), b"second");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_a_project_a_link_brought_asks_where_to_save() {
+        let links = std::path::Path::new("/cache/app/opened");
+        for from_link in ["/cache/app/opened/lid.sx3mf", "/cache/app/opened/2/lid.sx3mf"] {
+            assert!(from_a_link(std::path::Path::new(from_link), Some(links)));
+        }
+        let own = std::path::Path::new("/home/maker/opened/lid.sx3mf");
+        assert!(!from_a_link(own, Some(links)));
+        assert!(!from_a_link(own, None));
     }
 
     #[test]

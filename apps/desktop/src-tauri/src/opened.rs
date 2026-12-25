@@ -736,15 +736,33 @@ fn download(app: &AppHandle, target: &str) -> Result<Option<PathBuf>, String> {
     if !looks_like_mesh(&name, &bytes) {
         return Err(format!("That file is not a model {product} can read."));
     }
-    let dir = app
-        .path()
-        .app_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("opened");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let out = dir.join(&name);
-    std::fs::write(&out, bytes).map_err(|e| e.to_string())?;
-    Ok(Some(out))
+    keep_download(&link_folder(app)?, &name, &bytes)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
+/// Where links download to, in the app's cache folder.
+pub fn link_folder(app: &AppHandle) -> Result<PathBuf, String> {
+    let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    Ok(cache.join("opened"))
+}
+
+/// Writes a link's file into `dir`. Another file that already has its name stays: this one then goes into a numbered
+/// folder of its own. The same file downloaded again is used as it is.
+fn keep_download(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let mut folder = dir.to_path_buf();
+    let mut n = 1;
+    while folder.join(name).exists() {
+        if std::fs::read(folder.join(name)).is_ok_and(|there| there == bytes) {
+            return Ok(folder.join(name));
+        }
+        n += 1;
+        folder = dir.join(n.to_string());
+    }
+    std::fs::create_dir_all(&folder)?;
+    let out = folder.join(name);
+    std::fs::write(&out, bytes)?;
+    Ok(out)
 }
 
 /// Asks first, naming the whole host and the file. Nothing is fetched from a host unless the person says Open; a
@@ -1010,6 +1028,22 @@ mod tests {
             Err(not_in_downloads("bracket.3mf"))
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn two_links_with_one_file_name_keep_a_file_each() {
+        let dir = downloads("links", &[]).join("opened");
+        let first = keep_download(&dir, "project.sx3mf", b"one").unwrap();
+        let second = keep_download(&dir, "project.sx3mf", b"two").unwrap();
+        let third = keep_download(&dir, "project.sx3mf", b"three").unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"one");
+        assert_eq!(std::fs::read(&second).unwrap(), b"two");
+        assert_eq!(std::fs::read(&third).unwrap(), b"three");
+        // the page shows the file's own name, not a number
+        assert_eq!(third.file_name(), first.file_name());
+        // the same link again finds the file it brought before
+        assert_eq!(keep_download(&dir, "project.sx3mf", b"two").unwrap(), second);
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
