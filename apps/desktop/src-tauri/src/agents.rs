@@ -569,25 +569,45 @@ pub async fn agent_run(
     client_ok(&client)?;
     let edition = PathBuf::from(mcp_edition_file(app.clone())?);
     let argv = install_argv(&client, &server, &hub_key, &link_url, &edition)?;
-    let Some((program, args)) = argv.split_first() else {
-        return Err("nothing to run".to_owned());
-    };
-    let (program, args) = (program.clone(), args.to_vec());
+    let home = app.path().home_dir().ok();
     tauri::async_runtime::spawn_blocking(move || {
-        let out = crate::launch::no_window(std::process::Command::new(&program).args(&args))
-            .output()
-            .map_err(|e| format!("{program} did not start: {e}. Is it installed and on your PATH?"))?;
-        if out.status.success() {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-        } else {
-            Err(format!(
-                "{program} said: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ))
-        }
+        run_client(&argv, &std::env::var_os("PATH").unwrap_or_default(), home)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// `path` and after it the folders the clients install to. An app opened from the Dock or a desktop menu gets the
+/// system's PATH, not the one a terminal sets up.
+fn client_path(path: &std::ffi::OsStr, home: Option<PathBuf>) -> std::ffi::OsString {
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(path)
+        .filter(|d| !d.as_os_str().is_empty())
+        .collect();
+    if let Some(home) = home {
+        dirs.extend([".local/bin", ".npm-global/bin", ".bun/bin", ".volta/bin"].map(|d| home.join(d)));
+    }
+    #[cfg(unix)]
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    std::env::join_paths(dirs).unwrap_or_else(|_| path.to_owned())
+}
+
+/// Runs `argv` and returns what it printed, or why it failed.
+fn run_client(argv: &[String], path: &std::ffi::OsStr, home: Option<PathBuf>) -> Result<String, String> {
+    let Some((program, args)) = argv.split_first() else {
+        return Err("nothing to run".to_owned());
+    };
+    let mut cmd = std::process::Command::new(program);
+    let out = crate::launch::no_window(cmd.args(args).env("PATH", client_path(path, home)))
+        .output()
+        .map_err(|e| format!("{program} did not start: {e}. Is it installed and on your PATH?"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(format!(
+            "{program} said: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
 }
 
 /// Opens a client's install link. Only the schemes the clients register.
@@ -734,6 +754,22 @@ mod bundle_tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// An app opened from the Dock gets the system's PATH only, without the folders clients install to.
+    #[cfg(unix)]
+    #[test]
+    fn a_client_in_the_home_folder_runs_when_the_app_was_opened_from_the_dock() {
+        let home = tmp("home");
+        let bin = home.join(".local").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", bin.join("claude")).unwrap();
+        let argv = ["claude", "-c", "echo added"].map(str::to_owned);
+        assert_eq!(
+            run_client(&argv, "/usr/bin:/bin".as_ref(), Some(home.clone())),
+            Ok("added\n".to_owned())
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
