@@ -115,7 +115,8 @@ impl Face {
             .ok_or_else(|| Error::geometry("emboss", "no usable face near the point"))?;
         let centroid = vec3::scale(vec3::add(vec3::add(a, b), c), 1.0 / 3.0);
         let edges = edge_map(&base);
-        let in_region = flood_within(
+        let mut in_region = vec![false; base.triangles.len()];
+        flood_within(
             &base,
             &edges,
             seed,
@@ -123,6 +124,7 @@ impl Face {
             centroid,
             COPLANAR_DEG.to_radians().m_cos(),
             PLANE_TOL_MM,
+            &mut in_region,
         );
         let origin = vec3::sub(point, vec3::scale(w, vec3::dot(w, vec3::sub(point, centroid))));
         let frame = face_frame(origin, w, up);
@@ -188,7 +190,7 @@ impl Face {
 
     fn build(&self, polys: &[Polygon], fill: &Fill<'_>) -> Result<TriMesh> {
         let (base, edges, in_region, frame) = (&self.base, &self.edges, &self.in_region, &self.frame);
-        let full = region_polygons(base, edges, in_region, frame)?;
+        let full = region_polygons(base, edges, in_region, &marked(in_region), frame)?;
         check_fit(&full, polys)?;
         let (region, owner, removed) = select_region(base, edges, in_region, frame, polys, full)?;
         let h = match fill {
@@ -279,6 +281,8 @@ fn merge_inner(mesh: &TriMesh, had: Option<&HashSet<[[u64; 3]; 3]>>) -> Result<T
     let cos_tol = (0.001_f64).to_radians().m_cos();
     let edges = edge_map(&base);
     let mut done = vec![false; base.triangles.len()];
+    // one set of flags for all regions: a curved mesh has nearly as many regions as triangles
+    let mut region = vec![false; base.triangles.len()];
     let mut out = TriMesh {
         positions: base.positions.clone(),
         triangles: Vec::new(),
@@ -294,8 +298,7 @@ fn merge_inner(mesh: &TriMesh, had: Option<&HashSet<[[u64; 3]; 3]>>) -> Result<T
             continue;
         };
         let centroid = vec3::scale(vec3::add(vec3::add(a, b), c), 1.0 / 3.0);
-        let region = flood_within(&base, &edges, seed, w, centroid, cos_tol, tol);
-        let members: Vec<usize> = (0..region.len()).filter(|&t| region[t]).collect();
+        let members = flood_within(&base, &edges, seed, w, centroid, cos_tol, tol, &mut region);
         for &t in &members {
             done[t] = true;
         }
@@ -307,10 +310,13 @@ fn merge_inner(mesh: &TriMesh, had: Option<&HashSet<[[u64; 3]; 3]>>) -> Result<T
         });
         if members.len() < 4 || untouched {
             keep(&mut out);
+            clear(&mut region, &members);
             continue;
         }
         let frame = face_frame(centroid, w, None);
-        let rebuilt = region_polygons(&base, &edges, &region, &frame).and_then(|polys| {
+        let polys = region_polygons(&base, &edges, &region, &members, &frame);
+        clear(&mut region, &members);
+        let rebuilt = polys.and_then(|polys| {
             let mut tris = TriMesh::default();
             for rp in &polys {
                 let (poly, ids) = rp.polygon();
@@ -471,6 +477,9 @@ fn find_seed(m: &TriMesh, point: V3, normal: Option<V3>) -> Result<usize> {
     })
 }
 
+/// Marks the triangles joined to `seed` that lie in its plane in `in_region`, whose flags are all false before, and
+/// returns them in ascending order.
+#[allow(clippy::too_many_arguments, reason = "one plane, its limits and the flags")]
 fn flood_within(
     m: &TriMesh,
     edges: &EdgeMap,
@@ -479,9 +488,10 @@ fn flood_within(
     on_plane: V3,
     cos_tol: f64,
     plane_tol: f64,
-) -> Vec<bool> {
-    let mut in_region = vec![false; m.triangles.len()];
+    in_region: &mut [bool],
+) -> Vec<usize> {
     in_region[seed] = true;
+    let mut members = vec![seed];
     let mut stack = vec![seed];
     while let Some(t) = stack.pop() {
         let tri = m.triangles[t];
@@ -502,11 +512,25 @@ fn flood_within(
                 vec3::normalize(vec3::tri_normal(a, b, c)).is_some_and(|nn| vec3::dot(nn, w) >= cos_tol);
             if flat && aligned {
                 in_region[ni] = true;
+                members.push(ni);
                 stack.push(ni);
             }
         }
     }
-    in_region
+    members.sort_unstable();
+    members
+}
+
+/// the triangles whose flag is set, in ascending order
+fn marked(in_region: &[bool]) -> Vec<usize> {
+    (0..in_region.len()).filter(|&t| in_region[t]).collect()
+}
+
+/// takes the flags of `members` back
+fn clear(in_region: &mut [bool], members: &[usize]) {
+    for &t in members {
+        in_region[t] = false;
+    }
 }
 
 fn face_frame(origin: V3, w: V3, up: Option<V3>) -> Frame {
@@ -545,14 +569,16 @@ impl RegionPoly {
     }
 }
 
+/// The outlines of a flat region, given by its flags and by its triangles in ascending order.
 fn region_polygons(
     m: &TriMesh,
     edges: &EdgeMap,
     in_region: &[bool],
+    members: &[usize],
     frame: &Frame,
 ) -> Result<Vec<RegionPoly>> {
     let mut bnd: Vec<(u32, u32)> = Vec::new();
-    for (tri, _) in m.triangles.iter().zip(in_region).filter(|(_, r)| **r) {
+    for tri in members.iter().map(|&t| m.triangles[t]) {
         for k in 0..3 {
             let (a, b) = (tri[k], tri[(k + 1) % 3]);
             if edges.get(&(b, a)).is_none_or(|&n| !in_region[n as usize]) {
@@ -680,7 +706,7 @@ fn select_region(
             }
         })
         .collect();
-    let local = region_polygons(base, edges, &near, frame)?;
+    let local = region_polygons(base, edges, &near, &marked(&near), frame)?;
     if let Some(owner) = polys
         .iter()
         .map(|p| locate(&local, p.outer[0]))
