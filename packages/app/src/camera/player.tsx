@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 import { set, useApp } from '../state/store'
 import { adapt, initialAdapt } from './adaptive'
 import { CameraIdle, CameraProblem, FirstLookCover, useFirstLook } from './idle'
+import { LivePicture } from './live-picture'
 import { QUALITIES, type Quality, type StreamStats } from './stream'
 import { useCamera } from './use-camera'
 
@@ -16,7 +17,6 @@ type Choice = 'auto' | Quality
 export function CameraPlayer() {
   const printer = useApp((s) => s.cameraPlayer)
   const stage = useRef<HTMLDivElement>(null)
-  const video = useRef<HTMLVideoElement>(null)
   const { session, error, still, status } = useCamera(printer)
   const [stats, setStats] = useState<StreamStats | null>(null)
   const [choice, setChoice] = useState<Choice>('auto')
@@ -34,10 +34,6 @@ export function CameraPlayer() {
       state = adapt(state, st, session.supported)
       if (state.quality !== session.quality) void session.setQuality(state.quality)
     })
-  }, [session])
-
-  useEffect(() => {
-    if (video.current) video.current.srcObject = session?.media ?? null
   }, [session])
 
   const pick = (c: Choice) => {
@@ -62,7 +58,7 @@ export function CameraPlayer() {
         {session?.mode === 'snapshot' ? (
           still ? <img className="cam-video cam-reveal" data-held={held} src={still} alt={`Latest picture from ${printer?.name ?? 'the printer'}`} /> : error ? null : <CameraIdle connecting text="Waiting for a picture" size="lg" />
         ) : (
-          <video ref={video} className="cam-video cam-reveal" data-held={held} autoPlay muted playsInline aria-label={`Live view of ${printer?.name ?? 'the printer'}`} />
+          <LivePicture session={session} className="cam-video cam-reveal" held={held} label={`Live view of ${printer?.name ?? 'the printer'}`} />
         )}
         <CameraProblem status={status} error={error} />
         {!session && !error ? <CameraIdle connecting text="Connecting to the camera" size="lg" /> : null}

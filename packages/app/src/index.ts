@@ -34,6 +34,7 @@ export { configureRelayTokens, pushAccountToken } from './features/phone/relay-t
 export { setPairStorage, type PairStorage } from './features/phone/pair-slot'
 export { setPhoneAccess, type PhoneAccess, type PhoneState, type PhoneDevice } from './lib/phone'
 export { closeSettings, openSettings } from './state/store'
+export { webKitGtk } from './camera/stream'
 export { connectPinned, shellLinkOptions, HUB_MISMATCH, HubMismatchError, localHubPins, testHubUrl, type HubPins } from './link/hub-pin'
 export { setBridgeConnector, type BridgeConnector } from './link/connector'
 export type { BridgeSetup, ConnectedBridge } from './link/bridge'

@@ -2,8 +2,9 @@
 // Copyright (C) 2026 The SlicerX contributors
 // Live printer video for the camera player. `linkCameraStreams` opens a stream through sx-link and
 // turns its frames into a MediaStream: JPEG frames are decoded with createImageBitmap and H.264
-// with WebCodecs, both drawn on a canvas that `captureStream` publishes. The shapes below match
-// `CameraStreams` in packages/app/src/camera/stream.ts, so a host can hand this straight to the player.
+// with WebCodecs, both drawn on a canvas that `captureStream` publishes, or that the player shows itself.
+// The shapes below match `CameraStreams` in packages/app/src/camera/stream.ts, so a host can hand this
+// straight to the player.
 import type { CameraFrame, CameraHandle, CameraProbe, CameraStatus, LinkCamera } from './index.ts'
 
 export type Quality = 'low' | 'medium' | 'high'
@@ -19,6 +20,8 @@ export interface StreamStats {
 
 export interface CameraSession {
   media: MediaStream | null
+  /** The canvas the frames are drawn on, to be shown itself; `media` is null then (`LinkStreamsOptions.canvas`). */
+  canvas?: HTMLCanvasElement | undefined
   mode: 'live' | 'snapshot'
   /** `lan`: this client talks to sx-link directly. A relay route needs the SlicerX relay, which is not built yet. */
   route: 'lan' | 'relay'
@@ -42,6 +45,8 @@ export interface CameraStreams {
 /** Where frames go. The browser implementation draws on a canvas; tests use a recorder. */
 export interface Renderer {
   readonly media: MediaStream | null
+  /** The canvas drawn on, when the player shows it itself instead of `media`. */
+  readonly canvas?: HTMLCanvasElement | undefined
   draw(frame: CameraFrame): void
   /** Called with a plain line when frames arrive but cannot be shown, and with '' once one is drawn. */
   onProblem?(cb: (text: string) => void): () => void
@@ -65,10 +70,10 @@ export function avcCodecString(annexB: Uint8Array): string | undefined {
   return undefined
 }
 
-/** Draws frames on a canvas and publishes it as a MediaStream. Browsers only. */
-export function createCanvasRenderer(): Renderer {
+/** Draws frames on a canvas and publishes it as a MediaStream, or with `direct` hands over the canvas itself. Browsers only. */
+export function createCanvasRenderer(direct = false): Renderer {
   const canvas = document.createElement('canvas')
-  const media = canvas.captureStream(30)
+  const media = direct ? null : canvas.captureStream(30)
   const ctx = canvas.getContext('2d')
   let closed = false
   const problems = new Set<(text: string) => void>()
@@ -186,6 +191,7 @@ export function createCanvasRenderer(): Renderer {
 
   return {
     media,
+    ...(direct ? { canvas } : {}),
     onProblem(cb) {
       problems.add(cb)
       if (said) cb(said)
@@ -202,7 +208,7 @@ export function createCanvasRenderer(): Renderer {
       closed = true
       problems.clear()
       resetDecoder()
-      for (const t of media.getTracks()) t.stop()
+      for (const t of media?.getTracks() ?? []) t.stop()
     },
   }
 }
@@ -308,6 +314,11 @@ export async function openWebRtc(host: { camera: LinkCamera }, printerId: string
 export interface LinkStreamsOptions {
   /** `false` never tries WebRTC. Default: try it when the browser has it (or a peer factory is given). */
   webrtc?: boolean | WebRtcOptions
+  /**
+   * Hand over the canvas the frames are drawn on (`session.canvas`) instead of a MediaStream, for a web view that
+   * cannot play one in a <video>. WebRTC gives only a MediaStream, so it is not tried. Default false.
+   */
+  canvas?: boolean
   /** Makes the renderer for a session. Defaults to the canvas renderer. */
   renderer?: () => Renderer
   /** Look at the camera before streaming and start no higher than it recommends. Default true. */
@@ -326,7 +337,7 @@ export function linkCameraStreams(host: { camera: LinkCamera }, o: LinkStreamsOp
       const aborted = () => new DOMException('Camera canceled', 'AbortError')
       if (signal?.aborted) throw aborted()
       // WebRTC first: best quality and lowest delay. Anything that goes wrong falls through to frames.
-      const rtc = o.webrtc === false ? undefined : typeof o.webrtc === 'object' ? o.webrtc : typeof RTCPeerConnection === 'undefined' ? undefined : {}
+      const rtc = o.webrtc === false || o.canvas ? undefined : typeof o.webrtc === 'object' ? o.webrtc : typeof RTCPeerConnection === 'undefined' ? undefined : {}
       if (rtc) {
         try {
           const w = await openWebRtc(host, printer.id, rtc)
@@ -373,7 +384,7 @@ export function linkCameraStreams(host: { camera: LinkCamera }, o: LinkStreamsOp
         await handle.close()
         throw aborted()
       }
-      const renderer = (o.renderer ?? createCanvasRenderer)()
+      const renderer = o.renderer ? o.renderer() : createCanvasRenderer(o.canvas)
       let q: Quality = handle.quality
       let latency = 0
       const listeners = new Set<(s: StreamStats) => void>()
@@ -429,6 +440,7 @@ export function linkCameraStreams(host: { camera: LinkCamera }, o: LinkStreamsOp
       })
       return {
         media: renderer.media,
+        ...(renderer.canvas ? { canvas: renderer.canvas } : {}),
         mode: 'live',
         route: 'lan',
         supported: QUALITIES,

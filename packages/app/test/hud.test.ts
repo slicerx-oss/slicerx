@@ -181,6 +181,27 @@ describe('the first look at a printer', () => {
   })
 })
 
+describe('a camera that hands over its canvas (the Linux web view)', () => {
+  it('shows the canvas in place of a <video>, named, held under the first look and taken away on close', async () => {
+    forgetFirstLooks()
+    const { host } = fakeHost()
+    const canvas = document.createElement('canvas')
+    const printers = (host as unknown as { printers: { streams: { open: () => Promise<object> } } }).printers
+    const open = printers.streams.open
+    printers.streams.open = async () => ({ ...(await open()), canvas })
+    await show(H2D, host)
+    expect(q('video')).toBeNull()
+    expect(q('.ph-stage canvas')).toBe(canvas)
+    expect(canvas.className).toBe('ph-cam cam-reveal')
+    expect([canvas.getAttribute('role'), canvas.getAttribute('aria-label')]).toEqual(['img', 'Live view of Tawain #1'])
+    expect(canvas.hasAttribute('data-held')).toBe(true)
+    await act(async () => new Promise<void>((r) => setTimeout(r, BATTLE_MIN_MS + 400)))
+    expect(canvas.hasAttribute('data-held')).toBe(false)
+    act(() => root?.unmount())
+    expect(canvas.isConnected).toBe(false)
+  })
+})
+
 describe('device view of a printing H2D', () => {
   // At midday, so the job's finish time stays on today: run in the last 14 minutes before midnight, it read
   // "done Wed 12:03 AM".

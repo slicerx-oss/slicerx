@@ -12,6 +12,7 @@ import { appName } from '../../edition'
 import { lastStillOf, useCamera } from '../../camera/use-camera'
 import { noteViewClosing } from '../../camera/closing'
 import { CameraIdle, CameraProblem, FirstLookCover, useFirstLook } from '../../camera/idle'
+import { LivePicture } from '../../camera/live-picture'
 import { CodeNeeded, OfflineIdle } from './offline'
 import { printerImage } from '../../first-run/printer-images'
 import { catalogModel } from '../../plate/preflight'
@@ -96,11 +97,7 @@ function Backdrop({ row }: { row: FleetRow }) {
   const st = row.status
   const on = st.cameraAvailable && st.state !== 'offline'
   const { session, still, error, status } = useCamera(on ? row : null)
-  const video = useRef<HTMLVideoElement>(null)
   const [last, setLast] = useState('')
-  useEffect(() => {
-    if (video.current) video.current.srcObject = session?.media ?? null
-  }, [session])
   useEffect(() => {
     if (on) return
     const blob = lastStillOf(row.id)
@@ -124,7 +121,7 @@ function Backdrop({ row }: { row: FleetRow }) {
   if (on && session?.mode === 'live')
     return (
       <>
-        <video ref={video} className="ph-cam cam-reveal" data-held={held} autoPlay muted playsInline aria-label={`Live view of ${row.name}`} />
+        <LivePicture session={session} className="ph-cam cam-reveal" held={held} label={`Live view of ${row.name}`} />
         {rate ? (
           <span className="ph-rate ph-num" data-testid="ph-camera-rate" {...tipAttrs({ title: 'Camera frame rate', body: "Pictures a second reaching this view from the printer's camera, over the last 10 seconds." })}>
             Camera {rate}

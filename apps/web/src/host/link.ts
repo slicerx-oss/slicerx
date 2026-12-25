@@ -3,7 +3,7 @@
 // The printer bridge for the app entries: sx-link over a local WebSocket, through @slicerx/link-client.
 // The browser build asks for the pairing code sx-link printed; the desktop build starts its own bridge
 // and passes the address and code it got from the shell.
-import { connectPinned, shellLinkOptions, type BridgeConnector, type ConnectedBridge } from '@slicerx/app'
+import { connectPinned, shellLinkOptions, webKitGtk, type BridgeConnector, type ConnectedBridge } from '@slicerx/app'
 import { createPrinterSetup } from '@slicerx/connect'
 import { connectLink, linkCameraStreams, type LinkHost } from '@slicerx/link-client'
 
@@ -22,7 +22,8 @@ export function wrapLink(link: LinkHost, relay?: string | null, opts: { appLink?
     approvals: link.approvals,
     // How approved hub cards ended, so the app can say when the hub could not carry one out.
     ...(typeof (link as { onApprovalDone?: unknown }).onApprovalDone === 'function' ? { onApprovalDone: (cb: Parameters<LinkHost['onApprovalDone']>[0]) => link.onApprovalDone(cb) } : {}),
-    streams: linkCameraStreams(link),
+    // The Linux web view's page process aborts on a <video>, so it gets the canvas itself.
+    streams: linkCameraStreams(link, { canvas: webKitGtk() }),
     setup: {
       discover: (opts) => setup.discover(opts),
       probe: (host, opts) => setup.probe(host, opts),

@@ -38,9 +38,22 @@ export interface CameraStatus {
   reason?: string
 }
 
+/**
+ * Whether this page runs in WebKitGTK, the web view of the Linux app. Its <video> plays through GStreamer, and the page's
+ * process aborts when GStreamer lacks its audio output element (autoaudiosink), even for a stream with no sound. The
+ * AppImage always lacks it: its launcher points GStreamer at a plugin folder the AppImage does not have. So live
+ * pictures there are shown on their canvas, with no <video>.
+ */
+export function webKitGtk(nav: Pick<Navigator, 'userAgent'> | undefined = globalThis.navigator): boolean {
+  const ua = nav?.userAgent ?? ''
+  return /Linux/.test(ua) && /AppleWebKit/.test(ua) && !/Android|Chrome|Chromium/.test(ua)
+}
+
 export interface CameraSession {
-  /** The live video. Null in snapshot mode. */
+  /** The live video. Null in snapshot mode, and when `canvas` has the picture. */
   media: MediaStream | null
+  /** The canvas the live frames are drawn on, to be shown itself (see `webKitGtk`). */
+  canvas?: HTMLCanvasElement | undefined
   mode: 'live' | 'snapshot'
   /** Direct on the local network, or through the SlicerX relay. */
   route: 'lan' | 'relay'
@@ -71,17 +84,17 @@ export function cameraStreams(host: Host): CameraStreams {
 }
 
 /** A generated moving test card, so the player, quality steps and fullscreen work before real streams arrive. Marked as a stand-in on screen. */
-export function stubStreams(host?: Host): CameraStreams {
+export function stubStreams(host?: Host, direct = webKitGtk()): CameraStreams {
   return {
     async open(printer, { quality }) {
       const canvas = document.createElement('canvas')
       const capture = (canvas as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream }).captureStream
-      if (typeof capture !== 'function') return snapshotSession(host, printer)
+      if (!direct && typeof capture !== 'function') return snapshotSession(host, printer)
       let q: Quality = quality
       let timer = 0
       let frames = 0
       const listeners = new Set<(s: StreamStats) => void>()
-      let media: MediaStream
+      let media: MediaStream | null = null
       const draw = (t: number) => {
         const spec = QUALITY_SPEC[q]
         if (canvas.width !== spec.width) {
@@ -109,7 +122,7 @@ export function stubStreams(host?: Host): CameraStreams {
         timer = window.setInterval(() => draw(performance.now()), 1000 / QUALITY_SPEC[q].fps)
       }
       draw(0)
-      media = capture.call(canvas, 30)
+      if (!direct) media = capture!.call(canvas, 30)
       start()
       const statTimer = window.setInterval(() => {
         const spec = QUALITY_SPEC[q]
@@ -119,6 +132,7 @@ export function stubStreams(host?: Host): CameraStreams {
       }, 1000)
       return {
         media,
+        ...(direct ? { canvas } : {}),
         mode: 'live',
         route: 'lan',
         supported: QUALITIES,
@@ -136,7 +150,7 @@ export function stubStreams(host?: Host): CameraStreams {
         close() {
           window.clearInterval(timer)
           window.clearInterval(statTimer)
-          for (const t of media.getTracks()) t.stop()
+          for (const t of media?.getTracks() ?? []) t.stop()
           listeners.clear()
         },
       }

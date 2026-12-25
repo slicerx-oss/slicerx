@@ -367,6 +367,31 @@ test('a live view with a drawn frame does not say there is no picture', async (t
   }
 })
 
+// The Linux web view aborts on a <video>: there the session hands over its canvas, and neither captureStream nor
+// WebRTC, which both end in a <video>, is touched.
+test('with canvas set, a session gives the drawn canvas and no stream', async () => {
+  const restore = fakeCanvas()
+  const canvas = { width: 0, height: 0, captureStream: () => assert.fail('captured the canvas'), getContext: () => ({ drawImage: () => undefined }) }
+  ;(globalThis as Record<string, unknown>)['document'] = { createElement: () => canvas }
+  try {
+    let frame: ((f: CameraFrame) => void) | undefined
+    const none = () => () => undefined
+    const camera = {
+      probe: async () => ({ ok: true, kind: 'jpeg', firstFrameMs: 300, fps: 4, kbps: 600, recommended: 'high' as const }),
+      open: async () => ({ stream: 1, quality: 'high' as const, onFrame: (cb: (f: CameraFrame) => void) => ((frame = cb), () => undefined), onStats: none, onEnded: none, onStatus: none, setQuality: async () => undefined, close: async () => undefined }),
+    } as unknown as LinkHost['camera']
+    const s = await linkCameraStreams({ camera }, { canvas: true, webrtc: { createPeer: () => assert.fail('tried WebRTC') } }).open({ id: 'a1', name: 'A1 mini' }, { quality: 'high' })
+    assert.equal(s.media, null)
+    assert.equal(s.canvas, canvas as unknown as HTMLCanvasElement)
+    frame?.(jpeg())
+    await settle()
+    assert.deepEqual([canvas.width, canvas.height], [1280, 720])
+    s.close()
+  } finally {
+    restore()
+  }
+})
+
 // The same through the bridge: a camera streaming JPEG frames into the canvas renderer is past the "no picture"
 // wait with nothing said.
 test('a live view on a streaming camera says nothing once its wait for a first picture is over', { skip }, async () => {
