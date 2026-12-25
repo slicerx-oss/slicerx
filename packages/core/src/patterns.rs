@@ -1481,7 +1481,7 @@ fn concentric(region: &Shapes, pitch_mm: f64, spacing_mm: f64) -> Vec<Vec<Point>
     let mut out = Vec::new();
     let mut cur: Shapes = region.clone();
     let mut last_total = f64::MAX;
-    for _ in 0..400 {
+    loop {
         let mut total = 0.0;
         let mut rings: Vec<Vec<Point>> = Vec::new();
         for ring in cur.iter().flat_map(|s| s.iter()) {
@@ -1583,6 +1583,16 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
+    fn concentric_reaches_the_middle_of_a_large_region() {
+        // Solid loops of a 0.2 mm nozzle over a 200 mm square: 455 steps inward.
+        let region = square(200.0);
+        let mut input = test_in(InfillPattern::Concentric, &region, 1.0, 1.0, 0);
+        (input.w_mm, input.spacing_mm) = (0.22, 0.22);
+        let (got, want) = (length_mm(&sparse(&input)), 200.0 * 200.0 / 0.22);
+        assert!((got - want).abs() / want < 0.005, "{got:.0} mm vs {want:.0} mm");
     }
 
     #[test]

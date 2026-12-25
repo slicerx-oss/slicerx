@@ -269,7 +269,7 @@ pub(crate) fn fill_plane(
         let mut loops = Vec::new();
         let mut cur = perimeters::offset(region, -crate::geom::mm(spacing / 2.0));
         let mut last_area = i128::MAX;
-        while !cur.is_empty() && loops.len() < 400 {
+        while !cur.is_empty() {
             let before = loops.len();
             // holes grow during an inset but subtract from the remaining material.
             let step_area: i128 = cur
@@ -481,6 +481,33 @@ mod tests {
                 .iter()
                 .flatten()
                 .all(|p| inside(&boundary, [p.x_mm(), p.y_mm()]))
+        );
+    }
+
+    #[test]
+    fn concentric_reaches_the_middle_of_a_large_region() {
+        // A 120 mm square at the default ironing spacing takes 600 loops.
+        let lines = fill(&square(0.0, 0.0, 120.0, 120.0), Curve::Concentric, 0.1, 0.0);
+        let (expected, actual) = (120.0 * 120.0 / 0.1, length(&lines));
+        assert!(
+            actual > expected * 0.95 && actual < expected * 1.05,
+            "one square: {actual} mm against {expected} mm"
+        );
+        // A vent panel: 50 holes of 6 mm, so each step inward is 51 loops.
+        let mut region = square(0.0, 0.0, 200.0, 100.0);
+        for x in 0..10 {
+            for y in 0..5 {
+                let (x, y) = (7.0 + 20.0 * f64::from(x), 7.0 + 20.0 * f64::from(y));
+                let mut hole = square(x, y, x + 6.0, y + 6.0).remove(0).remove(0);
+                hole.reverse();
+                region[0].push(hole);
+            }
+        }
+        let lines = fill(&region, Curve::Concentric, 0.42, 0.0);
+        let (expected, actual) = ((200.0 * 100.0 - 50.0 * 6.0 * 6.0) / 0.42, length(&lines));
+        assert!(
+            actual > expected * 0.8 && actual < expected * 1.1,
+            "vent panel: {actual} mm against {expected} mm"
         );
     }
 
