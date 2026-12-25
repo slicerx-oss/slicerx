@@ -18,8 +18,11 @@ export function useDismiss(ref: RefObject<HTMLElement | null>, active: boolean, 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
-        // the browser would also close the dialog it is in
-        e.preventDefault()
+        // The browser closes the top dialog by itself. The one this element is in stays, so Escape shuts only this one
+        // thing. A dialog opened over it, as by picking an item of the menu, closes with it.
+        const around = (anchor.current ?? ref.current)?.closest('dialog') ?? null
+        const pressedIn = e.target instanceof Element ? e.target.closest('dialog') : null
+        if (around ? !pressedIn || pressedIn === around : !document.querySelector('dialog[open]')) e.preventDefault()
         onDismiss()
       }
     }

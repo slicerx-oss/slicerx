@@ -49,6 +49,33 @@ describe('Escape in an open menu', () => {
     expect(box()).toBeNull()
     expect(esc.defaultPrevented).toBe(true)
   })
+
+  for (const kind of ['menu', 'popover'] as const) {
+    it(`keeps the dialog around the ${kind}`, () => {
+      act(() => root.render(createElement('dialog', { open: true }, createElement(Toggle, { kind }))))
+      press(host.querySelector('#more')!)
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      act(() => void box()!.querySelector('button')!.dispatchEvent(esc))
+      expect(box()).toBeNull()
+      expect(esc.defaultPrevented).toBe(true)
+    })
+
+    it(`lets a dialog that opened over the ${kind} close`, () => {
+      const over = createElement('dialog', { open: true }, createElement('button', { id: 'done' }, 'Done'))
+      // on the page, and in a dialog of its own
+      for (const around of ['div', 'dialog'] as const) {
+        const at = around === 'dialog' ? { open: true } : null
+        act(() => root.render(createElement('div', null, createElement(around, at, createElement(Toggle, { kind })))))
+        press(host.querySelector('#more')!)
+        act(() => root.render(createElement('div', null, createElement(around, at, createElement(Toggle, { kind })), over)))
+        expect(box()).not.toBeNull()
+        const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        act(() => void host.querySelector('#done')!.dispatchEvent(esc))
+        expect(box()).toBeNull()
+        expect(esc.defaultPrevented).toBe(false)
+      }
+    })
+  }
 })
 
 describe('the button that opened it', () => {
