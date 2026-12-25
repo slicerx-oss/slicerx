@@ -7,6 +7,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { PilotAttachment } from '@slicerx/contracts'
 import { useEffect, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer, COMPOSER_MAX_LINES, enterSends, useAttachments } from '../ui/index'
 
@@ -66,6 +67,27 @@ describe('the message box', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Make it taller' } })
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
     expect(onSend).not.toHaveBeenCalled()
+  })
+})
+
+describe('Stop with a message typed', () => {
+  it('stops the reply and leaves the text in the box, unsent', () => {
+    const onSend = vi.fn()
+    const onStop = vi.fn()
+    // the reply ends inside the press, so the button is Send again before the browser acts on the click
+    function Chat() {
+      const [running, setRunning] = useState(true)
+      return <Harness onSend={onSend} running={running} onStop={() => { onStop(); flushSync(() => setRunning(false)) }} />
+    }
+    render(<Chat />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: 'Make it tal' } })
+    screen.getByRole('button', { name: 'Stop' }).click()
+    expect(onStop).toHaveBeenCalledTimes(1)
+    expect(onSend).not.toHaveBeenCalled()
+    expect(box.value).toBe('Make it tal')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(onSend).toHaveBeenCalledTimes(1)
   })
 })
 

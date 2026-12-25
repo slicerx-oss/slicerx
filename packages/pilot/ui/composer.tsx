@@ -132,7 +132,19 @@ export function Composer({ attachments, onSend, running = false, onStop, sendOff
         {answers && text.trim() !== '' ? (
           <Button size="sm" variant={answerReady ? 'primary' : 'ghost'} icon="send" type="submit" aria-label="Send" disabled={!answerReady} />
         ) : running ? (
-          <Button size="sm" variant="ghost" icon="pause" type="button" aria-label="Stop" onClick={onStop} />
+          <Button
+            size="sm"
+            variant="ghost"
+            icon="pause"
+            type="button"
+            aria-label="Stop"
+            onClick={(e) => {
+              // The run ends inside this press and the same button is Send again before the press is over, which would
+              // submit the text in the box: Stop only stops, and the text stays to be sent or changed.
+              e.preventDefault()
+              onStop?.()
+            }}
+          />
         ) : (
           <Button size="sm" variant={ready ? 'primary' : 'ghost'} icon="send" type="submit" aria-label="Send" disabled={!ready} />
         )}
