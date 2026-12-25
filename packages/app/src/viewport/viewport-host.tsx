@@ -57,7 +57,7 @@ import { pickRingsOf } from '../plate/pick-parts'
 import { enableEdgeDrag } from '@slicerx/viewport/edge-drag'
 import { appEdgeDrag } from '../plate/edge-drag/adapter'
 import { markOpenStage, markViewDrawn, onOpenStage, openStagesPassed } from '../lib/open-mark'
-import { drawnFrom } from './drawn'
+import { drawnFrom, drawnObjects, drawsPlate } from './drawn'
 import { explodedFrom, explodeSpec, setExplode, toolpathsDrawn } from '../plate/explode'
 import { viewportStatsFrom } from './stats'
 import { currentSlice, sliceStage } from '../lib/slice-timing'
@@ -725,12 +725,12 @@ export function ViewportHost({ layers }: { layers: boolean }) {
         if (e.toggle && e.objectId) return void set(toggledSelection(appStore.getState(), e.objectId))
         set({ selection: e.objectId, towerSelected: false })
       }
-      // The open in progress is on screen once a frame with its objects is drawn.
+      // The open in progress is on screen once a frame with its objects is drawn, not one of the old scene it still holds.
       offs.push(vp.on('platedrawn', (e) => {
         const stats = (vp as Partial<Pick<Viewport, 'stats'>>).stats?.bind(vp)
         // A viewport stand-in without the split leaves it out.
         markViewDrawn(mountedAt, stats?.().firstDrawMs ?? null, () => ({ ...(stats?.().startup ?? {}) }))
-        if (e.built + e.kept > 0) markOpenStage('drawn')
+        if (e.built + e.kept > 0 && drawsPlate(drawnObjects(), appStore.getState().plate)) markOpenStage('drawn')
       }))
       // A big model's creased shading and edges, made in the mesh workers after it first showed.
       offs.push(vp.on('platerefined', () => markOpenStage('refined')))

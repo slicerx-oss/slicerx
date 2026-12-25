@@ -17,3 +17,13 @@ export function drawnFrom(read: () => string[]): () => void {
 export function drawnObjects(): string[] | null {
   return source ? source() : null
 }
+
+/**
+ * Whether the view draws every object now on the plate (`drawn` null: it cannot say, and counts as drawing them). While
+ * an open holds the old scene, its frames show the objects of the plate before.
+ */
+export function drawsPlate(drawn: readonly string[] | null, plate: readonly { id: string }[]): boolean {
+  if (drawn === null) return true
+  const ids = new Set(drawn)
+  return plate.every((p) => ids.has(p.id))
+}
