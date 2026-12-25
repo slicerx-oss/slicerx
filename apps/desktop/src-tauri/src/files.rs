@@ -262,8 +262,14 @@ pub async fn save_file(
         return Ok(None);
     };
     let path = fp.into_path().map_err(|e| e.to_string())?;
-    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(Some(state.add(path)))
+    save_picked(&state, path, bytes).map(Some)
+}
+
+/// Writes `bytes` to the path the save dialog gave and registers the file. An older file there stays whole until the
+/// new one is.
+fn save_picked(files: &OpenFiles, path: PathBuf, bytes: &[u8]) -> Result<FileRef, String> {
+    replace_file(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(files.add(path))
 }
 
 /// Writes the raw request body over a project file the shell already knows by id (`x-sx-id`): one the
@@ -316,10 +322,15 @@ fn staging(path: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// Writes `bytes` over `path` so the old file stays whole until the new one is: written beside it, then
-/// renamed over it. A save that fails partway (a full disk, a drive pulled out) loses nothing.
+/// renamed over it. A save that fails partway (a full disk, a drive pulled out) loses nothing. A symbolic link stays,
+/// and the file it points to is replaced.
 fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = staging(path);
-    let written = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
+    let target = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).unwrap_or_else(|_| path.into()),
+        _ => path.to_path_buf(),
+    };
+    let tmp = staging(&target);
+    let written = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &target));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -477,6 +488,31 @@ mod tests {
         std::fs::create_dir_all(staging(&p)).unwrap();
         assert!(replace_file(&p, b"third").is_err());
         assert_eq!(std::fs::read(&p).unwrap(), b"second");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_failed_save_as_leaves_the_file_it_was_to_replace() {
+        let d = std::env::temp_dir().join(format!("sx-save-as-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("lid.sx3mf");
+        std::fs::write(&p, b"first").unwrap();
+        let files = OpenFiles::default();
+        // The new bytes cannot be written beside it (a folder stands where they go).
+        std::fs::create_dir_all(staging(&p)).unwrap();
+        let failed = save_picked(&files, p.clone(), b"second");
+        assert_eq!(std::fs::read(&p).unwrap(), b"first");
+        assert!(failed.is_err());
+        std::fs::remove_dir_all(staging(&p)).unwrap();
+        assert_eq!(save_picked(&files, p.clone(), b"second").unwrap().size, 6);
+        assert_eq!(std::fs::read(&p).unwrap(), b"second");
+        // A link picked in the dialog stays a link, and the file it points to gets the new bytes.
+        let link = d.join("link.sx3mf");
+        link_file(&p, &link);
+        save_picked(&files, link.clone(), b"third").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(&p).unwrap(), b"third");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
