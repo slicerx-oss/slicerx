@@ -9,7 +9,7 @@ use crate::array::{self, ArraySpec};
 use crate::boolean::{self, BoolOp, BooleanOptions, BooleanReport};
 use crate::build;
 use crate::error::{Error, Result};
-use crate::faces::Surface;
+use crate::faces::{self, Surface};
 use crate::fm::Fm;
 use crate::measure::Topology;
 use crate::mesh::TriMesh;
@@ -874,11 +874,12 @@ pub fn extrude_stored(
         }
     }
     tool = patterned(tool, frame, pattern)?;
+    let mut ready = None;
     if let (Operation::Join, Some(s)) = (spec.operation, stored)
         && a == -OVERLAP_MM
     {
         let span = |lo: f64, hi: f64| patterned(body(frame, shape, at, font, spec, lo, hi)?, frame, pattern);
-        tool = seated(tool, s.world, s.placed, &frame.checked()?, span, b)?;
+        tool = seated(tool, s.world, s.placed, &frame.checked()?, span, b, &mut ready)?;
     }
     if let (
         Operation::Join,
@@ -891,7 +892,7 @@ pub fn extrude_stored(
     {
         tool = onto_stored(tool, own, placed);
     }
-    apply(tool, spec.operation, target)
+    apply_ready(tool, spec.operation, target, ready)
 }
 
 /// `tool` repeated by `pattern` when there is one. Overlapping copies join into one tool, so the body changes once.
@@ -911,7 +912,8 @@ fn patterned(tool: TriMesh, frame: &FaceFrame, pattern: Option<&Pattern>) -> Res
 /// there. A start face on no face of the body (in air, or crossing the body) needs none, and where it hangs in air
 /// (a cap over a gap to another part) the join starts on its plane, so the gap below it stays exactly as asked.
 /// `span` makes the tool between two heights above the face frame `f`, and `b` is the far end. `placed` is the
-/// transform of the part the target is stored as (see `stored_rounding`).
+/// transform of the part the target is stored as (see `stored_rounding`). `ready` gets the target as a solid when it
+/// was made here, for the join that follows.
 fn seated(
     tool: TriMesh,
     target: &TriMesh,
@@ -919,18 +921,26 @@ fn seated(
     f: &Frame,
     span: impl Fn(f64, f64) -> Result<TriMesh>,
     b: f64,
+    ready: &mut Option<boolean::Solid>,
 ) -> Result<TriMesh> {
     let opts = BooleanOptions::default();
     let slab = span(-OVERLAP_MM, 0.0)?;
     if !flush(target, &slab, f, 0.0) {
         return span(0.0, b);
     }
-    let (meet, _) = boolean::boolean(
-        std::slice::from_ref(&slab),
-        std::slice::from_ref(target),
+    let slab_solid = boolean::Solid::new(&slab)?;
+    let target_solid = boolean::Solid::new(target)?;
+    let (meet, _) = boolean::boolean_solids(
+        &[slab_solid],
+        std::slice::from_ref(&target_solid),
         BoolOp::Intersection,
         &opts,
     )?;
+    // A target without keys takes the step's next ones each time it is made a solid, so there it is made again.
+    let keyed = |f: &faces::Faces| !f.keys.is_empty() && f.keys.len() == f.table.len();
+    if !faces::keying() || target.faces.as_ref().is_some_and(keyed) {
+        *ready = Some(target_solid);
+    }
     // A slab that only touches the body (a join from its bottom face up into it) meets it in sheets of no volume.
     // Joined to the tool they send the boolean to its slow robust engine, so only pieces with volume are kept.
     let whole = slab.volume();
@@ -1070,6 +1080,16 @@ fn in_triangle(p: V2, a: V2, b: V2, c: V2) -> bool {
 }
 
 pub fn apply(tool: TriMesh, operation: Operation, target: Option<&TriMesh>) -> Result<ExtrudeResult> {
+    apply_ready(tool, operation, target, None)
+}
+
+/// [`apply`] with the target as a solid when there is one already (see `seated`).
+fn apply_ready(
+    tool: TriMesh,
+    operation: Operation,
+    target: Option<&TriMesh>,
+    ready: Option<boolean::Solid>,
+) -> Result<ExtrudeResult> {
     let opts = BooleanOptions::default();
     match (operation, target) {
         (Operation::New, _) => {
@@ -1091,7 +1111,10 @@ pub fn apply(tool: TriMesh, operation: Operation, target: Option<&TriMesh>) -> R
         }
         (_, None) => Err(Error::invalid("target", "join and cut need the body to change")),
         (op, Some(t)) => {
-            let before = boolean::Solid::new(t)?;
+            let before = match ready {
+                Some(s) => s,
+                None => boolean::Solid::new(t)?,
+            };
             let tool_solid = boolean::Solid::new(&tool)?;
             let v0 = before.volume();
             let shells0 = outer_shells(&before.to_mesh());
@@ -1255,6 +1278,42 @@ mod tests {
             offsets: vec![[10.0, 0.0], [0.0, 10.0]],
         };
         assert!((removed(plate_cut(Some(&points), [-20.0, -10.0]).unwrap()) - 3.0 * one).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_join_keeps_the_keys_it_gives_when_its_target_is_made_a_solid_once() {
+        let bare = build::box_mesh([0.0; 3], [60.0, 40.0, 5.0]);
+        let mut keyed = bare.clone();
+        faces::with_key_salt(Some(1), || faces::base_keys(&mut keyed));
+        let p = top_pick(&bare);
+        let spec = ExtrudeSpec {
+            distance_mm: 4.0,
+            operation: Operation::Join,
+            ..ExtrudeSpec::default()
+        };
+        let boss = Shape::Circle { diameter_mm: 10.0 };
+        for (m, salt, kept) in [
+            (&bare, None, true),
+            (&bare, Some(2), false),
+            (&keyed, None, true),
+            (&keyed, Some(2), true),
+        ] {
+            let once = faces::with_key_salt(salt, || {
+                extrude(&p.frame, &boss, &Placement::default(), None, &spec, Some(m)).unwrap()
+            });
+            // the same steps with the target made a solid for each of the two booleans
+            let twice = faces::with_key_salt(salt, || {
+                let (a, b) = ends(&spec).unwrap();
+                let span = |lo, hi| body(&p.frame, &boss, &Placement::default(), None, &spec, lo, hi);
+                let f = p.frame.checked().unwrap();
+                let mut ready = None;
+                let tool = seated(span(a, b).unwrap(), m, &xform::IDENTITY, &f, span, b, &mut ready).unwrap();
+                assert_eq!(ready.is_some(), kept);
+                apply(tool, spec.operation, Some(m)).unwrap()
+            });
+            assert_eq!(once.mesh, twice.mesh);
+            assert!(once.mesh.faces.is_some());
+        }
     }
 
     #[test]

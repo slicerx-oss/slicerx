@@ -632,6 +632,12 @@ fn key(salt: u64, ordinal: u64, face: u64) -> u64 {
     (z & KEY_BITS).max(1)
 }
 
+/// True inside `with_key_salt`, where each mesh made without keys takes the step's next ones.
+#[cfg(feature = "cad")]
+pub(crate) fn keying() -> bool {
+    KEYS.with(|k| k.borrow().is_some())
+}
+
 /// Keys for the `n` faces of a mesh the current step made, or none outside `with_key_salt`.
 #[cfg(feature = "cad")]
 pub(crate) fn fresh_keys(n: usize) -> Vec<u64> {
