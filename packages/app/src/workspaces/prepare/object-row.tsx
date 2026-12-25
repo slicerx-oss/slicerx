@@ -5,7 +5,7 @@
 // of its parts and volumes. A click selects it, Cmd or Ctrl adds it, a double-click or F2 renames it in place.
 import { Button, Icon, Menu, MenuItem, MenuSeparator, SwatchRing, tipAttrs, type IconName } from '@slicerx/ui'
 import { useContextMenu } from '@slicerx/ui/context-menu'
-import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { lazy, memo, Suspense, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { MAX_PART_NAME } from '@slicerx/cad-history'
 import { partBadge, slotLabel } from '../../filament/rail'
 import { effectiveSlot, type ResolvedSlot } from '../../filament/slots'
@@ -19,7 +19,7 @@ import { Silhouette } from '../../parts'
 import { selectObject } from '../../plate/edit'
 import { clonePart, movePart, renamePart } from '../../plate/parts'
 import { useHost } from '../../host'
-import { moveObject, objectWarnings, onRenameRequest, renameObject, setPartSlot, toggleLock, togglePrintable, type ObjectMatch } from '../../plate/object-list'
+import { moveObject, onRenameRequest, plateWarnings, renameObject, setPartSlot, toggleLock, togglePrintable, type ObjectMatch, type ObjectWarning } from '../../plate/object-list'
 import { countSettings } from '../../plate/easy-groups'
 import { removeVolume, ROLE_LABEL } from '../../plate/volumes'
 import { get, selectedIds, set, toast, useApp, type PlateEntry, type VolumeRole } from '../../state/store'
@@ -106,12 +106,27 @@ export function rowSwatches(colors: readonly string[]): { shown: string[]; more:
   return colors.length <= 4 ? { shown: [...colors], more: 0 } : { shown: colors.slice(0, 3), more: colors.length - 3 }
 }
 
-export function ObjectRow({ entry: p, index, count, instanceOf, match, searching }: { entry: PlateEntry; index: number; count: number; instanceOf: string | undefined; match: ObjectMatch; searching: boolean }) {
-  const selection = useApp((s) => s.selection)
-  const multi = useApp((s) => s.selectedIds)
-  const selected = selectedIds({ selection, selectedIds: multi }).includes(p.id)
-  const bed = useApp((s) => s.bed)
-  const printerSlots = useApp((s) => s.printerSlots)
+interface ObjectRowProps {
+  entry: PlateEntry
+  index: number
+  count: number
+  instanceOf: string | undefined
+  match: ObjectMatch
+  searching: boolean
+}
+
+const NO_WARNINGS: ObjectWarning[] = []
+
+const sameList = <T,>(a: readonly T[], b: readonly T[]): boolean => a.length === b.length && a.every((v, i) => v === b[i])
+
+/** A search makes a new match for every object, so a match counts as the same when it shows the same. */
+function sameRow(a: ObjectRowProps, b: ObjectRowProps): boolean {
+  return a.entry === b.entry && a.index === b.index && a.count === b.count && a.instanceOf === b.instanceOf && a.searching === b.searching && a.match.self === b.match.self && sameList(a.match.parts, b.match.parts) && sameList(a.match.volumes, b.match.volumes)
+}
+
+/** Kept while its own object, place and match are the same, so an edit of one object draws one row, not the list. */
+export const ObjectRow = memo(function ObjectRow({ entry: p, index, count, instanceOf, match, searching }: ObjectRowProps) {
+  const selected = useApp((s) => selectedIds(s).includes(p.id))
   const own = useApp((s) => s.objectSettings[p.id])
   const developer = effectiveMode(useApp((s) => s.settingsMode), useLayout()) === 'developer'
   const slots = useResolvedSlots()
@@ -133,7 +148,7 @@ export function ObjectRow({ entry: p, index, count, instanceOf, match, searching
   const dragging = useRef<number | null>(null)
   const host = useHost()
   const parts = p.handle.parts.length
-  const warnings = objectWarnings(p, { bed, printerSlots, mixes })
+  const warnings = useApp((s) => plateWarnings(s).get(p.id) ?? NO_WARNINGS)
   const groups = useSimpleGroups()
   const overrides = overrideCount(own, p.partSettings, groups)
   const colors = p.handle.parts.map((part, i) => {
@@ -383,7 +398,7 @@ export function ObjectRow({ entry: p, index, count, instanceOf, match, searching
           </div>
         </div>
       ) : null}
-      {phone ? null : <SelectionMenu at={ctx.at} onClose={ctx.close} label={p.name} />}
+      {phone || !ctx.at ? null : <SelectionMenu at={ctx.at} onClose={ctx.close} label={p.name} />}
       <Menu open={partMenu !== null} onClose={() => setPartMenu(null)} label="Part" at={partMenu?.at} testId="object-part-menu">
         <MenuItem
           icon="rename"
@@ -470,4 +485,4 @@ export function ObjectRow({ entry: p, index, count, instanceOf, match, searching
       </Menu>
     </li>
   )
-}
+}, sameRow)

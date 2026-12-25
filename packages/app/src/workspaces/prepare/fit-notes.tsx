@@ -80,7 +80,13 @@ function Note({ id, note }: { id: string; note: FitNote }) {
   )
 }
 
+/** An object's fit notes. Most objects have none, and those do not follow the plate and the settings. */
 export function FitNotes({ id }: { id: string }) {
+  useFits()
+  return objectFit(id) || allTouches().some((t) => t.ids.includes(id)) ? <Notes id={id} /> : null
+}
+
+function Notes({ id }: { id: string }) {
   useFits()
   const plate = useApp((s) => s.plate)
   const easy = useApp((s) => s.easy)
