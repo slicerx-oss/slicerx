@@ -4181,7 +4181,7 @@ impl SliceSession {
                     .tower_with(config, tools.tower_height)
                     .map(|t| self.tower_origin.map_or(t, |o| t.at(o)))
             {
-                for [x, y] in t.first_layer_corners() {
+                for [x, y] in t.first_layer_corners(tools.tower_height) {
                     let p = crate::geom::Point::from_mm(x, y);
                     all.push(IntPoint::new(p.x, p.y));
                 }
@@ -12846,10 +12846,10 @@ impl SliceSession {
             // A plate whose objects have settings of their own gives each object a skirt of its own: none of them
             // goes round the plate's tower.
             && self.plate_tools.is_none()
-            && self.tower_top.is_some()
+            && let Some(top) = self.tower_top
             && let Some(t) = self.tower(cfg).map(|t| self.tower_origin.map_or(t, |o| t.at(o)))
         {
-            for [x, y] in t.first_layer_corners() {
+            for [x, y] in t.first_layer_corners(self.plan.top(top)) {
                 let p = crate::geom::Point::from_mm(x, y);
                 skirt_extra.push(IntPoint::new(p.x, p.y));
             }

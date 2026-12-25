@@ -209,3 +209,76 @@ fn a_full_a1_plate_keeps_the_skirt_round_the_tower_on_the_bed() {
         "the skirt goes round the tower: skirt {skirt_box:?}, tower {tower_box:?}"
     );
 }
+
+/// How far `p` is from the segment from `a` to `b`.
+fn from_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (ex, ey) = (p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+    (ex * ex + ey * ey).sqrt()
+}
+
+/// Two 50 mm tall parts in two filaments: how near the skirt's line comes to the tower's first layer, mm, with
+/// `prime_tower_brim_width` at `brim` and `own` settings on the first part (none when null).
+fn skirt_to_tower(brim: f64, own: &Value) -> f64 {
+    let mut config = a1_three_filaments();
+    config["prime_tower_brim_width"] = json!(brim);
+    let mut objects: Vec<Value> = [[80.0, 100.0], [130.0, 100.0]]
+        .iter()
+        .enumerate()
+        .map(|(index, corner)| {
+            json!({"id": format!("o{index}"), "name": format!("part {}", index + 1), "mesh": "box",
+                   "slotOverrides": {"box": index + 1, "box.stl": index + 1, "": index + 1},
+                   "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, corner[0], corner[1], 0, 1]})
+        })
+        .collect();
+    if !own.is_null() {
+        objects[0]["settings"] = own.clone();
+    }
+    let req: SliceRequest = serde_json::from_value(json!({
+        "plate": {"bed": {"widthMm": BED, "depthMm": BED, "heightMm": BED}, "objects": objects},
+        "config": config,
+        "options": {"trustedGcode": true},
+    }))
+    .unwrap();
+    let m = Arc::new(Mesh::load(&box_stl([PART[0], PART[1], 50.0]), "box.stl").unwrap());
+    let run = api::run_request(&req, &move |_: &str| Ok(m.clone())).unwrap();
+    let moves = first_layer(&String::from_utf8_lossy(&run.gcode));
+    let of = |name: &str| -> Vec<[f64; 2]> {
+        moves
+            .iter()
+            .filter(|step| step.0.to_lowercase().contains(name))
+            .map(|step| step.1)
+            .collect()
+    };
+    let (skirt, tower) = (of("skirt"), of("tower"));
+    assert!(skirt.len() > 3 && !tower.is_empty(), "a skirt and a tower print");
+    // The skirt is one closed loop: its last point is where it began.
+    let mut near = f64::MAX;
+    for (k, &to) in skirt.iter().enumerate() {
+        let from = skirt[(k + skirt.len() - 1) % skirt.len()];
+        for &p in &tower {
+            near = near.min(from_segment(p, from, to));
+        }
+    }
+    near
+}
+
+#[test]
+fn the_skirt_keeps_its_distance_from_a_brim_sized_by_the_towers_height() {
+    // 50 mm tall, an automatic brim is 4 mm wide, so the skirt runs where it does round a brim set to 4 mm. An object
+    // with settings of its own shares the plate's one skirt.
+    for own in [Value::Null, json!({"wall_loops": 3})] {
+        let (set, auto) = (skirt_to_tower(4.0, &own), skirt_to_tower(-1.0, &own));
+        assert!(set > 1.0, "{set} mm from a 4 mm brim to the skirt, own {own}");
+        assert!(
+            (auto - set).abs() < 0.1,
+            "{auto} mm from an automatic brim to the skirt, {set} mm from a 4 mm one, own {own}"
+        );
+    }
+}

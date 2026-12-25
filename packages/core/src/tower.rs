@@ -940,10 +940,19 @@ impl Tower {
         self
     }
 
-    /// The box of the tower's first layer on the plate, its brim included, as four corners in mm: what the skirt goes
-    /// round (Orca's `first_layer_wipe_tower_corners`).
-    pub(crate) fn first_layer_corners(&self) -> [[f64; 2]; 4] {
-        let r = self.reach(self.brim.max(0.0));
+    /// The brim's width, mm; a negative setting sizes it by the tower's `height` (up to 8 mm at 100 mm).
+    fn brim_width(&self, height: f64) -> f64 {
+        if self.brim < 0.0 {
+            (height / 100.0).min(1.0) * 8.0
+        } else {
+            self.brim
+        }
+    }
+
+    /// The box of the first layer of a tower `height` mm tall on the plate, its brim included, as four corners in mm:
+    /// what the skirt goes round (Orca's `first_layer_wipe_tower_corners`).
+    pub(crate) fn first_layer_corners(&self, height: f64) -> [[f64; 2]; 4] {
+        let r = self.reach(self.brim_width(height));
         let (x, y) = (self.x, self.y);
         [
             [x + r[0], y + r[1]],
@@ -1439,11 +1448,7 @@ impl Tower {
     /// round the wall, as many as fit in `prime_tower_brim_width` on the first layer, then at most 3 mm of
     /// them, one fewer on each layer above (`above` layers over the first). `height` sizes a negative brim.
     pub(crate) fn chamfer(&self, above: u32, layer_h: f64, z: f64, height: f64) -> Vec<TowerPath> {
-        let width = if self.brim < 0.0 {
-            (height / 100.0).min(1.0) * 8.0
-        } else {
-            self.brim
-        };
+        let width = self.brim_width(height);
         let spacing = self.wall_w - layer_h * (1.0 - std::f64::consts::FRAC_PI_4);
         if width <= 0.0 || spacing <= 0.0 {
             return Vec::new();
@@ -1490,11 +1495,7 @@ impl Tower {
     /// fit in `prime_tower_brim_width` (`WipeTower2::finish_layer`). `height` is the tower's height,
     /// which sizes the brim when the width is negative (up to 8 mm at 100 mm).
     pub(crate) fn brim(&self, first_h: f64, height: f64) -> Vec<TowerPath> {
-        let width = if self.brim < 0.0 {
-            (height / 100.0).min(1.0) * 8.0
-        } else {
-            self.brim
-        };
+        let width = self.brim_width(height);
         let spacing = self.wall_w - first_h * (1.0 - std::f64::consts::FRAC_PI_4);
         if width <= 0.0 || spacing <= 0.0 {
             return Vec::new();
@@ -1529,11 +1530,7 @@ impl Tower {
     /// spacing apart, so the last bead reaches half a bead past them (`chamfer`). A rib wall runs on the box.
     /// So does the wall of a tower whose ramming runs ([`walls_on_box`]), and its brim's loops go round it.
     pub(crate) fn print_margin(&self, first_h: f64, height: f64) -> f64 {
-        let width = if self.brim < 0.0 {
-            (height / 100.0).min(1.0) * 8.0
-        } else {
-            self.brim
-        };
+        let width = self.brim_width(height);
         let spacing = self.wall_w - first_h * (1.0 - std::f64::consts::FRAC_PI_4);
         let loops = if width > 0.0 && spacing > 0.0 {
             ((width + spacing / 2.0) / spacing).floor().max(0.0)
