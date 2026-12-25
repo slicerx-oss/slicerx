@@ -18,6 +18,21 @@ function capped(n: PaintNode, limit: number): PaintNode {
   return { ...n, kids: n.kids.map((k) => capped(k, limit)) }
 }
 
+/** What the check makes of one text: null when it does not read, else whether it has codes past its tree, and for color paint past the limit what is left of it. */
+type Verdict = { extra: boolean; over: boolean; kept: string | null } | null
+
+function judge(text: string, color: boolean, limit: number): Verdict {
+  const tree = decodeTree(text)
+  if (!tree) return null
+  const over = color && Math.max(0, ...paintStates(text)) > limit
+  return { extra: paintTextLeftOver(text) > 0, over, kept: over ? encodeTree(capped(tree, limit)) : null }
+}
+
+function isEmpty(o: object): boolean {
+  for (const _ in o) return false
+  return true
+}
+
 /**
  * Takes out of `paint` what the project cannot show: texts that do not read, and color paint past `filaments` (the
  * filaments the open project has; 0 for up to 32). Returns the one note to show, or null when nothing was taken out or
@@ -28,26 +43,30 @@ export function checkOpenedPaint(paint: Iterable<Record<number, PartPaint>>, fil
   let over = false
   let unread = false
   let extra = 0
+  // hundreds of thousands of painted triangles repeat a few texts, so each is judged once
+  const judged = { color: new Map<string, Verdict>(), other: new Map<string, Verdict>() }
   for (const parts of paint) {
     for (const [part, layers] of Object.entries(parts)) {
       for (const [layer, texts] of Object.entries(layers) as [keyof PartPaint, Record<number, string>][]) {
-        for (const [tri, text] of Object.entries(texts)) {
-          const tree = decodeTree(text)
-          if (!tree) {
+        const known = layer === 'color' ? judged.color : judged.other
+        for (const tri in texts) {
+          const text = texts[tri]!
+          let v = known.get(text)
+          if (v === undefined) known.set(text, (v = judge(text, layer === 'color', limit)))
+          if (!v) {
             unread = true
-            delete texts[Number(tri)]
+            delete texts[tri]
             continue
           }
-          if (paintTextLeftOver(text) > 0) extra++
-          if (layer !== 'color' || Math.max(0, ...paintStates(text)) <= limit) continue
+          if (v.extra) extra++
+          if (!v.over) continue
           over = true
-          const kept = encodeTree(capped(tree, limit))
-          if (kept) texts[Number(tri)] = kept
-          else delete texts[Number(tri)]
+          if (v.kept) texts[tri] = v.kept
+          else delete texts[tri]
         }
-        if (!Object.keys(texts).length) delete layers[layer]
+        if (isEmpty(texts)) delete layers[layer]
       }
-      if (!Object.keys(layers).length) delete parts[Number(part)]
+      if (isEmpty(layers)) delete parts[Number(part)]
     }
   }
   const notes: string[] = []
@@ -59,9 +78,14 @@ export function checkOpenedPaint(paint: Iterable<Record<number, PartPaint>>, fil
 
 /** What a save says when color paint is on filament 17 or higher, which one slicer can't show; null otherwise. */
 export function savedPaintNote(objects: Iterable<{ paint?: Record<number, PartPaint> | undefined }>): string | null {
+  const seen = new Set<string>()
   for (const o of objects) {
     for (const layers of Object.values(o.paint ?? {})) {
-      for (const text of Object.values(layers.color ?? {})) if (paintStates(text).some((s) => s > 16)) return "OrcaSlicer can't show paint on filaments above 16."
+      for (const text of Object.values(layers.color ?? {})) {
+        if (seen.has(text)) continue
+        seen.add(text)
+        if (paintStates(text).some((s) => s > 16)) return "OrcaSlicer can't show paint on filaments above 16."
+      }
     }
   }
   return null

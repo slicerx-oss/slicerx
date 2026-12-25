@@ -8,7 +8,9 @@ import type { FileRef, Host } from '@slicerx/contracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveProject } from '../src/export/actions'
 import { readProject } from '../src/export/import3mf'
-import { checkOpenedPaint } from '../src/export/paint-check'
+import { decodeTree, encodeTree, paintTextLeftOver, type PaintNode } from '@slicerx/viewport'
+import { paintStates } from '../src/export/listing-colors'
+import { checkOpenedPaint, savedPaintNote, type PartPaint } from '../src/export/paint-check'
 import { projectFiles, writeProject } from '../src/export/threemf'
 import { boxMesh } from '../src/plate/mesh-ops'
 import { openModelBytes } from '../src/state/actions'
@@ -128,6 +130,60 @@ describe('opening paint the project cannot show', () => {
     const back = await opened(paint, 0)
     expect(back.paint).toEqual(paint)
     expect(back.note).toBe('3 painted triangles have codes past their paint, which are ignored.')
+  })
+})
+
+describe('the check of many painted triangles', () => {
+  /** What to take out, judged triangle by triangle: the notes it is for, with nothing kept from one to the next. */
+  function oneByOne(paint: Record<number, PartPaint>[], limit: number): { over: boolean; unread: boolean; extra: number } {
+    const cap = (n: PaintNode): PaintNode => ('state' in n ? (n.state > limit ? { state: 0 } : n) : { ...n, kids: n.kids.map(cap) })
+    const seen = { over: false, unread: false, extra: 0 }
+    for (const parts of paint) for (const [part, layers] of Object.entries(parts)) {
+      for (const layer of Object.keys(layers) as (keyof PartPaint)[]) {
+        const texts = layers[layer]!
+        for (const [tri, text] of Object.entries(texts)) {
+          const tree = decodeTree(text)
+          if (!tree) {
+            seen.unread = true
+            delete texts[Number(tri)]
+            continue
+          }
+          if (paintTextLeftOver(text) > 0) seen.extra++
+          if (layer !== 'color' || Math.max(0, ...paintStates(text)) <= limit) continue
+          seen.over = true
+          const kept = encodeTree(cap(tree))
+          if (kept) texts[Number(tri)] = kept
+          else delete texts[Number(tri)]
+        }
+        if (!Object.keys(texts).length) delete layers[layer]
+      }
+      if (!Object.keys(layers).length) delete parts[Number(part)]
+    }
+    return seen
+  }
+
+  it('takes out and notes the same as judging each triangle, for any limit and on every layer', () => {
+    const texts = ['4', '8', '0C', '1C', '2C', 'EC', 'EFC', '01FC9', '2C41', '0FC0C10DFC6', '0FFC', 'FFC', 'FC', '48', '8048C4C3', '4444443', '0fc', 'zz', '', '1', '041', ' 4 ']
+    let seed = 9
+    const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+    const seen = new Set<string>()
+    for (const limit of [1, 4, 16, 32]) for (let round = 0; round < 60; round++) {
+      // a few texts each, so some layers and parts go empty
+      const some = Array.from({ length: 1 + rnd(5) }, () => texts[rnd(texts.length)]!)
+      const paint = Array.from({ length: 1 + rnd(3) }, () =>
+        Object.fromEntries(Array.from({ length: 1 + rnd(3) }, (_, part) => [part, Object.fromEntries((['color', 'seam', 'support', 'fuzzy'] as const).filter(() => rnd(3) > 0).map((l) => [l, Object.fromEntries(Array.from({ length: 1 + rnd(30) }, () => [rnd(1000), some[rnd(some.length)]!]))]))])),
+      ) as Record<number, PartPaint>[]
+      const want = structuredClone(paint)
+      const { over, unread, extra } = oneByOne(want, limit)
+      const note = checkOpenedPaint(paint, limit)
+      expect(paint).toEqual(want)
+      expect([/on filaments? .* opens? unpainted/.test(note ?? ''), /could not be read/.test(note ?? ''), Number(/(\d+) painted/.exec(note ?? '')?.[1] ?? 0)]).toEqual([over, unread, extra])
+      for (const [k, on] of Object.entries({ over, unread, extra: extra > 1 })) if (on) seen.add(k)
+      // what a save says of the same paint
+      const above = want.some((parts) => Object.values(parts).some((l) => Object.values(l.color ?? {}).some((t) => paintStates(t).some((s) => s > 16))))
+      expect(savedPaintNote(want.map((p) => ({ paint: p }))) !== null).toBe(above)
+    }
+    expect([...seen].sort()).toEqual(['extra', 'over', 'unread'])
   })
 })
 
