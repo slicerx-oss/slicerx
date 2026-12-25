@@ -220,6 +220,18 @@ for (const reader of ['typescript', 'engine'] as const) {
       return o
     }
 
+    it('gives the ears to every instance of the object the file numbers', async () => {
+      const files = (ears: string) =>
+        turnedProjectFiles(ears).map((f) =>
+          f.name === '3D/3dmodel.model'
+            ? { ...f, data: f.data.replace('</resources>', '<object id="20" type="model"><components><component p:path="/3D/Objects/object_1.model" objectid="1"/></components></object></resources>').replace(/<build>.*<\/build>/, '<build><item objectid="10"/><item objectid="10" transform="1 0 0 0 1 0 0 0 1 50 0 0"/><item objectid="20" transform="1 0 0 0 1 0 0 0 1 100 0 0"/></build>') }
+            : f,
+        )
+      const withEars = async (n: number) => (await open(zip(files(`brim_points_format_version=0\nobject_id=${n}|1 2 0 5\n`)))).plates[0]!.objects.map((o) => o.brimPoints?.length ?? 0)
+      expect(await withEars(1)).toEqual([1, 1, 0])
+      expect(await withEars(2)).toEqual([0, 0, 1])
+    })
+
     it('puts every part and ear where item x component puts it, and keeps them through a save', async () => {
       const first = await open(zip(turnedProjectFiles('brim_points_format_version=1\nobject_id=1|-13 -7 -10 4 -1 17 -7 -10 3 -1 2 -7 -8 2.5 -1\n')))
       const o = check(first)

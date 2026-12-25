@@ -1174,9 +1174,14 @@ pub fn metadata(bytes: &[u8], name: &str) -> Result<ProjectMetadata> {
                 .ok()
                 .and_then(|b| parse_model(&b).ok())
                 .unwrap_or_default();
+            let numbers = object_numbers(main.build.iter().map(|i| i.object));
             ears.into_iter()
                 .map(|(object, pts)| {
-                    let item = usize::try_from(object - 1).ok().and_then(|i| main.build.get(i));
+                    // the object's first instance
+                    let item = main
+                        .build
+                        .iter()
+                        .find(|i| numbers.get(&i.object) == Some(&object));
                     #[allow(
                         clippy::cast_possible_truncation,
                         reason = "ears are placed in single precision"
@@ -3422,6 +3427,34 @@ mod tests {
                 let ears: Vec<usize> = items.iter().map(|m| m.brim_points.len()).collect();
                 assert_eq!(ears, want, "{line}");
             }
+        }
+    }
+
+    /// The file numbers the ears by object, as it does the height ranges, so an object's ears go to each of its
+    /// instances and a second instance does not take the next object's.
+    #[test]
+    fn painted_ears_go_to_every_instance_of_their_object() {
+        let model = format!(
+            r#"<model unit="millimeter"><resources>{CUBE_OBJECT}<object id="3" type="model"><components><component objectid="2"/></components></object></resources><build><item objectid="2"/><item objectid="2" transform="1 0 0 0 1 0 0 0 1 30 0 0"/><item objectid="3" transform="1 0 0 0 1 0 0 0 1 60 0 0"/></build></model>"#
+        );
+        let ear = vec![[1.0, 2.0, 0.0, 5.0]];
+        for (number, want) in [(1, [true, true, false]), (2, [false, false, true])] {
+            let ears = format!("brim_points_format_version=0\nobject_id={number}|1 2 0 5\n");
+            let bytes = zip(&[
+                ("3D/3dmodel.model", model.as_bytes(), true),
+                ("Metadata/brim_ear_points.txt", ears.as_bytes(), false),
+            ]);
+            for plates in [
+                load_plate_objects(&bytes, "p.3mf").unwrap(),
+                load_plate_objects_legacy(&bytes, "p.3mf").unwrap(),
+            ] {
+                let got: Vec<bool> = plates[0].1.iter().map(|o| o.brim_points == ear).collect();
+                assert_eq!(got, want, "ears of object {number}");
+            }
+            // The metadata gives them where the object's first instance stands.
+            let x = if number == 1 { 1.0 } else { 61.0 };
+            let meta = metadata(&bytes, "p.3mf").unwrap();
+            assert_eq!(meta.brim_ear_points[0].points, [[x, 2.0, 0.0, 5.0]]);
         }
     }
 
