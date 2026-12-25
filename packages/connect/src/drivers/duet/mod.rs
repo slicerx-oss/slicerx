@@ -207,15 +207,17 @@ pub(crate) fn parse_motion(m: &Value) -> crate::Motion {
 
 pub(crate) fn parse_status(id: &str, m: &Value) -> PrinterStatus {
     let raw = str_at(m, &["state", "status"]).unwrap_or("idle");
+    let file = str_at(m, &["job", "file", "fileName"]).filter(|s| !s.is_empty());
     let state = match raw {
         "processing" | "simulating" | "resuming" => PrinterState::Printing,
         "pausing" | "paused" => PrinterState::Paused,
         "halted" => PrinterState::Error,
         "off" | "disconnected" => PrinterState::Offline,
         "starting" | "updating" => PrinterState::Preparing,
+        // A tool change hides `processing` while it runs; an open job file says the print goes on.
+        "changingTool" if file.is_some() => PrinterState::Printing,
         _ => PrinterState::Idle,
     };
-    let file = str_at(m, &["job", "file", "fileName"]).filter(|s| !s.is_empty());
     let last = str_at(m, &["job", "lastFileName"]).filter(|s| !s.is_empty());
     let size = f64_at(m, &["job", "file", "size"]);
     let pos = f64_at(m, &["job", "filePosition"]);
@@ -477,6 +479,17 @@ mod tests {
         ] {
             assert!(second_command(bad).is_some(), "{bad}");
         }
+    }
+
+    // RepRapFirmware reports `changingTool` for the whole tool change, inside a job too.
+    #[test]
+    fn a_tool_change_inside_a_job_is_still_printing() {
+        let job = json!({"state": {"status": "changingTool"},
+            "job": {"file": {"fileName": "0:/gcodes/a.gcode", "size": 1000}, "filePosition": 400}});
+        let st = parse_status("d", &job);
+        assert_eq!((st.state, st.progress), (PrinterState::Printing, Some(0.4)));
+        let by_hand = json!({"state": {"status": "changingTool"}, "job": {"file": {"fileName": null}}});
+        assert_eq!(parse_status("d", &by_hand).state, PrinterState::Idle);
     }
 
     #[test]
