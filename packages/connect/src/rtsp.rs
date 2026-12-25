@@ -1048,27 +1048,39 @@ fn nal_units(data: &[u8]) -> Vec<&[u8]> {
 }
 
 /// The next interleaved `$` packet. Text that a server sends in between (keepalive replies) is skipped.
+/// `partial` holds what was read of the text or packet at hand: [`play`] drops an unfinished read when its
+/// keepalive is due, and the next one goes on from there.
 async fn read_interleaved<R: AsyncRead + Unpin>(
     r: &mut R,
-    scratch: &mut Vec<u8>,
+    partial: &mut Vec<u8>,
 ) -> std::io::Result<(u8, Vec<u8>)> {
-    let mut b = [0_u8; 1];
     loop {
-        r.read_exact(&mut b).await?;
-        if b[0] == b'$' {
-            break;
+        let need = match partial.as_slice() {
+            [b'$', channel, hi, lo, data @ ..] => {
+                let len = usize::from(u16::from_be_bytes([*hi, *lo]));
+                if data.len() == len {
+                    let packet = (*channel, data.to_vec());
+                    partial.clear();
+                    return Ok(packet);
+                }
+                len - data.len()
+            }
+            [b'$', head @ ..] => 3 - head.len(),
+            _ => 1,
+        };
+        // `read_buf` is cancel safe: dropped before it is done, it has read nothing.
+        if (&mut *r).take(need as u64).read_buf(partial).await? == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
-        scratch.push(b[0]);
-        if scratch.ends_with(b"\r\n\r\n") || scratch.len() > MAX_HEADERS {
-            scratch.clear();
+        if partial.first() != Some(&b'$') {
+            if partial.last() == Some(&b'$') {
+                partial.clear();
+                partial.push(b'$');
+            } else if partial.ends_with(b"\r\n\r\n") || partial.len() > MAX_HEADERS {
+                partial.clear();
+            }
         }
     }
-    let mut h = [0_u8; 3];
-    r.read_exact(&mut h).await?;
-    let len = usize::from(u16::from_be_bytes([h[1], h[2]]));
-    let mut data = vec![0_u8; len];
-    r.read_exact(&mut data).await?;
-    Ok((h[0], data))
 }
 
 #[cfg(test)]
@@ -1127,6 +1139,34 @@ mod tests {
         let how = teardown(rd, wr, b"TEARDOWN x RTSP/1.0\r\nCSeq: 3\r\n\r\n", b"CSeq: 3\r\n").await;
         assert_eq!(how, "sent; the camera closed the connection");
         assert!(cam.await.unwrap() > 0);
+    }
+
+    // `play` drops a read that is not finished when its keepalive is due: the next read goes on in the same packet.
+    #[tokio::test]
+    async fn a_read_cut_short_by_the_keepalive_goes_on_in_the_same_packet() {
+        let stream =
+            b"RTSP/1.0 200 OK\r\nCSeq: 9\r\n\r\n$\x00\x00\x06\x01$\x00\x02\x09\x08$\x01\x00\x02\x05\x06";
+        for cut in 1..stream.len() {
+            let (ours, mut camera) = tokio::io::duplex(1024);
+            let (rd, _wr) = tokio::io::split(Box::new(ours) as Box<dyn Io>);
+            let (mut rd, mut buf, mut got) = (Some(rd), Vec::new(), Vec::new());
+            camera.write_all(&stream[..cut]).await.unwrap();
+            while let Ok(p) =
+                tokio::time::timeout(Duration::from_millis(5), read_open(&mut rd, &mut buf)).await
+            {
+                got.push(p.unwrap());
+            }
+            camera.write_all(&stream[cut..]).await.unwrap();
+            drop(camera);
+            while let Ok(p) = read_open(&mut rd, &mut buf).await {
+                got.push(p);
+            }
+            assert_eq!(
+                got,
+                [(0, vec![1, b'$', 0, 2, 9, 8]), (1, vec![5, 6])],
+                "cut after {cut} bytes"
+            );
+        }
     }
 
     /// A scripted camera on a plain TCP port: OPTIONS 200, DESCRIBE 401 with a live555 challenge,
