@@ -48,7 +48,8 @@ export async function startDuet(m: MockMachine, opts: { password?: string } = {}
     if (p === '/rr_gcode') {
       const g = req.query.get('gcode') ?? ''
       const start = /^M32 "(?:0:\/gcodes\/)?([^"]+)"$/.exec(g)
-      if (start) m.start(start[1] ?? '')
+      // In a quoted string the firmware reads '' as one apostrophe, and an apostrophe before a letter as that letter in lower case.
+      if (start) m.start((start[1] ?? '').replace(/'('|[A-Za-z])/g, (_, c: string) => c.toLowerCase()))
       else if (g === 'M25') m.pause()
       else if (g === 'M24') m.resume()
       else if (g === 'M0') m.cancel()

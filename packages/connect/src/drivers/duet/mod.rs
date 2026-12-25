@@ -384,7 +384,9 @@ impl PrinterSession for DuetSession {
         let path = gcodes_path(&file.path).ok_or_else(|| {
             Error::protocol(self.inner.id(), "the file is not in the printer's G-code folder")
         })?;
-        // M32 selects the file and starts it.
+        // M32 selects the file and starts it. In a quoted string an apostrophe is written twice; a
+        // single one lowercases the next letter.
+        let path = path.replace('\'', "''");
         self.inner.gcode(&format!("M32 \"{path}\"")).await
     }
 

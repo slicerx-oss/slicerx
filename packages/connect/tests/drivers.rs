@@ -487,6 +487,36 @@ async fn duet_contract() {
     .await;
 }
 
+// An apostrophe in a file name is doubled in the start command, as RepRapFirmware's quoted strings want
+// it; alone, it lowercases the next letter and the board looks for another file.
+#[tokio::test]
+async fn duet_starts_a_file_with_an_apostrophe_in_its_name() {
+    let gate = Arc::new(MemoryGate::new());
+    let mocks = Mocks::start("duet", &[]).await;
+    let cfg = config("bay-x", "duet", mocks.port("duet"));
+    let s = DuetConnector::new(gate.clone())
+        .connect(&cfg, &secrets(&[]))
+        .await
+        .unwrap();
+    let f = job_file("Maker's cube.gcode", JobKind::Gcode);
+    let t = gate.mint(
+        sx_connect::Action::Upload,
+        "bay-x",
+        &sx_connect::params::upload("bay-x", &f.name, &f.sha256),
+    );
+    let rf = s.upload(f, &t).await.unwrap();
+    let opts = StartOptions::default();
+    let t = gate.mint(
+        sx_connect::Action::Start,
+        "bay-x",
+        &sx_connect::params::start("bay-x", &rf, &opts),
+    );
+    s.start(&rf, opts, &t).await.unwrap();
+    let st = s.status().await.unwrap();
+    assert_eq!(st.state, PrinterState::Printing);
+    assert_eq!(st.job_name.as_deref(), Some("0:/gcodes/Maker's cube.gcode"));
+}
+
 // A board writes a large file to its storage slowly, so an upload may take longer than the 10 seconds
 // every other request gets.
 #[tokio::test]
