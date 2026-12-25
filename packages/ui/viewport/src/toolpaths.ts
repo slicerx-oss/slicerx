@@ -628,6 +628,8 @@ export class Toolpaths {
   private userToolColors: readonly string[] | null = null
   private toolFinishes: readonly ToolpathFinish[] = []
   private extras: PreviewExtras | null = null
+  /** The preview has extras of its own that nothing has shown yet (ensureExtras). */
+  private extrasPending = false
   private readonly markers: Record<MarkerKind, Points | null> = { retractions: null, seams: null, lifts: null, wipes: null, toolChanges: null, pauses: null }
   private readonly markerShown: Record<MarkerKind, boolean> = { retractions: false, seams: false, lifts: false, wipes: false, toolChanges: false, pauses: false }
   private markerColors: Record<MarkerKind, string> = markerColorsOf(SCENE)
@@ -775,6 +777,7 @@ export class Toolpaths {
     this.clearChunks()
     this.buf = buffers
     this.extras = null
+    this.extrasPending = false
     this.gcodeMarkers = {}
     this.uniforms.uHasExtras.value = 0
     this.buildMarkers()
@@ -815,8 +818,21 @@ export class Toolpaths {
     this.moveCut = null
     this.apply()
     if (this.travelsOn) this.buildTravels()
-    const native = extrasFromBuffers(buffers)
-    if (native) this.setExtras(native)
+    // The ghost shows no fan, temperature or markers.
+    this.extrasPending = !this.ghost && buffers.extrasOffset >= 0
+    this.showExtras()
+  }
+
+  /** Reads the preview's own extras the first time something shows them: it is a pass over every segment. */
+  private ensureExtras(): void {
+    if (!this.extrasPending || !this.buf) return
+    this.setExtras(extrasFromBuffers(this.buf))
+  }
+
+  /** The extras, when the color mode or a marker that is on draws from them. */
+  private showExtras(): void {
+    const { retractions, seams, lifts } = this.markerShown
+    if (this.colorMode === 'fan' || this.colorMode === 'temperature' || retractions || seams || lifts) this.ensureExtras()
   }
 
   private bind(c: Chunk, from: number, to: number): void {
@@ -893,6 +909,7 @@ export class Toolpaths {
 
   ranges(): PreviewRanges {
     this.ensureRanges()
+    this.ensureExtras()
     const u = this.uniforms
     return {
       speed: [...u.uSpeedRange.value],
@@ -906,18 +923,21 @@ export class Toolpaths {
 
   /** True when per-segment fan or temperature data is loaded, so those color schemes have something to show. */
   hasMarkers(): Record<MarkerKind, boolean> {
+    this.ensureExtras()
     const m = this.markers
     return { retractions: !!m.retractions, seams: !!m.seams, lifts: !!m.lifts, wipes: !!m.wipes, toolChanges: !!m.toolChanges, pauses: !!m.pauses }
   }
 
   hasExtras(): { fan: boolean; temperature: boolean } {
-    return { fan: !!this.extras?.fanPct, temperature: !!this.extras?.nozzleC }
+    // a preview's own extras always have both
+    return { fan: this.extrasPending || !!this.extras?.fanPct, temperature: this.extrasPending || !!this.extras?.nozzleC }
   }
 
   setColorMode(mode: ColorMode): void {
     this.colorMode = mode
     if (mode !== 'feature' && mode !== 'tool' && mode !== 'layerTime') this.ensureRanges()
     this.uniforms.uColorMode.value = COLOR_MODE[mode]
+    this.showExtras()
   }
 
   /** Bit per feature id; a cleared bit hides that feature type. */
@@ -930,6 +950,7 @@ export class Toolpaths {
    * Passing null clears them.
    */
   setExtras(extras: PreviewExtras | null): void {
+    this.extrasPending = false
     // The per-segment fan and temperature go to the GPU below; only the markers and which kinds there are stay.
     if (extras) {
       const { fanPct, nozzleC, ...rest } = extras
@@ -1033,6 +1054,7 @@ export class Toolpaths {
       const on = opts[kind]
       if (on !== undefined) this.markerShown[kind] = on
     }
+    this.showExtras()
     this.applyMarkers()
   }
 
