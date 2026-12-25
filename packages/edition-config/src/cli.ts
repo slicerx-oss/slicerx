@@ -55,7 +55,9 @@ try {
       if (target === 'desktop' && out && config.brand.logo.appIcon) {
         if (!icon) throw new Error('brand.logo.appIcon must be a file next to the config for the desktop build')
         const dir = join(dirname(out), '..', DESKTOP_ICON_DIR)
-        const r = spawnSync('tauri', ['icon', icon, '--output', dir], { stdio: 'inherit', shell: process.platform === 'win32' })
+        // Windows starts tauri.cmd through the shell, which splits a path at its spaces unless it is quoted
+        const win = process.platform === 'win32'
+        const r = spawnSync('tauri', ['icon', icon, '--output', dir].map((a) => (win && /[\s&^]/.test(a) ? `"${a}"` : a)), { stdio: 'inherit', shell: win })
         if (r.status !== 0) throw new Error(`tauri icon failed for ${icon}`)
       }
       break

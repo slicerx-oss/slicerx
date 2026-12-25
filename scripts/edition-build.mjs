@@ -12,6 +12,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { shellArgs } from './shell-args.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const args = process.argv.slice(2).filter((a) => a !== '--')
@@ -52,7 +53,7 @@ const env = { ...process.env, SLICERX_CONFIG: config }
 for (const [what, cmd, argv] of steps) {
   console.log(`edition-build: ${what}: ${cmd} ${argv.join(' ')}`)
   if (flag('--dry-run')) continue
-  const r = spawnSync(cmd, argv, { cwd: root, env, stdio: 'inherit', shell: process.platform === 'win32' })
+  const r = spawnSync(cmd, shellArgs(argv), { cwd: root, env, stdio: 'inherit', shell: process.platform === 'win32' })
   if (r.status !== 0) {
     console.error(`edition-build: failed to ${what}`)
     process.exit(r.status ?? 1)

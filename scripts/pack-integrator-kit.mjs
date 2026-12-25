@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { exportAssets, readEdition } from './export-kit-assets.mjs'
 import { changeFiles } from './fold-changes.mjs'
+import { shellArgs } from './shell-args.mjs'
 
 const REPO = 'slicerx-oss/slicerx'
 /** The platforms an engine release builds, by the suffix of its archive names. */
@@ -411,7 +412,7 @@ function packPackages(dest) {
   const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
   for (const p of packages) {
     // pack runs each package's prepack, which builds it.
-    execFileSync(pnpm, ['--filter', p, 'pack', '--pack-destination', dest], { stdio: ['ignore', 'ignore', 'inherit'], shell: process.platform === 'win32' })
+    execFileSync(pnpm, shellArgs(['--filter', p, 'pack', '--pack-destination', dest]), { stdio: ['ignore', 'ignore', 'inherit'], shell: process.platform === 'win32' })
   }
   const standalone = writeStandalone(dest)
   const manifest = writePackageManifest(dest, metadata, [standalone])
