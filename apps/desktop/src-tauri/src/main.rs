@@ -95,14 +95,8 @@ fn main() {
     let builder = builder
         // First, so a second launch (a double-clicked file, an "Open in" link) reaches this one instead of opening another app.
         // Links go to the deep link plugin through the feature; files arrive as arguments.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            opened::handle(
-                app,
-                argv.into_iter()
-                    .skip(1)
-                    .filter(|a| !a.contains("://") || a.starts_with("file://"))
-                    .collect(),
-            );
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            opened::handle(app, opened::launch_items(argv, &cwd));
             if let Some(w) = tauri::Manager::get_webview_window(app, "main") {
                 let _ = w.unminimize();
                 let _ = w.set_focus();

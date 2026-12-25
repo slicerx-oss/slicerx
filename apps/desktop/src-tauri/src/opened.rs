@@ -192,6 +192,23 @@ pub fn links_only<I: IntoIterator<Item = String>>(urls: I) -> Vec<String> {
         .collect()
 }
 
+/// The files among a second launch's arguments, for `handle`. A name relative to the folder that launch was started
+/// in (`cwd`) gets its full path: the running app works in another folder. Links go to the deep link plugin.
+pub fn launch_items(argv: Vec<String>, cwd: &str) -> Vec<String> {
+    argv.into_iter()
+        .skip(1)
+        .filter_map(|a| {
+            if a.starts_with("file://") {
+                Some(a)
+            } else if a.contains("://") {
+                None
+            } else {
+                Some(Path::new(cwd).join(a).to_string_lossy().into_owned())
+            }
+        })
+        .collect()
+}
+
 /// The "Open in" link whose dialog or download is under way. Links are taken one at a time, so a page cannot stack up
 /// dialogs: the same link again while it is in hand is dropped (a cold start can also deliver it twice), and another
 /// link is refused with a message until the first is answered and done.
@@ -807,6 +824,34 @@ mod tests {
             vec![
                 "slicerx://open?url=https://example.com/a.stl".to_owned(),
                 "slicerx://vault/x-mark".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_second_launch_names_files_from_its_own_folder() {
+        let cwd = std::env::temp_dir().join("models");
+        let full = |n: &str| cwd.join(n).to_string_lossy().into_owned();
+        let absolute = std::env::temp_dir()
+            .join("other.stl")
+            .to_string_lossy()
+            .into_owned();
+        let argv = [
+            "slicerx",
+            "cube.stl",
+            &absolute,
+            "file:///home/maker/a%20b.stl",
+            "slicerx://vault/x-mark",
+        ];
+        assert_eq!(
+            launch_items(
+                argv.iter().map(|a| (*a).to_owned()).collect(),
+                &cwd.to_string_lossy()
+            ),
+            vec![
+                full("cube.stl"),
+                absolute.clone(),
+                "file:///home/maker/a%20b.stl".to_owned()
             ]
         );
     }
