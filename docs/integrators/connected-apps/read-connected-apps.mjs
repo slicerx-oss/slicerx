@@ -10,6 +10,9 @@
 // Add the apps in SlicerX first (Settings, Connected apps). The script needs no key of its own: slicerx-mcp
 // reads the bridge's agent code from its state folder, and the apps' keys stay in the keychain behind sx-link.
 
+import { existsSync, realpathSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+
 /** What one MCP tool call gave back: its structured data, or the error text. */
 function out(r) {
   if (r.isError) return { error: r.content?.[0]?.text ?? 'error' }
@@ -65,7 +68,8 @@ async function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const script = process.argv[1]
+if (script && existsSync(script) && import.meta.url === pathToFileURL(realpathSync(script)).href) {
   main().catch((e) => {
     console.error(e instanceof Error ? e.message : e)
     process.exit(1)
