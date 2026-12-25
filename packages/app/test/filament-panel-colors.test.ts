@@ -19,7 +19,7 @@ function entry(id: string, slots: number[], colors: string[]): PlateEntry {
 const FILE = ['#000000', '#0078bf', '#de4343', '#ffffff']
 
 beforeEach(() => {
-  set({ plate: [], plates: [{ id: 'plate-1', name: 'Plate 1', objects: [], settings: {} }], activePlate: 'plate-1', printerSlots: [], slotSetup: {}, slotMatch: {}, fileSlotColors: [] })
+  set({ plate: [], plates: [{ id: 'plate-1', name: 'Plate 1', objects: [], settings: {} }], activePlate: 'plate-1', printerSlots: [], slotSetup: {}, slotMatch: {}, fileSlotColors: [], historyEdit: null })
 })
 
 describe('the Filament panel swatches', () => {
@@ -38,5 +38,17 @@ describe('the Filament panel swatches', () => {
     // The keychain's filament_colour: white, black, grey, orange.
     act(() => set({ fileSlotColors: ['#FFFFFF', '#000000', '#8E9089', '#FF6A13'] }))
     expect(result.current.map((r) => r.color)).toEqual(['#ffffff', '#000000', '#8e9089', '#ff6a13'])
+  })
+
+  it('list the plate as it shows while a history step is open, and again once it is closed', () => {
+    const original = entry('b', [1, 4], ['#111111', '#222222'])
+    set({ plate: [entry('a', [1], ['#000000']), original] })
+    const { result } = renderHook(() => useResolvedSlots())
+    expect(result.current).toHaveLength(4)
+    // the step shows the object before it had its second part
+    act(() => set({ plate: [get().plate[0]!, entry('b', [1], ['#111111'])], historyEdit: { objectId: 'b', index: 0, original } }))
+    expect(result.current).toHaveLength(1)
+    act(() => set({ plate: [get().plate[0]!, original], historyEdit: null }))
+    expect(result.current).toHaveLength(4)
   })
 })
