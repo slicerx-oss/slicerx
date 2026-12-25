@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The SlicerX contributors
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -136,6 +136,25 @@ test('the packaging CLI includes assets without building packages', () => {
     // the kit ships transparent loops unless --backdrop is given
     assert.equal(manifest.loopBackdrop, 'transparent')
     assert.match(readFileSync(join(out, 'assets/loops/dark/push.svg'), 'utf8'), /background:var\(--sx-loop-backdrop,transparent\)/)
+  } finally { rmSync(out, { recursive: true, force: true }) }
+})
+
+test('the assets zip of a folder that held an older kit is the zip of an empty one', () => {
+  const out = mkdtempSync(join(tmpdir(), 'sx-kit-assets-again-'))
+  try {
+    const { version } = JSON.parse(readFileSync('packages/mcp/package.json', 'utf8'))
+    const zip = (dest) => {
+      execFileSync(process.execPath, ['scripts/pack-integrator-kit.mjs', dest, '--assets-only', '--zip-assets'])
+      return readFileSync(join(dest, `slicerx-kit-assets-${version}.zip`))
+    }
+    const used = join(out, 'used')
+    for (const file of ['icons/dark/old-icon-24.svg', 'loops/old/old-loop.svg']) {
+      mkdirSync(join(used, 'assets', file, '..'), { recursive: true })
+      writeFileSync(join(used, 'assets', file), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+    }
+    const again = zip(used)
+    assert.ok(!again.includes('old-icon-24.svg'), 'the zip holds an icon the kit no longer has')
+    assert.ok(again.equals(zip(join(out, 'empty'))))
   } finally { rmSync(out, { recursive: true, force: true }) }
 })
 

@@ -210,13 +210,14 @@ function dosTime(seconds) {
 }
 
 /**
- * Zips the contents of `dir` into `out` under one folder `top/`, with Node's own deflate (no zip tool on PATH needed;
- * Windows has none). The bytes depend only on the files and `seconds`: entries are sorted, every entry gets the same
- * time, and the modes are fixed (folders 755, files 644). Returns the number of entries, folders included.
+ * Zips the contents of `dir`, or only its `paths` (as walk lists them), into `out` under one folder `top/`, with Node's
+ * own deflate (no zip tool on PATH needed; Windows has none). The bytes depend only on the files and `seconds`: entries
+ * are sorted, every entry gets the same time, and the modes are fixed (folders 755, files 644). Returns the number of
+ * entries, folders included.
  */
-export function zipFolder(dir, out, top, seconds) {
+export function zipFolder(dir, out, top, seconds, paths = walk(dir)) {
   const { time, date } = dosTime(seconds)
-  const names = [`${top}/`, ...walk(dir).map((p) => `${top}/${p}`)]
+  const names = [`${top}/`, ...paths.map((p) => `${top}/${p}`)]
   if (names.length > 0xffff) throw new Error(`${out}: ${names.length} entries is more than a zip without zip64 holds`)
   const locals = [], central = []
   let offset = 0
@@ -272,11 +273,18 @@ export function sourceDate(env = process.env) {
   }
 }
 
-/** Writes `slicerx-kit-assets-<version>.zip` in `dest` from `<dest>/assets` and lists it in SHA256SUMS.txt. */
+/**
+ * Writes `slicerx-kit-assets-<version>.zip` in `dest` from `<dest>/assets` and lists it in SHA256SUMS.txt. An export
+ * into an existing folder leaves the files of the kit before it there, so the zip takes only what the manifest lists.
+ */
 export function zipAssets(dest, version, seconds = sourceDate()) {
   const top = `slicerx-kit-assets-${version}`
   const file = `${top}.zip`
-  const entries = zipFolder(join(dest, 'assets'), join(dest, file), top, seconds)
+  const dir = join(dest, 'assets')
+  const { tokens, example, assets } = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+  const files = [...new Set(['manifest.json', 'example.css', tokens, example, ...assets.map((a) => a.file)])]
+  const paths = walk(dir).filter((p) => (p.endsWith('/') ? files.some((f) => f.startsWith(p)) : files.includes(p)))
+  const entries = zipFolder(dir, join(dest, file), top, seconds, paths)
   addToSums(dest, [file])
   return { file, entries }
 }
