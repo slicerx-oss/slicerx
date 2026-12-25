@@ -7,11 +7,18 @@ import { listen, type Handler } from './http-util.ts'
 
 const STATES: Record<string, string> = { idle: 'idle', printing: 'processing', paused: 'paused', finished: 'idle', error: 'halted', preparing: 'starting', offline: 'off' }
 
-export async function startDuet(m: MockMachine, opts: { password?: string } = {}) {
+/** `signedIn`: whether the board knows the client. With a password, every request but rr_connect gets 401 until then. */
+export interface DuetExtra { signedIn: boolean }
+
+export async function startDuet(m: MockMachine, opts: { password?: string } = {}, extra: DuetExtra = { signedIn: false }) {
   const password = opts.password ?? 'reprap'
   const handler: Handler = async (req) => {
     const p = req.path
-    if (p === '/rr_connect') return { json: { err: req.query.get('password') === password ? 0 : 1, sessionTimeout: 8000, boardType: 'mock' } }
+    if (p === '/rr_connect') {
+      extra.signedIn = req.query.get('password') === password
+      return { json: { err: extra.signedIn ? 0 : 1, sessionTimeout: 8000, boardType: 'mock' } }
+    }
+    if (opts.password && !extra.signedIn) throw new MockError(401, 'not authorized')
     if (p === '/rr_model') {
       const heaters: { current: number; active: number; state: string }[] = []
       const tools = m.fx.nozzles.map((n, i) => { heaters.push({ current: n.current, active: n.target, state: 'active' }); return { number: i, heaters: [heaters.length - 1] } })

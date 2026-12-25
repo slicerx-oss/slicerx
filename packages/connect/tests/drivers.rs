@@ -1408,6 +1408,40 @@ async fn http_drivers_reject_bad_credentials() {
     }
 }
 
+// A Duet board with a password forgets a client after a reset or a few quiet seconds and answers 401
+// from then on. The session signs in again, for a status, an upload and a command alike.
+#[tokio::test]
+async fn duet_signs_in_again_when_the_board_forgot_the_session() {
+    let gate = Arc::new(MemoryGate::new());
+    let mocks = Mocks::start("duet", &["--auth"]).await;
+    let mut cfg = config("bay-x", "duet", mocks.port("duet"));
+    cfg.credential_ref = Some("k".to_owned());
+    let s = DuetConnector::new(gate.clone())
+        .connect(&cfg, &secrets(&[("k", mocks.str("duetPassword"))]))
+        .await
+        .unwrap();
+    let forget = || mocks.control("/duet", serde_json::json!({ "signedIn": false }));
+    forget().await;
+    assert_eq!(s.status().await.unwrap().state, PrinterState::Idle);
+    forget().await;
+    let f = job_file("cube.gcode", JobKind::Gcode);
+    let t = gate.mint(
+        sx_connect::Action::Upload,
+        "bay-x",
+        &sx_connect::params::upload("bay-x", &f.name, &f.sha256),
+    );
+    let rf = s.upload(f, &t).await.unwrap();
+    forget().await;
+    let opts = StartOptions::default();
+    let t = gate.mint(
+        sx_connect::Action::Start,
+        "bay-x",
+        &sx_connect::params::start("bay-x", &rf, &opts),
+    );
+    s.start(&rf, opts, &t).await.unwrap();
+    wait_state(s.as_ref(), PrinterState::Printing).await;
+}
+
 #[tokio::test]
 async fn an_unreachable_printer_is_reported_not_panicked() {
     let gate = Arc::new(MemoryGate::new());

@@ -11,7 +11,7 @@ import { startAnycubic, type AnycubicExtra } from './anycubic.ts'
 import { startBambu, MOCK_ACCESS_CODE, MOCK_SERIAL, type BambuExtra } from './bambu.ts'
 import { MOCK_CLOUD_TOKEN, startCloud } from './cloud.ts'
 import { startCreality, type CrealityControl } from './creality.ts'
-import { startDuet } from './duet.ts'
+import { startDuet, type DuetExtra } from './duet.ts'
 import { startElegoo, type ElegooExtra } from './elegoo.ts'
 import { listen } from './http-util.ts'
 import { MockMachine, type CameraFrame, type Fault } from './machine.ts'
@@ -95,7 +95,8 @@ export async function startMocks(opts: StartOptions = {}): Promise<RunningMocks>
   const prusaExtra = { storage: 'usb' as PrusaStorage }
   if (only.includes('prusalink')) add('prusalink', await startPrusaLink(machine('prusalink'), { ...(opts.digest ? { digest: MOCK_DIGEST } : apiKey ? { apiKey } : {}), extra: prusaExtra }))
   if (only.includes('octoprint')) add('octoprint', await startOctoPrint(machine('octoprint'), apiKey ? { apiKey } : {}))
-  if (only.includes('duet')) add('duet', await startDuet(machine('duet'), opts.auth ? { password: MOCK_DUET_PASSWORD } : {}))
+  const duetExtra: DuetExtra = { signedIn: false }
+  if (only.includes('duet')) add('duet', await startDuet(machine('duet'), opts.auth ? { password: MOCK_DUET_PASSWORD } : {}, duetExtra))
   const elegooExtra: ElegooExtra = { remainingMemory: 8_000_000_000 }
   if (only.includes('elegoo')) add('elegoo', await startElegoo(machine('elegoo'), elegooExtra))
   let crealityControl: CrealityControl | undefined
@@ -330,6 +331,12 @@ export async function startMocks(opts: StartOptions = {}): Promise<RunningMocks>
       if (b.message !== undefined) moonrakerControl.message = b.message
       if (b.expireTokens) moonrakerControl.tokens.clear()
       return { json: { variant: moonrakerControl.variant ?? null, klippy: moonrakerControl.klippy } }
+    }
+    // POST /duet {signedIn: false}: the Duet fake forgets the client, as a board does after a reset or 8 quiet seconds.
+    if (req.path === '/duet' && req.method === 'POST') {
+      const b = req.json() as { signedIn?: boolean }
+      if (b.signedIn !== undefined) duetExtra.signedIn = b.signedIn
+      return { json: { signedIn: duetExtra.signedIn } }
     }
     // POST /elegoo {remainingMemory}: the free storage the Elegoo fake's attributes report, in bytes.
     if (req.path === '/elegoo' && req.method === 'POST') {

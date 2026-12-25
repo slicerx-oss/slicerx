@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use reqwest::{Client, RequestBuilder};
+use reqwest::{Client, RequestBuilder, Response};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
@@ -96,8 +96,23 @@ impl Inner {
         }
     }
 
+    /// Sends a request. A board with a password forgets a client on a reset or after a few quiet
+    /// seconds and then answers 401, so the first 401 signs in again and sends the request once more.
+    async fn send(&self, rb: RequestBuilder) -> Result<Response> {
+        let again = rb.try_clone();
+        match (http::send(self.id(), rb).await, again) {
+            (Err(Error::Auth { .. }), Some(again)) => {
+                self.connect().await?;
+                http::send(self.id(), again).await
+            }
+            (r, _) => r,
+        }
+    }
+
     async fn model(&self) -> Result<Value> {
-        let resp = http::send(self.id(), self.get("/rr_model").query(&[("flags", "d99vn")])).await?;
+        let resp = self
+            .send(self.get("/rr_model").query(&[("flags", "d99vn")]))
+            .await?;
         let v = http::json(self.id(), resp).await?;
         v.get("result")
             .cloned()
@@ -105,7 +120,7 @@ impl Inner {
     }
 
     async fn gcode(&self, line: &str) -> Result<()> {
-        let resp = http::send(self.id(), self.get("/rr_gcode").query(&[("gcode", line)])).await?;
+        let resp = self.send(self.get("/rr_gcode").query(&[("gcode", line)])).await?;
         http::json(self.id(), resp).await.map(|_| ())
     }
 
@@ -345,7 +360,7 @@ impl PrinterSession for DuetSession {
             .query(&[("name", path.as_str())])
             .timeout(http::upload_timeout(file.data.len()))
             .body(file.data.clone());
-        let resp = http::send(self.inner.id(), rb).await?;
+        let resp = self.inner.send(rb).await?;
         let v = http::json(self.inner.id(), resp).await?;
         if v.get("err").and_then(Value::as_i64) != Some(0) {
             return Err(Error::protocol(self.inner.id(), "rr_upload failed"));
