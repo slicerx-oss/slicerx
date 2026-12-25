@@ -112,6 +112,48 @@ impl SupabaseBackend {
         Ok(self.rows(rb).await?.into_iter().next())
     }
 
+    /// Deletes every file under a folder of a bucket; returns how many.
+    async fn delete_folder(&self, bucket: &str, folder: &str) -> Result<usize> {
+        const PAGE: usize = 1000;
+        // Storage lists one folder level at a time, a page of names per call.
+        let mut paths = Vec::new();
+        let mut folders = vec![folder.to_owned()];
+        while let Some(dir) = folders.pop() {
+            for offset in (0..).step_by(PAGE) {
+                let found: Vec<Value> = self
+                    .rows(
+                        self.req(Method::POST, &format!("/storage/v1/object/list/{bucket}"))
+                            .json(&json!({ "prefix": dir, "limit": PAGE, "offset": offset })),
+                    )
+                    .await?;
+                for o in &found {
+                    let Some(name) = o.get("name").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let path = format!("{dir}/{name}");
+                    // Folders come back without an id.
+                    if o.get("id").is_some_and(|v| !v.is_null()) {
+                        paths.push(path);
+                    } else {
+                        folders.push(path);
+                    }
+                }
+                if found.len() < PAGE {
+                    break;
+                }
+            }
+        }
+        for chunk in paths.chunks(500) {
+            let res = self
+                .req(Method::DELETE, &format!("/storage/v1/object/{bucket}"))
+                .json(&json!({ "prefixes": chunk }))
+                .send()
+                .await?;
+            check(res).await?;
+        }
+        Ok(paths.len())
+    }
+
     async fn deliveries(&self, query: &[(&str, String)]) -> Result<Vec<Delivery>> {
         let mut q: Vec<(&str, String)> = vec![("select", DELIVERY_SELECT.to_owned())];
         q.extend_from_slice(query);
@@ -609,41 +651,58 @@ impl Backend for SupabaseBackend {
     async fn delete_user_files(&self, user_id: &str) -> Result<usize> {
         let mut deleted = 0;
         for bucket in [Bucket::Inputs, Bucket::Results] {
-            // Storage lists one folder level at a time: inputs are <user>/<sha>,
-            // results are <user>/<job>/<file>.
-            let mut paths = Vec::new();
-            let mut folders = vec![user_id.to_owned()];
-            while let Some(dir) = folders.pop() {
-                let found: Vec<Value> = self
-                    .rows(
-                        self.req(Method::POST, &format!("/storage/v1/object/list/{}", bucket.id()))
-                            .json(&json!({ "prefix": dir, "limit": 1000 })),
-                    )
-                    .await?;
-                for o in found {
-                    let Some(name) = o.get("name").and_then(Value::as_str) else {
+            deleted += self.delete_folder(bucket.id(), user_id).await?;
+        }
+        Ok(deleted)
+    }
+
+    async fn delete_queued_files(&self) -> Result<usize> {
+        #[derive(Deserialize)]
+        struct Queued {
+            id: i64,
+            bucket: String,
+            prefix: String,
+        }
+        let mut deleted = 0;
+        let mut after = 0;
+        let mut failed = None;
+        loop {
+            let rows: Vec<Queued> = self
+                .rows(self.rest(Method::GET, "storage_cleanup").query(&[
+                    ("select", "id,bucket,prefix".to_owned()),
+                    ("done_at", "is.null".to_owned()),
+                    ("id", format!("gt.{after}")),
+                    ("order", "id".to_owned()),
+                    ("limit", "100".to_owned()),
+                ]))
+                .await?;
+            let Some(last) = rows.last() else { break };
+            after = last.id;
+            for row in rows {
+                // Without a folder this would empty the bucket.
+                let dir = row.prefix.trim_end_matches('/');
+                if dir.is_empty() {
+                    continue;
+                }
+                // A row that fails stays queued for the next pass and does not hold up the others.
+                match self.delete_folder(&row.bucket, dir).await {
+                    Ok(n) => deleted += n,
+                    Err(e) => {
+                        failed = Some(e);
                         continue;
-                    };
-                    let path = format!("{dir}/{name}");
-                    // Folders come back without an id.
-                    if o.get("id").is_some_and(|v| !v.is_null()) {
-                        paths.push(path);
-                    } else {
-                        folders.push(path);
                     }
                 }
-            }
-            for chunk in paths.chunks(500) {
                 let res = self
-                    .req(Method::DELETE, &format!("/storage/v1/object/{}", bucket.id()))
-                    .json(&json!({ "prefixes": chunk }))
+                    .rest(Method::PATCH, "storage_cleanup")
+                    .query(&[("id", eq(&row.id.to_string()))])
+                    .header("prefer", "return=minimal")
+                    .json(&json!({ "done_at": "now" }))
                     .send()
                     .await?;
                 check(res).await?;
-                deleted += chunk.len();
             }
         }
-        Ok(deleted)
+        failed.map_or(Ok(deleted), Err)
     }
 
     async fn expire_cloud_files(&self, days: u32) -> Result<usize> {

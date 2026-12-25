@@ -701,6 +701,11 @@ impl Backend for MemoryBackend {
         Ok(before - s.objects.len())
     }
 
+    async fn delete_queued_files(&self) -> Result<usize> {
+        // No listings or creator pages here, so nothing is ever queued.
+        Ok(0)
+    }
+
     async fn expire_cloud_files(&self, days: u32) -> Result<usize> {
         // The memory clock moves one second per call, so nothing here is ever
         // days old; files live until the process ends.

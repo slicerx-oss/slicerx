@@ -428,8 +428,11 @@ pub trait Backend: Send + Sync {
     /// Purges accounts whose deletion grace period has ended and returns their
     /// ids. Their rows go by cascade; their files are left to `delete_user_files`.
     async fn purge_due_accounts(&self) -> Result<Vec<String>>;
-    /// Deletes every file a user has in both buckets; returns how many.
+    /// Deletes every file a user has in the two cloud buckets; returns how many.
     async fn delete_user_files(&self, user_id: &str) -> Result<usize>;
+    /// Deletes the files that deleted listings and creator pages left behind
+    /// (`storage_cleanup`) and marks each entry done; returns how many files.
+    async fn delete_queued_files(&self) -> Result<usize>;
     /// Clears the download paths of jobs finished more than `days` ago and
     /// deletes cloud files older than that (`expire_cloud_files`), except
     /// meshes a queued or running job still needs. Returns how many files.

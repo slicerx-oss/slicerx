@@ -589,7 +589,7 @@ async fn slice(
 }
 
 /// Every `interval`, purges accounts whose deletion grace period has ended and
-/// deletes their files. Run one of these per deployment.
+/// deletes their files and those of deleted listings. Run one of these per deployment.
 pub async fn run_purge(
     backend: Arc<dyn Backend>,
     interval: Duration,
@@ -626,6 +626,8 @@ pub async fn purge_once(backend: &dyn Backend) -> Result<usize> {
             eprintln!("sx-cloud purge: files of account {id} were not deleted: {e}");
         }
     }
+    // Purged accounts queued their listings' and creator page's files, as every deleted listing does.
+    backend.delete_queued_files().await?;
     Ok(ids.len())
 }
 
