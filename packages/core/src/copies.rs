@@ -285,12 +285,11 @@ fn move_layer(l: &mut LayerPaths, shift: [i32; 2]) {
     }
 }
 
-/// Adds the paths and areas of `l` after those of `dst` (the same layer of another copy).
-fn append_layer(dst: &mut LayerPaths, mut l: LayerPaths) {
-    let shift = u32::try_from(dst.points.len()).unwrap_or(0);
+/// Adds the points of `l` after those of `dst`, with their own heights and flows (scarf seams).
+pub(crate) fn append_points(dst: &mut LayerPaths, l: &mut LayerPaths) {
     // Per point heights and flows: a layer without them prints at its own height and usual flow.
     if !dst.zs.is_empty() || !l.zs.is_empty() {
-        for x in [&mut *dst, &mut l] {
+        for x in [&mut *dst, &mut *l] {
             if x.zs.is_empty() {
                 x.zs = vec![x.z; x.points.len()];
                 x.flows = vec![1.0; x.points.len()];
@@ -300,6 +299,12 @@ fn append_layer(dst: &mut LayerPaths, mut l: LayerPaths) {
         dst.flows.append(&mut l.flows);
     }
     dst.points.append(&mut l.points);
+}
+
+/// Adds the paths and areas of `l` after those of `dst` (the same layer of another copy).
+fn append_layer(dst: &mut LayerPaths, mut l: LayerPaths) {
+    let shift = u32::try_from(dst.points.len()).unwrap_or(0);
+    append_points(dst, &mut l);
     for mut p in l.paths {
         p.start += shift;
         p.end += shift;

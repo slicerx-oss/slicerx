@@ -6491,6 +6491,55 @@ fn a_scarf_seam_rises_from_the_layer_below_and_retraces_its_start() {
 }
 
 #[test]
+fn every_object_of_a_plate_with_object_settings_keeps_its_scarf_seams() {
+    // Two equal cylinders printed layer by layer, the right one with a setting of its own: more walls, which keeps the
+    // plate's layers, or thinner layers, which the plate pairs by height.
+    for own in [json!({"wall_loops": 4}), json!({"layer_height": 0.1})] {
+        let round = Arc::new(Mesh {
+            name: "round".into(),
+            parts: vec![round_prism(0.0, 0.0, 10.0, 32, [0.0, 4.0], false)],
+            ..Mesh::default()
+        });
+        let req: SliceRequest = serde_json::from_value(json!({
+            "plate": {"objects": [
+                {"id": "l", "mesh": "c", "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 60,100,0,1]},
+                {"id": "r", "mesh": "c", "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 140,100,0,1], "settings": own},
+            ]},
+            "config": {
+                "brim_width": 0, "skirt_loops": 0, "layer_height": 0.2, "initial_layer_print_height": 0.2,
+                "wall_loops": 2, "seam_gap": 0, "seam_slope_type": "all", "seam_slope_conditional": false,
+                "seam_slope_min_length": 10, "seam_slope_steps": 10,
+            },
+            "options": {"flavor": "marlin2"},
+        }))
+        .unwrap();
+        let run = common::run_request(&req, &move |_: &str| Ok(round.clone())).unwrap();
+        assert_valid(&run);
+        let g = text(&run);
+        // Of each cylinder: the layers its outer wall is on above the first, and those it starts below the layer's Z.
+        let scarfs = |right: bool| {
+            let mut seen = (0, 0);
+            for (n, layer_z) in layer_zs(&g).into_iter().enumerate().skip(1) {
+                let m = outer_wall_moves(&g, n);
+                let mut zs = m
+                    .iter()
+                    .filter(|p| p.3 > 0.0 && (p.0 > 100.0) == right)
+                    .map(|p| p.2)
+                    .peekable();
+                if zs.peek().is_some() {
+                    seen.0 += 1;
+                    seen.1 += i32::from(zs.any(|z| z < layer_z - 0.05));
+                }
+            }
+            seen
+        };
+        let (left, right) = (scarfs(false), scarfs(true));
+        assert!(left.0 > 10 && left.0 == left.1, "left {left:?}");
+        assert!(right.0 > 10 && right.0 == right.1, "right {right:?} with {own}");
+    }
+}
+
+#[test]
 fn an_arachne_wall_gets_the_scarf_seam_and_the_seam_gap_too() {
     let arachne = json!({"wall_generator": "arachne"});
     let mut c = json!({

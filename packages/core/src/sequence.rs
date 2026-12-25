@@ -383,7 +383,7 @@ fn slice_interleaved_from(
                 }
                 join_speeds(dst, &l);
                 let shift = u32::try_from(dst.points.len()).unwrap_or(0);
-                dst.points.append(&mut l.points);
+                crate::copies::append_points(dst, &mut l);
                 for mut p in l.paths {
                     p.start += shift;
                     p.end += shift;
@@ -507,7 +507,7 @@ fn slice_interleaved_by_height(
                     {
                         dst.own_heights.push((sub.plate_index(), l.height));
                     }
-                    dst.points.append(&mut l.points);
+                    crate::copies::append_points(dst, &mut l);
                     for mut p in l.paths {
                         p.start += shift;
                         p.end += shift;
