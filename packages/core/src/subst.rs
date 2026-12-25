@@ -253,7 +253,10 @@ impl Parser<'_> {
     }
 }
 
-const STEP_LIMIT: u32 = 2_000_000;
+const STEP_LIMIT: u64 = 2_000_000;
+
+/// The most steps a start position adds to the budget, so a long pattern cannot buy itself hours.
+const MAX_STEPS_PER_START: u64 = 32;
 
 type Caps = Vec<Option<(usize, usize)>>;
 
@@ -261,7 +264,9 @@ struct Matcher<'a> {
     re: &'a Regex,
     text: &'a [u8],
     caps: Caps,
-    steps: u32,
+    steps: u64,
+    /// Where `steps` ends the search. It grows with the text scanned, so only backtracking runs into it.
+    limit: u64,
 }
 
 impl Matcher<'_> {
@@ -309,7 +314,7 @@ impl Matcher<'_> {
         k: &mut dyn FnMut(&mut Self, usize) -> bool,
     ) -> bool {
         self.steps += 1;
-        if self.steps > STEP_LIMIT {
+        if self.steps > self.limit {
             return false;
         }
         if matches!(item.atom, Atom::Byte(_) | Atom::Any | Atom::Class { .. }) {
@@ -349,7 +354,7 @@ impl Matcher<'_> {
         k: &mut dyn FnMut(&mut Self, usize) -> bool,
     ) -> bool {
         self.steps += 1;
-        if self.steps > STEP_LIMIT {
+        if self.steps > self.limit {
             return false;
         }
         let try_more = |me: &mut Self, k: &mut dyn FnMut(&mut Self, usize) -> bool| -> bool {
@@ -442,11 +447,18 @@ impl Regex {
 
     /// The first match starting at or after `from`.
     pub fn find(&self, text: &[u8], from: usize) -> Option<Found> {
+        self.search(text, from).ok().flatten()
+    }
+
+    /// [`Regex::find`], or an error when the search ran out of steps before the end of the text.
+    fn search(&self, text: &[u8], from: usize) -> Result<Option<Found>, OutOfSteps> {
+        let per_start = (4 * items(&self.alts)).min(MAX_STEPS_PER_START);
         let mut m = Matcher {
             re: self,
             text,
             caps: vec![None; self.groups + 1],
             steps: 0,
+            limit: STEP_LIMIT,
         };
         for start in from..=text.len() {
             m.caps.fill(None);
@@ -459,14 +471,29 @@ impl Regex {
                 if let (Some(slot), Some(e)) = (caps.first_mut(), end) {
                     *slot = Some((start, e));
                 }
-                return Some(Found { caps });
+                return Ok(Some(Found { caps }));
             }
-            if m.steps > STEP_LIMIT {
-                return None;
+            if m.steps > m.limit {
+                return Err(OutOfSteps);
             }
+            m.limit += per_start;
         }
-        None
+        Ok(None)
     }
+}
+
+/// A search that hit its step budget.
+struct OutOfSteps;
+
+/// How many items a pattern has, those inside groups included.
+fn items(alts: &[Vec<Item>]) -> u64 {
+    alts.iter()
+        .flatten()
+        .map(|i| match &i.atom {
+            Atom::Group(inner, _) => 1 + items(inner),
+            _ => 1,
+        })
+        .sum()
 }
 
 fn expand(replace: &str, text: &[u8], caps: &[Option<(usize, usize)>], out: &mut Vec<u8>) {
@@ -524,12 +551,12 @@ fn expand(replace: &str, text: &[u8], caps: &[Option<(usize, usize)>], out: &mut
     }
 }
 
-/// Applies the rules, in order, to the whole file. A rule whose pattern does not compile is
-/// skipped and named in the returned errors.
+/// Applies the rules, in order, to the whole file. A rule whose pattern does not compile or runs
+/// out of steps is skipped and named in the returned errors.
 pub fn apply(text: &[u8], rules: &[Rule]) -> (Vec<u8>, Vec<String>) {
     let mut cur = text.to_vec();
     let mut errors = Vec::new();
-    for rule in rules {
+    'rules: for rule in rules {
         let mut pattern = if rule.regex {
             rule.find.clone()
         } else {
@@ -549,7 +576,14 @@ pub fn apply(text: &[u8], rules: &[Rule]) -> (Vec<u8>, Vec<String>) {
         let mut at = 0;
         let mut copied = 0;
         while at <= cur.len() {
-            let Some(f) = re.find(&cur, at) else { break };
+            let f = match re.search(&cur, at) {
+                Ok(Some(f)) => f,
+                Ok(None) => break,
+                Err(OutOfSteps) => {
+                    errors.push(rule.find.clone());
+                    continue 'rules;
+                }
+            };
             let Some(Some((s, e))) = f.caps.first().copied() else {
                 break;
             };
@@ -649,6 +683,22 @@ mod tests {
     fn a_hostile_pattern_ends() {
         let text = "a".repeat(3000);
         let _ = run(&text, "(a*)*b", "x", "r");
+    }
+
+    #[test]
+    fn a_match_far_into_the_file_is_replaced() {
+        let text = "G1 X1\n".repeat(500_000) + "M84\n";
+        assert!(run(&text, "M84", "M18", "").ends_with("G1 X1\nM18\n"));
+        assert!(run(&text, r"^M84$", "M18", "rw").ends_with("G1 X1\nM18\n"));
+    }
+
+    #[test]
+    fn a_rule_that_runs_out_of_steps_is_named_and_leaves_the_file_alone() {
+        let text = format!("b{}", "a".repeat(3000));
+        let list = ["(a*)*b", "x", "r", ""].map(str::to_owned);
+        let (out, errors) = apply(text.as_bytes(), &rules(&list));
+        assert_eq!(out, text.as_bytes());
+        assert_eq!(errors, ["(a*)*b"]);
     }
 
     #[test]
