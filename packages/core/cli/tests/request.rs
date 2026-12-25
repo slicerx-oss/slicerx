@@ -1702,6 +1702,38 @@ fn a_modifiers_wall_filament_prints_the_walls_inside_it() {
     }
 }
 
+/// A modifier part with a filament of its own (`extruder`) and nothing else prints the region inside it on that
+/// filament, as the slicer that wrote the file does; a feature filament the modifier also sets keeps its feature.
+#[test]
+fn a_modifiers_own_filament_prints_the_region_inside_it() {
+    let dir = temp_dir(format!("sx-cli-modifier-filament-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings = box_settings(&serde_json::json!({}));
+    for (name, keys, wall) in [
+        ("alone", &[("extruder", "2")][..], 2),
+        ("with-walls", &[("extruder", "2"), ("wall_filament", "3")][..], 3),
+    ] {
+        let gcode = slice_project(
+            &dir,
+            &format!("{name}.3mf"),
+            &bambu_box_3mf(false, &settings, 1, Own::Modifier(keys)),
+        );
+        for (feature, inside) in [
+            ("Outer wall", wall),
+            ("Sparse infill", 2),
+            ("Internal solid infill", 2),
+            ("Top surface", 2),
+        ] {
+            let [left, right] = sides(&gcode, feature, 128.0);
+            assert_eq!(left, [1].into(), "{name}: {feature} left of the modifier");
+            assert!(
+                right.contains(&inside),
+                "{name}: {feature} inside the modifier: {right:?}"
+            );
+        }
+    }
+}
+
 /// The filaments (1-based) the lines of `feature` print with in the layers whose middle lies in `lo..hi` mm, and in the
 /// other layers. G-code of one filament selects none, so lines before any tool change count as filament 1.
 fn in_heights(gcode: &str, feature: &str, lo: f64, hi: f64) -> [std::collections::BTreeSet<u8>; 2] {

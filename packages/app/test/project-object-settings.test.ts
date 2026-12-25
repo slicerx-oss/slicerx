@@ -159,6 +159,39 @@ describe("a project object's own settings", () => {
   })
 })
 
+describe("a project modifier's own filament", () => {
+  /** A box on filament 1 with a modifier over its right half that has the given metadata. */
+  const withModifier = (keys: Record<string, string>, on = '1', app = ''): ArrayBuffer => {
+    const main = `<model unit="millimeter">${app && `<metadata name="Application">${app}</metadata>`}<resources>${box(1, [-10, -10, 0], [10, 10, 12])}${box(2, [0, -12, -1], [12, 12, 13])}<object id="10" type="model"><components><component objectid="1"/><component objectid="2"/></components></object></resources><build><item objectid="10" transform="1 0 0 0 1 0 0 0 1 80 128 0"/></build></model>`
+    const cfg = `<config><object id="10">${md('name', 'box')}${md('extruder', on)}<part id="1" subtype="normal_part">${md('name', 'body')}</part><part id="2" subtype="modifier_part">${md('name', 'right')}${Object.entries(keys).map(([k, v]) => md(k, v)).join('')}</part></object></config>`
+    return buf(zip([{ name: '3D/3dmodel.model', data: main }, { name: 'Metadata/model_settings.config', data: cfg }]))
+  }
+  const sent = async (keys: Record<string, string>, on?: string, app?: string) => {
+    await openModelBytes(host, 'box.3mf', withModifier(keys, on, app), undefined, { fresh: true })
+    const s = get()
+    const [o] = await plateObjects({ loadModel: async () => handle('m') } as never, s, s.plates.find((p) => p.id === s.activePlate), s.plate)
+    return o!.volumes![0]!.settings
+  }
+
+  it('goes to the engine as the filament of every feature inside it', async () => {
+    const all = { outer_wall_filament_id: 2, inner_wall_filament_id: 2, sparse_infill_filament_id: 2, internal_solid_filament_id: 2, top_surface_filament_id: 0, bottom_surface_filament_id: 0 }
+    expect(await sent({ extruder: '2' })).toEqual(all)
+    // A feature filament of the modifier's own keeps its feature.
+    expect(await sent({ extruder: '2', wall_filament: '3', wall_loops: '5' })).toEqual({ ...all, outer_wall_filament_id: 3, inner_wall_filament_id: 3, wall_loops: 5 })
+  })
+
+  it("changes nothing at 0, or on the filament the object's parts have", async () => {
+    expect(await sent({ extruder: '0' })).toBeUndefined()
+    expect(await sent({ extruder: '1' })).toBeUndefined()
+  })
+
+  it('leaves out the filament 1 our own app saved on every modifier', async () => {
+    expect(await sent({ extruder: '1', wall_loops: '5' }, '2', 'SlicerX')).toEqual({ wall_loops: 5 })
+    expect(await sent({ extruder: '1' }, '2', 'BambuStudio-02.08.02.61')).toMatchObject({ outer_wall_filament_id: 1 })
+    expect(await sent({ extruder: '3' }, '2', 'SlicerX')).toMatchObject({ outer_wall_filament_id: 3 })
+  })
+})
+
 const wasm = process.env['SX_GEOM_CORE_WASM'] ?? join(__dirname, '..', '..', '..', 'packages/geom/wasm/pkg/sx_geom_core.wasm')
 
 describe.skipIf(!wasmBuilt(wasm))("a project object's own settings through the geometry engine's reader", async () => {

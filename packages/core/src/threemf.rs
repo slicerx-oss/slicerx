@@ -213,10 +213,12 @@ pub(crate) fn load_plate_objects_legacy(bytes: &[u8], name: &str) -> Result<Vec<
         .map(|x| parse_layer_ranges(&x))
         .unwrap_or_default();
     let numbers = object_numbers(main.build.iter().map(|i| i.object));
+    let ones = std::cell::LazyCell::new(|| saved_ones(bytes));
     for (item_no, item) in main.build.iter().enumerate() {
         let plate = plate_of.get(&item.object).copied().unwrap_or(1);
         let mut parts = Vec::new();
         let mut volumes = Vec::new();
+        let mut filaments = Vec::new();
         let mut with_settings = Vec::new();
         // the file's note on ears it could not read goes with the first object
         let mut notes: Vec<String> = ears_note.take().into_iter().collect();
@@ -225,6 +227,7 @@ pub(crate) fn load_plate_objects_legacy(bytes: &[u8], name: &str) -> Result<Vec<
             models: &mut models,
             parts: &mut parts,
             volumes: &mut volumes,
+            filaments: &mut filaments,
             with_settings: &mut with_settings,
             notes: &mut notes,
             meta: &meta,
@@ -243,6 +246,7 @@ pub(crate) fn load_plate_objects_legacy(bytes: &[u8], name: &str) -> Result<Vec<
         if parts.is_empty() {
             continue;
         }
+        modifier_filaments(&parts, &mut volumes, filaments, &ones);
         if (scale - 1.0).abs() > f32::EPSILON {
             // Positions and the painted pieces decoded on them move to millimeters together.
             for p in parts.iter_mut().chain(volumes.iter_mut().map(|v| &mut v.part)) {
@@ -380,6 +384,7 @@ fn from_geom(bytes: &[u8], name: &str, which: Plates) -> Result<(Vec<crate::api:
             Some(want.unwrap_or(first))
         }
     };
+    let ones = std::cell::LazyCell::new(|| saved_ones(bytes));
     for (item_no, o) in project.objects.into_iter().enumerate() {
         if !o.printable || only.is_some_and(|n| o.plate.unwrap_or(1) != n) {
             continue;
@@ -396,6 +401,7 @@ fn from_geom(bytes: &[u8], name: &str, which: Plates) -> Result<(Vec<crate::api:
         };
         let mut parts: Vec<MeshPart> = Vec::new();
         let mut volumes: Vec<MeshVolume> = Vec::new();
+        let mut filaments = Vec::new();
         let mut with_settings = Vec::new();
         // the file's note on ears it could not read goes with the first object
         let mut notes: Vec<String> = ears_note.take().into_iter().collect();
@@ -473,6 +479,9 @@ fn from_geom(bytes: &[u8], name: &str, which: Plates) -> Result<(Vec<crate::api:
                 }
                 Some(role) => {
                     let settings = if role == VolumeRole::Modifier {
+                        if let Some(slot) = p.slot.filter(|s| takes_filament(*s)) {
+                            filaments.push((volumes.len(), slot, on_filament(&object, &own, slot)));
+                        }
                         let mut s = object.clone();
                         s.extend(own);
                         serde_json::Value::Object(s)
@@ -497,6 +506,7 @@ fn from_geom(bytes: &[u8], name: &str, which: Plates) -> Result<(Vec<crate::api:
         if parts.is_empty() {
             continue;
         }
+        modifier_filaments(&parts, &mut volumes, filaments, &ones);
         if (scale - 1.0).abs() > f32::EPSILON {
             for p in parts.iter_mut().chain(volumes.iter_mut().map(|v| &mut v.part)) {
                 let facets = p
@@ -563,6 +573,66 @@ fn from_geom(bytes: &[u8], name: &str, which: Plates) -> Result<(Vec<crate::api:
         return Err(Error::mesh(name, "the 3MF file has no printable objects"));
     }
     Ok((plates.into_iter().collect(), printed.len()))
+}
+
+/// True for a filament a modifier's region can move to: a loaded one, as the per-feature filaments are, not a number
+/// mixed filaments take.
+fn takes_filament(slot: u8) -> bool {
+    (1..crate::mixed::LOWEST_ID).contains(&slot)
+}
+
+/// The settings of a modifier the file puts on filament `slot`: every feature inside it prints with that filament, over
+/// the per-feature filaments of its `object` and under the modifier's `own`, as Bambu Studio and Orca read it.
+fn on_filament(
+    object: &serde_json::Map<String, serde_json::Value>,
+    own: &serde_json::Map<String, serde_json::Value>,
+    slot: u8,
+) -> serde_json::Value {
+    use crate::session::{FEATURE_KEYS, feature_id_of};
+    let mut out = object.clone();
+    out.retain(|k, _| {
+        !FEATURE_KEYS.contains(&k.as_str())
+            && !crate::legacy::targets(k)
+                .iter()
+                .any(|t| FEATURE_KEYS.contains(&t.as_str()))
+    });
+    out.extend(crate::legacy::with_current_names(own).unwrap_or_else(|| own.clone()));
+    let [walls_and_fill @ .., top, bottom] = FEATURE_KEYS;
+    for key in walls_and_fill {
+        if feature_id_of(|k| out.get(k), key) == 0 {
+            out.insert(key.to_owned(), slot.into());
+        }
+    }
+    // 0 is the filament of the solid infill under them.
+    for key in [top, bottom] {
+        out.entry(key).or_insert_with(|| 0.into());
+    }
+    serde_json::Value::Object(out)
+}
+
+/// True for a file of our own app, which until October 2026 saved filament 1 on every modifier, whatever its object
+/// printed with. The app saves a modifier's own filaments as per-feature settings, so that number says nothing.
+fn saved_ones(bytes: &[u8]) -> bool {
+    application(bytes).is_some_and(|a| a == crate::api::app_name())
+}
+
+/// Gives the modifiers in `volumes` that the file puts on a filament of their own the settings that print their region
+/// with it, `(index, filament, settings)` each. A modifier on the filament all of its object's `parts` have changes
+/// nothing, nor does filament 1 in a file whose modifiers all say it (`ones`, [`saved_ones`]).
+fn modifier_filaments(
+    parts: &[MeshPart],
+    volumes: &mut [MeshVolume],
+    filaments: Vec<(usize, u8, serde_json::Value)>,
+    ones: &impl std::ops::Deref<Target = bool>,
+) {
+    for (k, slot, settings) in filaments {
+        if let Some(v) = volumes.get_mut(k)
+            && parts.iter().any(|p| p.slot != slot)
+            && !(slot == 1 && **ones)
+        {
+            v.settings = settings;
+        }
+    }
 }
 
 /// The name of build item `item_no` (0-based, in build order) whose object has none: `Object_1` on, as the desktop
@@ -1604,6 +1674,8 @@ struct Resolve<'a> {
     parts: &'a mut Vec<MeshPart>,
     /// The item's parts that do not print (cuts, modifiers, support volumes).
     volumes: &'a mut Vec<MeshVolume>,
+    /// The modifiers the project puts on a filament of their own ([`modifier_filaments`]).
+    filaments: &'a mut Vec<(usize, u8, serde_json::Value)>,
     /// `(index in parts, part id, settings)` of the printed parts the project gives settings.
     with_settings: &'a mut Vec<(usize, u32, serde_json::Value)>,
     notes: &'a mut Vec<String>,
@@ -1772,6 +1844,13 @@ impl Resolve<'_> {
                 let settings = if role == VolumeRole::Modifier {
                     // A modifier's region keeps the object's settings under the modifier's own.
                     let mut s = object.cloned().unwrap_or_default();
+                    if let Some(slot) = info.slot.filter(|s| takes_filament(*s)) {
+                        self.filaments.push((
+                            self.volumes.len(),
+                            slot,
+                            on_filament(&s, &info.settings, slot),
+                        ));
+                    }
                     s.extend(info.settings.iter().map(|(k, v)| (k.clone(), v.clone())));
                     serde_json::Value::Object(s)
                 } else {
@@ -2653,6 +2732,35 @@ mod tests {
         let o = &plate.objects[0];
         assert_eq!(o.volumes.len(), 4);
         assert!(o.volumes.iter().all(|v| v.transform.is_none()));
+    }
+
+    /// Our own app saved filament 1 on every modifier for a while. In its files that number changes nothing, so an
+    /// object on filament 2 keeps it inside its modifier; another app's file means it.
+    #[test]
+    fn filament_1_on_a_modifier_counts_only_in_another_apps_file() {
+        let settings = r#"<config><object id="10"><metadata key="extruder" value="2"/><part id="1" subtype="normal_part"/><part id="2" subtype="modifier_part"><metadata key="extruder" value="1"/><metadata key="wall_loops" value="5"/></part></object></config>"#;
+        for (app, want) in [("SlicerX", None), ("BambuStudio-02.08.02.61", Some(1))] {
+            let model = format!(
+                r#"<model unit="millimeter"><metadata name="Application">{app}</metadata><resources>{}{}<object id="10" type="model"><components><component objectid="1"/><component objectid="2"/></components></object></resources><build><item objectid="10"/></build></model>"#,
+                box_object(1, [0.0; 3], [10.0; 3]),
+                box_object(2, [5.0, 0.0, 0.0], [10.0; 3]),
+            );
+            let bytes = zip(&[
+                ("3D/3dmodel.model", model.as_bytes(), true),
+                ("Metadata/model_settings.config", settings.as_bytes(), false),
+            ]);
+            for plates in [
+                load_plate_objects(&bytes, "p.3mf").unwrap(),
+                load_plate_objects_legacy(&bytes, "p.3mf").unwrap(),
+            ] {
+                let of = &plates[0].1[0].volumes[0].settings;
+                assert_eq!(of["wall_loops"], "5", "{app}");
+                let wall = of
+                    .get("outer_wall_filament_id")
+                    .and_then(serde_json::Value::as_u64);
+                assert_eq!(wall, want, "{app}: {of}");
+            }
+        }
     }
 
     #[test]

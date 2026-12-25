@@ -35,6 +35,8 @@ export interface ImportedVolume {
   part: MeshPart
   /** A modifier's settings as the file wrote them (Orca's strings). Untrusted: take them through project-settings.ts. */
   rawSettings?: Record<string, string>
+  /** The filament the file prints a modifier's region with, when it gives the modifier one of its own. */
+  slot?: number
 }
 
 
@@ -695,7 +697,7 @@ async function assembleGeom(g: GeomProject, prusaConfig?: Uint8Array): Promise<A
       const own = partRaw(p.settings, o.settings)
       if (p.kind !== 'normal') {
         const role: VolumeRole = p.kind
-        volumes.push({ name, role, part, ...(role === 'modifier' && Object.keys(own).length ? { rawSettings: own } : {}) })
+        volumes.push({ name, role, part, ...(role === 'modifier' && Object.keys(own).length ? { rawSettings: own } : {}), ...(role === 'modifier' && p.slot ? { slot: p.slot } : {}) })
         continue
       }
       const layers: PaintOfPart = geomPaint(p.paint)
@@ -872,7 +874,7 @@ async function assembleScanned(scanned: ScannedProject): Promise<Assembly> {
         if (!part) throw new ProjectReadError('The 3MF names a volume outside its object\'s mesh.')
         // A volume type the engine does not know is a normal part, as it slices it.
         const { kind, known } = partKindOf(v.type)
-        if (kind !== 'normal') volumes.push({ name, role: kind, part, ...(kind === 'modifier' && Object.keys(v.settings).length ? { rawSettings: v.settings } : {}) })
+        if (kind !== 'normal') volumes.push({ name, role: kind, part, ...(kind === 'modifier' && Object.keys(v.settings).length ? { rawSettings: v.settings } : {}), ...(kind === 'modifier' && v.extruder ? { slot: v.extruder } : {}) })
         else {
           if (!known) unknownType.push(name)
           // The object's settings apply to each of its parts; a part's own settings win.
@@ -893,7 +895,7 @@ async function assembleScanned(scanned: ScannedProject): Promise<Assembly> {
       // A subtype the engine does not know is a normal part, as it slices it; the open note names it.
       if (!known) unknownType.push(name)
       const baked = bakeMesh(mesh, src.matrix, name, pi?.extruder ?? info?.extruder ?? 1)
-      if (role) volumes.push({ name, role, part: baked, ...(role === 'modifier' && pi?.raw ? { rawSettings: pi.raw } : {}) })
+      if (role) volumes.push({ name, role, part: baked, ...(role === 'modifier' && pi?.raw ? { rawSettings: pi.raw } : {}), ...(role === 'modifier' && pi?.extruder ? { slot: pi.extruder } : {}) })
       else {
         if (mesh.paint) paintByPart[parts.length] = mesh.paint
         if (pi?.raw) rawPartSettings[name] = pi.raw

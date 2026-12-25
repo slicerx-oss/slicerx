@@ -4,8 +4,9 @@
 // of it is in the app's startup code.
 import type { Host, MeshHandle, SettingValue } from '@slicerx/contracts'
 import { resolveConfig } from '../adapters/config'
-import { objectPalette } from '../edition'
+import { appName, objectPalette } from '../edition'
 import { withAutoSpools } from '../filament/pick'
+import { MIX_LOWEST_ID } from '@slicerx/settings/mixed'
 import { projectSlotTypes, projectSlotVendors } from '@slicerx/settings/slot-settings'
 import { markOpenStage } from '../lib/open-mark'
 import { bake } from '../plate/mesh-ops'
@@ -152,6 +153,8 @@ async function addProjectShown(
   const types = projectSlotTypes(project.settings)
   if (types.length) mine(() => set((s) => ({ fileSlotTypes: wasEmpty ? types : types.map((t, i) => s.fileSlotTypes[i] || t) })))
   const placed = new Set<string>()
+  // Our own app saved filament 1 on every modifier until October 2026, whatever its object printed with.
+  const savedOnes = scanned.application === appName()
   // Every setting key the file brings, so a value the engine refuses can be dropped at the slice.
   const brought = new Set<string>()
   // The plate settings the open pinned from the project's values, which the layer it lands on may already give.
@@ -172,8 +175,11 @@ async function addProjectShown(
         const move = (d: [number, number, number]) => compose({ position: d, rotation: [0, 0, 0], scale: [1, 1, 1] })
         const centeredPart = bake(v.part, move([-c[0], -c[1], -c[2]]))
         const vh = await host.slicer.loadParts(v.name, [centeredPart])
-        const mod = !geometryOnly && v.role === 'modifier' && v.rawSettings ? (await import('../export/project-settings')).modifierSettings(v.rawSettings, project.settings) : undefined
+        let mod = !geometryOnly && v.role === 'modifier' && v.rawSettings ? (await import('../export/project-settings')).modifierSettings(v.rawSettings, project.settings) : undefined
         for (const k of Object.keys(mod ?? {})) brought.add(k)
+        // A modifier on a filament of its own prints its region with it; on the one all the parts have it changes nothing.
+        const slot = v.slot
+        if (!geometryOnly && slot && slot < MIX_LOWEST_ID && !(slot === 1 && savedOnes) && o.parts.some((p) => p.slot !== slot)) mod = (await import('../export/project-settings')).onFilament(mod ?? {}, slot)
         volumes.push({ id: uid('vol'), name: v.name, role: v.role, handle: vh, part: centeredPart, local: move(c), ...(mod && Object.keys(mod).length ? { settings: mod } : {}) })
       }
       const palette = objectPalette()

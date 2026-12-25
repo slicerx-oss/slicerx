@@ -33,6 +33,20 @@ export function modifierSettings(raw: Record<string, string>, project: Readonly<
   return out
 }
 
+const REGION_KEYS = ['outer_wall_filament_id', 'inner_wall_filament_id', 'sparse_infill_filament_id', 'internal_solid_filament_id'] as const
+const SURFACE_KEYS = ['top_surface_filament_id', 'bottom_surface_filament_id'] as const
+
+/**
+ * A modifier's settings with the filament its file prints the region in: every feature inside it takes `slot` unless the
+ * modifier sets that feature's own, as Bambu Studio and Orca read it. The surfaces follow the solid infill (0).
+ */
+export function onFilament(own: Record<string, SettingValue>, slot: number): Record<string, SettingValue> {
+  const out = { ...own }
+  for (const k of REGION_KEYS) if (!Number(out[k] ?? 0)) out[k] = slot
+  for (const k of SURFACE_KEYS) out[k] ??= 0
+  return out
+}
+
 /** The key and reason when the engine refuses a setting ("config key raft_first_layer_expansion: -1 is outside 0 to 100"). */
 export function refusedSetting(message: string): { key: string; reason: string } | null {
   const m = /config key ([a-z0-9_]+): (.+)/.exec(message)

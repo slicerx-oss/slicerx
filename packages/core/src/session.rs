@@ -14791,7 +14791,7 @@ pub(crate) const FEATURE_KEYS: [&str; 6] = [
 ];
 
 /// A per-feature filament from settings read through `get`, 0 when unset.
-fn feature_id_of<'v>(get: impl Fn(&str) -> Option<&'v serde_json::Value>, key: &str) -> u8 {
+pub(crate) fn feature_id_of<'v>(get: impl Fn(&str) -> Option<&'v serde_json::Value>, key: &str) -> u8 {
     let x = match get(key) {
         Some(serde_json::Value::Array(a)) => a.first(),
         other => other,
