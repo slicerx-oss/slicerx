@@ -6,16 +6,16 @@
 import type { PrinterStatus } from '@slicerx/contracts'
 import { useEffect } from 'react'
 import { allTouches, objectFit, useFits } from '../plate/fit-state'
-import { objectWarnings } from '../plate/object-list'
+import { objectWarnings, plateWarnings, type ObjectWarning } from '../plate/object-list'
 import { get, set, shownSlice, useApp, type AppState } from '../state/store'
 
-/** What wants a look in the right pane now, as one key, or null when nothing does. */
-export function attentionKey(s: Pick<AppState, 'slice' | 'plate' | 'bed' | 'printerSlots'>, fitIds: readonly string[], printResult: string | null): string | null {
+/** What wants a look in the right pane now, as one key, or null when nothing does. `warnings` is the plate's, when known. */
+export function attentionKey(s: Pick<AppState, 'slice' | 'plate' | 'bed' | 'printerSlots'>, fitIds: readonly string[], printResult: string | null, warnings?: ReadonlyMap<string, readonly ObjectWarning[]>): string | null {
   const parts: string[] = []
   const done = shownSlice(s.slice)
   if (done && !done.stale && done.result.warnings.length > 0) parts.push(`slice:${done.result.id}`)
   for (const p of s.plate) {
-    const kinds = objectWarnings(p, s).map((w) => w.kind)
+    const kinds = (warnings?.get(p.id) ?? objectWarnings(p, s)).map((w) => w.kind)
     if (kinds.length) parts.push(`object:${p.id}:${kinds.join(',')}`)
   }
   if (fitIds.length) parts.push(`fit:${[...fitIds].sort().join(',')}`)
@@ -58,7 +58,7 @@ export function useRightAttention(open: boolean, printResult: string | null): bo
   const key = useApp((s) => {
     void fitsVersion
     const fitIds = [...new Set([...s.plate.filter((p) => objectFit(p.id)).map((p) => p.id), ...allTouches().flatMap((t) => t.ids)])]
-    return attentionKey(s, fitIds, printResult)
+    return attentionKey(s, fitIds, printResult, plateWarnings(s))
   })
   const seen = useApp((s) => s.rightSeen)
   useEffect(() => {

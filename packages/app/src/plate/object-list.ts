@@ -4,9 +4,10 @@
 // Orca's object list (GUI_ObjectList.cpp) has the same three: rename, the printable toggle (key V) and the
 // extruder column per object and part. Each is one store update, so one undo step.
 import { get, markStale, selectedIds, set, type AppState, type PlateEntry } from '../state/store'
+import { profileLayerToken } from '../adapters/config'
 import { effectiveSlot, MAX_SLOTS } from '../filament/slots'
-import { marginsOf, printPastBed, type PrintMargins } from './arrange'
-import { bounds, fitsBed, reachFrom } from './transform'
+import { avoidAreas, marginsOf, printPastBed, type PrintMargins } from './arrange'
+import { bounds, fitsBed, reachFrom, type Box } from './transform'
 
 import { ROLE_LABEL } from './volumes'
 
@@ -141,17 +142,36 @@ export interface ObjectWarning {
   text: string
 }
 
+// An edit puts a new entry on the plate, so what is measured on an entry holds for as long as the entry does.
+const boxes = new WeakMap<PlateEntry, Box | null>()
+const reaches = new WeakMap<PlateEntry, { x: number; y: number; r: number }>()
+
+/** An object's bounds where it stands. */
+function boxOf(e: PlateEntry): Box | null {
+  let b = boxes.get(e)
+  if (b === undefined) boxes.set(e, (b = bounds(e.parts, e.transform)))
+  return b
+}
+
+/** The farthest an object's outline gets from the middle of a round bed. */
+function outlineOf(e: PlateEntry, bed: AppState['bed']): number {
+  const x = bed.widthMm / 2
+  const y = bed.depthMm / 2
+  let kept = reaches.get(e)
+  if (!kept || kept.x !== x || kept.y !== y) reaches.set(e, (kept = { x, y, r: reachFrom(e.parts, e.transform, x, y) }))
+  return kept.r
+}
+
 /** True when the object itself does not fit on the bed where it stands (its brim or skirt aside). */
 export function offTheBed(e: PlateEntry, s: Pick<AppState, 'bed'>): boolean {
-  const b = bounds(e.parts, e.transform)
-  const outline = b && s.bed.round ? reachFrom(e.parts, e.transform, s.bed.widthMm / 2, s.bed.depthMm / 2) : undefined
-  return !!b && !fitsBed(b, s.bed, 0.01, outline)
+  const b = boxOf(e)
+  return !!b && !fitsBed(b, s.bed, 0.01, s.bed.round ? outlineOf(e, s.bed) : undefined)
 }
 
 export function objectWarnings(e: PlateEntry, s: Pick<AppState, 'bed' | 'printerSlots'> & Partial<Pick<AppState, 'mixes'>>, margins: PrintMargins = marginsOf(e)): ObjectWarning[] {
   const out: ObjectWarning[] = []
-  const b = bounds(e.parts, e.transform)
-  const outline = b && s.bed.round ? reachFrom(e.parts, e.transform, s.bed.widthMm / 2, s.bed.depthMm / 2) : undefined
+  const b = boxOf(e)
+  const outline = b && s.bed.round ? outlineOf(e, s.bed) : undefined
   if (offTheBed(e, s)) out.push({ kind: 'off-bed', text: 'Off the bed' })
   else if (b && printPastBed(b, s.bed, margins, outline, true)) out.push({ kind: 'off-bed', text: 'Brim or skirt reaches past the bed edge' })
   const have = s.printerSlots.length
@@ -163,4 +183,28 @@ export function objectWarnings(e: PlateEntry, s: Pick<AppState, 'bed' | 'printer
     if (missing.length) out.push({ kind: 'filament', text: `Filament ${missing.join(', ')} is not on the printer` })
   }
   return out
+}
+
+const sameWarnings = (a: readonly ObjectWarning[], b: readonly ObjectWarning[]): boolean => a.length === b.length && a.every((w, i) => w.kind === b[i]!.kind && w.text === b[i]!.text)
+
+let kept: { from: readonly unknown[]; warnings: ReadonlyMap<string, ObjectWarning[]> } | null = null
+
+/**
+ * The warnings of every object on the plate, by id. Store subscribers ask on every store write, so the last answer is
+ * kept until something it is read from is a new object: the plate, the bed and its excluded areas, the filaments, or
+ * what the brim, skirt, support and prime tower margins come from. An object whose warnings stay the same keeps its array.
+ */
+export function plateWarnings(s: AppState): ReadonlyMap<string, ObjectWarning[]> {
+  const from = [s.plate, s.bed, avoidAreas(), s.printerSlots, s.mixes, s.easy, s.overrides, profileLayerToken(), s.plates, s.activePlate, s.tower, s.slice]
+  if (kept && from.every((v, i) => v === kept!.from[i])) return kept.warnings
+  const before = kept?.warnings
+  const warnings = new Map(
+    s.plate.map((e) => {
+      const now = objectWarnings(e, s)
+      const old = before?.get(e.id)
+      return [e.id, old && sameWarnings(old, now) ? old : now]
+    }),
+  )
+  kept = { from, warnings }
+  return warnings
 }

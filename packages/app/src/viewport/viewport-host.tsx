@@ -16,7 +16,7 @@ import { effectiveSlot, mapSlot, resolveSlots, slotFinish, type ResolvedSlot } f
 import { colorsWithMixes, mixOf, mixSwatch } from '../filament/mixes'
 import { activeMeta } from '../plate/plates'
 import { bake } from '../plate/mesh-ops'
-import { objectWarnings } from '../plate/object-list'
+import { plateWarnings } from '../plate/object-list'
 import { loadExtruderAreas, nozzleZones } from '../plate/nozzle-zones'
 import { commitTransforms, layOnPickedFace } from '../plate/edit'
 import { openViewMenu } from '../plate/view-menu'
@@ -615,7 +615,7 @@ export function ViewportHost({ layers }: { layers: boolean }) {
         if (vp.setShowToolhead && (first || s.showToolhead !== prev.showToolhead)) vp.setShowToolhead(s.showToolhead)
         if (vp.setShowGantry && (first || s.showGantry !== prev.showGantry)) vp.setShowGantry(s.showGantry)
         if (vp.setFollowNozzle && (first || s.followNozzle !== prev.followNozzle)) vp.setFollowNozzle(s.followNozzle)
-        if (first || s.plate !== prev.plate || s.bed !== prev.bed || s.overrides !== prev.overrides || s.easy !== prev.easy) (vp as unknown as Viewport).setBedAlert?.(s.plate.some((e) => objectWarnings(e, s).some((w) => w.kind === 'off-bed')))
+        if (first || s.plate !== prev.plate || s.bed !== prev.bed || s.overrides !== prev.overrides || s.easy !== prev.easy) (vp as unknown as Viewport).setBedAlert?.([...plateWarnings(s).values()].some((ws) => ws.some((w) => w.kind === 'off-bed')))
         if (first || s.zoneHover !== prev.zoneHover) (vp as unknown as Viewport).setZoneHighlight?.(s.zoneHover)
         // How Slice shows that the plate is sliced: layer lines on the models, or the
         // toolpaths in their place with the hovered model solid; models stay solid while the slice is out of date.
