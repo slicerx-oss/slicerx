@@ -1102,6 +1102,12 @@ fn ids_for(
     ids: Option<&Vec<u32>>,
 ) -> Vec<u32> {
     let Some(ids) = ids else { return vec![0; new.len()] };
+    // most regions are one face, and then there is nothing to look for
+    if let [first, rest @ ..] = old
+        && rest.iter().all(|&o| ids[o] == ids[*first])
+    {
+        return vec![ids[*first]; new.len()];
+    }
     let corners = |t: &[u32; 3]| t.map(|i| positions[i as usize]);
     new.iter()
         .map(|t| {
@@ -1164,6 +1170,29 @@ mod tests {
                 min_angle(a, b, c)
             })
             .fold(180.0, f64::min)
+    }
+
+    #[test]
+    fn a_new_triangle_takes_the_face_of_the_old_one_its_middle_is_in() {
+        // a flat strip of two squares, two triangles each
+        let m = TriMesh::new(
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [2.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [2.0, 1.0, 0.0],
+            ],
+            vec![[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]],
+        );
+        let old = [0, 1, 2, 3];
+        let new = [[1, 2, 4], [2, 5, 4], [0, 1, 3], [1, 4, 3]];
+        let two = vec![7, 7, 9, 9];
+        assert_eq!(ids_for(&m, &m.positions, &old, &new, Some(&two)), [9, 9, 7, 7]);
+        let one = vec![7; 4];
+        assert_eq!(ids_for(&m, &m.positions, &old, &new, Some(&one)), [7; 4]);
+        assert_eq!(ids_for(&m, &m.positions, &old, &new, None), [0; 4]);
     }
 
     /// a long thin box with extra points along one long side, its caps fans from one corner
