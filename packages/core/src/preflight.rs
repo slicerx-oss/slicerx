@@ -86,12 +86,51 @@ pub fn vet_custom(
     text: &str,
     cfg: &PrintConfig,
 ) -> crate::error::Result<()> {
-    let trust = if cfg.untrusted_gcode {
+    vet_text(section, text, trust(cfg), &cfg.limits, &[])
+}
+
+fn trust(cfg: &PrintConfig) -> crate::gcode_lint::Trust {
+    if cfg.untrusted_gcode {
         crate::gcode_lint::Trust::Untrusted
     } else {
         crate::gcode_lint::Trust::Trusted
-    };
-    vet_text(section, text, trust, &cfg.limits, &[])
+    }
+}
+
+/// Lints a finished file after an edit. Errors block, except as many of each as the file had `before`: those are
+/// the engine's own lines (the end's `M84`) or custom G-code that was vetted in its own section.
+pub(crate) fn vet_edit(before: &str, after: &str, cfg: &PrintConfig) -> crate::error::Result<()> {
+    let lint =
+        |text| crate::gcode_lint::lint(text, crate::gcode_lint::Section::Other, trust(cfg), &cfg.limits);
+    let mut had = std::collections::BTreeMap::<String, usize>::new();
+    for f in lint(before).errors() {
+        *had.entry(f.message.clone()).or_default() += 1;
+    }
+    let after = lint(after);
+    let added = after.errors().filter(|f| match had.get_mut(&f.message) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            false
+        }
+        _ => true,
+    });
+    refuse(added.map(|f| (f.line, f)))
+}
+
+/// The refusal that names each finding with its line, or `Ok` when there is none.
+fn refuse<'a>(
+    errors: impl Iterator<Item = (u32, &'a crate::gcode_lint::Finding)>,
+) -> crate::error::Result<()> {
+    let errs: Vec<String> = errors
+        .map(|(line, f)| format!("line {line}: {} ({})", f.message, f.code))
+        .collect();
+    if errs.is_empty() {
+        return Ok(());
+    }
+    Err(crate::error::Error::Blocked(format!(
+        "custom G-code: {}",
+        errs.join("; ")
+    )))
 }
 
 /// Lints rendered custom G-code as `trust` says. Errors block. A finding names its line by `source_lines`, the
@@ -105,26 +144,15 @@ pub(crate) fn vet_text(
     source_lines: &[u32],
 ) -> crate::error::Result<()> {
     let report = crate::gcode_lint::lint(text, section, trust, limits);
-    if report.ok() {
-        Ok(())
-    } else {
-        let line = |rendered: u32| {
-            usize::try_from(rendered)
-                .ok()
-                .and_then(|l| l.checked_sub(1))
-                .and_then(|i| source_lines.get(i))
-                .copied()
-                .unwrap_or(rendered)
-        };
-        let errs: Vec<String> = report
-            .errors()
-            .map(|f| format!("line {}: {} ({})", line(f.line), f.message, f.code))
-            .collect();
-        Err(crate::error::Error::Blocked(format!(
-            "custom G-code: {}",
-            errs.join("; ")
-        )))
-    }
+    let line = |rendered: u32| {
+        usize::try_from(rendered)
+            .ok()
+            .and_then(|l| l.checked_sub(1))
+            .and_then(|i| source_lines.get(i))
+            .copied()
+            .unwrap_or(rendered)
+    };
+    refuse(report.errors().map(|f| (line(f.line), f)))
 }
 
 /// Tolerance for a point on the edge of the bed or a zone, mm.

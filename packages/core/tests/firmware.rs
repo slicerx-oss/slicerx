@@ -1102,6 +1102,37 @@ fn substitutions_edit_the_finished_file_and_are_linted() {
 }
 
 #[test]
+fn a_substitution_is_linted_as_it_ends_up_in_the_file() {
+    let run = |rules: Value| {
+        let mut c = base_config();
+        c["gcode_substitutions"] = rules;
+        let m = mesh();
+        let req: SliceRequest =
+            serde_json::from_value(json!({"plate": {"objects": [{"mesh": "x"}]}, "config": c})).unwrap();
+        common::run_request(&req, &move |_: &str| Ok(m.clone()))
+    };
+    for (rules, found) in [
+        // A line break written as an escape, a value put together from the match, a comment mark taken
+        // away, and two rules that make the command between them.
+        (json!(["M106 S0", "M106 S0\\nM500", "", ""]), "M500"),
+        (json!([r"^M104 S\d+", "$&9", "r", ""]), "M104"),
+        (json!(["G28", "G28\\n;~M502", "", "", ";~", "", "", ""]), "M502"),
+        (json!(["G28", "M5~2", "", "", "~", "0", "", ""]), "M502"),
+    ] {
+        match run(rules.clone()) {
+            Err(api::Error::Blocked(msg)) => assert!(msg.contains(found), "{rules}: {msg}"),
+            other => panic!(
+                "{rules}: expected a block, got {:?}",
+                other.map(|r| r.gcode.len())
+            ),
+        }
+    }
+    // The engine's own end turns the motors off: a note behind it adds nothing.
+    let g = text(&run(json!(["^M84.*$", "$& ; done", "r", ""])).unwrap());
+    assert!(g.lines().any(|l| l.starts_with("M84") && l.ends_with(" ; done")));
+}
+
+#[test]
 fn wipe_before_external_loop_lands_short_of_the_start_then_moves_onto_it() {
     let mut c = base_config();
     c["wall_sequence"] = json!("outer wall/inner wall");

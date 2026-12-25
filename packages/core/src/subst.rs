@@ -496,6 +496,24 @@ fn items(alts: &[Vec<Item>]) -> u64 {
         .sum()
 }
 
+/// A replacement with its escapes turned into the text they stand for and its references as written.
+pub(crate) fn unescaped(replace: &str) -> String {
+    let mut out = String::with_capacity(replace.len());
+    let mut cs = replace.chars();
+    while let Some(c) = cs.next() {
+        out.push(match c {
+            '\\' => match cs.next() {
+                Some('n') => '\n',
+                Some('t') => '\t',
+                Some(o) => o,
+                None => '\\',
+            },
+            o => o,
+        });
+    }
+    out
+}
+
 fn expand(replace: &str, text: &[u8], caps: &[Option<(usize, usize)>], out: &mut Vec<u8>) {
     let r = replace.as_bytes();
     let mut i = 0;

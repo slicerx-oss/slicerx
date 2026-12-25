@@ -480,18 +480,29 @@ pub fn substitution_rules(cfg: &PrintConfig) -> crate::error::Result<Vec<crate::
     };
     let rules = crate::subst::rules(&list);
     for r in &rules {
-        crate::preflight::vet_custom(crate::gcode_lint::Section::Other, &r.replace, cfg)?;
+        let text = crate::subst::unescaped(&r.replace);
+        crate::preflight::vet_custom(crate::gcode_lint::Section::Other, &text, cfg)?;
     }
     Ok(rules)
 }
 
 /// Applies the substitutions to a finished file; the second value names rules that could not run.
+/// The edited file is linted against the file before it, since a rule can also make a command out of
+/// what it matched, or take a comment mark away.
 pub fn substitute(gcode: Vec<u8>, cfg: &PrintConfig) -> crate::error::Result<(Vec<u8>, Vec<String>)> {
     let rules = substitution_rules(cfg)?;
     if rules.is_empty() {
         return Ok((gcode, Vec::new()));
     }
-    Ok(crate::subst::apply(&gcode, &rules))
+    let (edited, skipped) = crate::subst::apply(&gcode, &rules);
+    if edited != gcode {
+        crate::preflight::vet_edit(
+            &String::from_utf8_lossy(&gcode),
+            &String::from_utf8_lossy(&edited),
+            cfg,
+        )?;
+    }
+    Ok((edited, skipped))
 }
 
 // ------------------------------------------------------------ machine limits
