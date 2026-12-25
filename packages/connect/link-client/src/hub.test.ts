@@ -367,3 +367,12 @@ test('a socket that closes before it opens is unreachable, not a wait forever', 
   ])
   assert.equal(r, 'unreachable')
 })
+
+test('base64 of any length is the standard one and reads back', () => {
+  for (const n of [0, 1, 2, 3, 4, 5, 32_767, 32_768, 32_769, 98_303, 98_304, 98_305, 196_607, 196_608, 196_609, 5_000_000]) {
+    const bytes = Uint8Array.from({ length: n }, (_, i) => (Math.imul(i, 0x9e3779b1) >>> 13) & 255)
+    const text = bytesToBase64(bytes)
+    assert.ok(text === Buffer.from(bytes).toString('base64'), `${n} bytes`)
+    if (n < 200_000) assert.deepEqual(base64ToBytes(text), bytes)
+  }
+})

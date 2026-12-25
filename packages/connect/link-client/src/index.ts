@@ -1721,7 +1721,8 @@ function encodeFile(f: JobFile): { name: string; kind: JobFile['kind']; sha256: 
 export function bytesToBase64(bytes: Uint8Array): string {
   let s = ''
   const step = 0x8000
-  for (let i = 0; i < bytes.length; i += step) s += String.fromCharCode(...bytes.subarray(i, i + step))
+  // `apply` takes the bytes as they are; spreading them walks an iterator, several times slower on a print file.
+  for (let i = 0; i < bytes.length; i += step) s += String.fromCharCode.apply(null, bytes.subarray(i, i + step) as unknown as number[])
   return btoa(s)
 }
 
