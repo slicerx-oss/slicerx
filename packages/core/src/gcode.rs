@@ -867,7 +867,13 @@ fn temperature_line(
 fn resume_tool_temp(b: &mut Vec<u8>, flavor: GcodeFlavor, slot: u8, temp: f64) {
     let t = temp.round();
     if flavor == GcodeFlavor::Klipper {
-        let _ = writeln!(b, "SET_HEATER_TEMPERATURE HEATER=extruder{} TARGET={t}", slot - 1);
+        // Klipper calls the first extruder `extruder`, the next one `extruder1`.
+        let n = if slot > 1 {
+            (slot - 1).to_string()
+        } else {
+            String::new()
+        };
+        let _ = writeln!(b, "SET_HEATER_TEMPERATURE HEATER=extruder{n} TARGET={t}");
     } else {
         temperature_line(b, flavor, t, false, Some(slot - 1), "");
     }
@@ -1334,11 +1340,18 @@ fn resume_header(
     );
     let _ = writeln!(b, "; total layer number: {}", out.layer_count);
     let _ = writeln!(b, "M140 S{}", bed.round());
-    temperature_line(&mut b, flavor, temp.round(), false, None, "");
+    // Klipper stops at a heater the printer does not have, so filaments that share one nozzle get none of their own
+    // there. With a nozzle each, a layer that starts on a later tool names it: the printer is still on the first one.
+    let klipper = flavor == GcodeFlavor::Klipper;
+    let one_heater = klipper
+        && crate::tower::flag_or(base, "single_extruder_multi_material", true)
+        && crate::nozzles::extruders(base) <= 1;
+    let heated = (klipper && !one_heater && active > 1).then(|| active - 1);
+    temperature_line(&mut b, flavor, temp.round(), false, heated, "");
     // Every other tool the plate uses heats to its own temperature too.
     let prints = plate_prints(out);
     for slot in 1..=out.tool_count.max(1) {
-        if slot != active && prints_slot(&prints, slot) {
+        if slot != active && !one_heater && prints_slot(&prints, slot) {
             resume_tool_temp(
                 &mut b,
                 flavor,
@@ -1383,14 +1396,14 @@ fn resume_header(
             push_lines(&mut b, &start);
             if !sets_temperature(&start) {
                 let _ = writeln!(b, "M190 S{}", bed.round());
-                temperature_line(&mut b, flavor, temp.round(), true, None, "");
+                temperature_line(&mut b, flavor, temp.round(), true, heated, "");
             }
         }
     } else {
         {
             b.extend_from_slice(b"G28 X Y\n");
             let _ = writeln!(b, "M190 S{}", bed.round());
-            temperature_line(&mut b, flavor, temp.round(), true, None, "");
+            temperature_line(&mut b, flavor, temp.round(), true, heated, "");
         }
     }
     b.extend_from_slice(&e_mode_line(base, flavor));

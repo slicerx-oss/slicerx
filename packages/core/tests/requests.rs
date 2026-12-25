@@ -1928,6 +1928,86 @@ fn tool_changes_use_the_profile_gcode() {
 }
 
 #[test]
+fn a_klipper_resume_heats_the_other_tools_by_names_the_printer_has() {
+    let bytes = std::fs::read(format!("{}/packages/core/bench/models/x-mark-2color.3mf", root())).unwrap();
+    let mesh = Arc::new(Mesh::load(&bytes, "x-mark-2color.3mf").unwrap());
+    let run = |config: Value, layer: usize| {
+        let mut with = base_config();
+        with.as_object_mut()
+            .unwrap()
+            .extend(config.as_object().unwrap().clone());
+        let req: SliceRequest = serde_json::from_value(json!({
+            "plate": {"objects": [{"mesh": "m"}]},
+            "config": with,
+            "options": {"flavor": "klipper", "resumeFromLayer": layer},
+        }))
+        .unwrap();
+        let m = mesh.clone();
+        text(&common::run_request(&req, &move |_: &str| Ok(m.clone())).unwrap())
+    };
+    let heaters = |g: &str| -> Vec<String> {
+        g.lines()
+            .take_while(|l| *l != sx_core::extras::layer_mark(g).trim())
+            .filter(|l| {
+                ["SET_HEATER_TEMPERATURE", "M104", "M109"]
+                    .iter()
+                    .any(|c| l.starts_with(c))
+            })
+            .map(str::to_owned)
+            .collect()
+    };
+    let own = json!({
+        "nozzle_diameter": [0.4, 0.4],
+        "single_extruder_multi_material": false,
+        "nozzle_temperature": [215, 230],
+    });
+    // A layer that starts on each tool, as the full print has them.
+    let full = run(own.clone(), 0);
+    let mark = sx_core::extras::layer_mark(&full).trim();
+    let (mut tool, mut layer, mut starts) = (0, 0, [None; 2]);
+    for l in full.lines() {
+        if l == mark {
+            if layer > 0 {
+                starts[tool].get_or_insert(layer);
+            }
+            layer += 1;
+        } else if let Some(t) = l.strip_prefix('T').and_then(|t| t.parse::<usize>().ok()) {
+            tool = t;
+        }
+    }
+    let [on_first, on_second] = starts.map(Option::unwrap);
+    // Klipper calls the first extruder `extruder`, the second `extruder1`. The printer is on the first one until the
+    // layer selects its tool, so a start on the second names it.
+    assert_eq!(
+        heaters(&run(own.clone(), on_first)),
+        [
+            "M104 S215",
+            "SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=230",
+            "M109 S215"
+        ]
+    );
+    assert_eq!(
+        heaters(&run(own, on_second)),
+        [
+            "M104 S230 T1",
+            "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=215",
+            "M109 S230 T1"
+        ]
+    );
+    // Filaments that share one nozzle have one heater, which the start sets already.
+    let shared = json!({
+        "nozzle_diameter": [0.4],
+        "single_extruder_multi_material": true,
+        "nozzle_temperature": [215, 230],
+    });
+    assert_eq!(
+        heaters(&run(shared.clone(), on_first)),
+        ["M104 S215", "M109 S215"]
+    );
+    assert_eq!(heaters(&run(shared, on_second)), ["M104 S230", "M109 S230"]);
+}
+
+#[test]
 fn a_resume_uses_the_profile_start_without_homing_z_probing_or_purging() {
     let start = "G28\nG29\nM190 S60\nM109 S{first_layer_temperature[0] + 3}\nG1 Z0.3 F600\nG1 X10 Y10 E15 F1000 ; purge\nG92 E0";
     let r = block_run(
