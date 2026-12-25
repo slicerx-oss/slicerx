@@ -550,11 +550,13 @@ test.describe('controls never move when pressed', { tag: '@nightly' }, () => {
       })
       await page.mouse.up()
       await expect(page.getByTestId('mimir-transcript').locator('[data-lookup-id]')).toHaveCount(i + 1)
+      // Confirm starts a build that runs on after its card shows. Wait for it to finish (its closing line, and Send
+      // back). Before that, a next message has no Send of its own: for a moment after Confirm the button still says Send,
+      // for the sheet, and a press then lands on Stop and ends the build. After the last one, the build's steps would
+      // land mid-measure: the caption names the running step ("Extrude, Z") and the part arrives.
+      await expect(page.getByTestId('mimir-transcript').getByText('The backplate is on the plate')).toHaveCount(i + 1, { timeout: 30_000 })
+      await expect(composer.getByRole('button', { name: 'Send' })).toBeVisible()
     }
-    // The last Confirm starts a build that runs on after its card shows. Wait for it to finish (its closing line, and
-    // Send back), or its steps land mid-measure: the caption names the running step ("Extrude, Z") and the part arrives.
-    await expect(page.getByTestId('mimir-transcript').getByText('The backplate is on the plate')).toHaveCount(asks.length, { timeout: 30_000 })
-    await expect(composer.getByRole('button', { name: 'Send' })).toBeVisible()
     await expect(cards).toHaveCount(2)
     await expect(page.locator('.mimir-lookup-more')).toBeVisible()
     // the timeline stays shut once the pointer is away from the view's bottom band
