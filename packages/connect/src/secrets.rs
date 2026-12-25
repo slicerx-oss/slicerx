@@ -109,7 +109,8 @@ impl Secrets for ScratchSecrets {
         if name.starts_with(TEST_SECRET_PREFIX) {
             self.scratch.get(name)
         } else {
-            self.inner.get(name).or_else(|| self.scratch.get(name))
+            // One kept for the session is newer than what the keychain still holds: it refused the change.
+            self.scratch.get(name).or_else(|| self.inner.get(name))
         }
     }
 }
@@ -119,7 +120,9 @@ impl SecretStore for ScratchSecrets {
         if name.starts_with(TEST_SECRET_PREFIX) {
             self.scratch.set(name, value)
         } else {
-            self.inner.set(name, value)
+            self.inner.set(name, value)?;
+            // A stored copy takes over from one kept earlier in the session.
+            self.scratch.delete(name)
         }
     }
 
@@ -129,12 +132,8 @@ impl SecretStore for ScratchSecrets {
         if name.starts_with(TEST_SECRET_PREFIX) {
             return self.scratch.set(name, value).map(|()| Kept::Stored);
         }
-        match self.inner.set(name, value) {
-            Ok(()) => {
-                // A stored copy takes over from one kept earlier in the session.
-                self.scratch.delete(name)?;
-                Ok(Kept::Stored)
-            }
+        match self.set(name, value) {
+            Ok(()) => Ok(Kept::Stored),
             Err(_) => self.scratch.set(name, value).map(|()| Kept::Session),
         }
     }
@@ -372,6 +371,39 @@ mod tests {
         assert_eq!(s.get("printer-p1s-x1y2"), None);
         // The memory store keeps what it is given.
         assert_eq!(MemorySecrets::new().set_kept("a", "b").unwrap(), Kept::Stored);
+    }
+
+    /// A keychain that still reads what it holds and refuses every write.
+    struct ReadOnly;
+    impl Secrets for ReadOnly {
+        fn get(&self, _: &str) -> Option<String> {
+            Some("user:old".to_owned())
+        }
+    }
+    impl SecretStore for ReadOnly {
+        fn set(&self, name: &str, value: &str) -> Result<()> {
+            Refusing.set(name, value)
+        }
+        fn delete(&self, name: &str) -> Result<()> {
+            Refusing.delete(name)
+        }
+    }
+
+    #[test]
+    fn a_changed_credential_kept_for_the_session_is_used_over_the_stored_one() {
+        let s = ScratchSecrets::new(std::sync::Arc::new(ReadOnly));
+        assert_eq!(s.get("printer-k1-x1y2").as_deref(), Some("user:old"));
+        assert_eq!(s.set_kept("printer-k1-x1y2", "user:new").unwrap(), Kept::Session);
+        assert_eq!(s.get("printer-k1-x1y2").as_deref(), Some("user:new"));
+    }
+
+    #[test]
+    fn a_stored_credential_takes_over_from_one_kept_for_the_session() {
+        let s = ScratchSecrets::new(std::sync::Arc::new(MemorySecrets::new()));
+        // Kept while the keychain refused; now it takes the write.
+        s.scratch.set("printer-k1-x1y2", "user:kept").unwrap();
+        s.set("printer-k1-x1y2", "user:stored").unwrap();
+        assert_eq!(s.get("printer-k1-x1y2").as_deref(), Some("user:stored"));
     }
 
     #[test]
