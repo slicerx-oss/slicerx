@@ -4,7 +4,7 @@ import { PerspectiveCamera, Spherical, Vector3 } from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { CameraRig } from '../src/camera'
 import { SpaceDrive } from '../src/space-drive'
-import { SPACE_STALE_MS, ZERO_FRAME, type SpaceFrame } from '../src/spacemouse'
+import { SPACE_MAX_STEP_MS, SPACE_STALE_MS, ZERO_FRAME, type SpaceFrame } from '../src/spacemouse'
 
 const H = 800
 
@@ -77,6 +77,53 @@ describe('3D mouse drive', () => {
     }
     expect(stopAfterRelease(true)).toBe(0)
     expect(stopAfterRelease(false)).toBeGreaterThan(0)
+  })
+
+  /** How far the view goes for a push held `heldMs` and let go before the first frame, drawn `waitMs` after the release. */
+  const missedPush = (heldMs: number, waitMs: number, reduced = false) => {
+    const { rig, controls } = setup()
+    const d = new SpaceDrive()
+    d.set({ enabled: true })
+    for (let t = 0; t < heldMs; t += 8) d.input(push({ tx: 350 }), t)
+    d.input(ZERO_FRAME, heldMs)
+    run(d, rig, heldMs + waitMs - 16, 60, opts({ reduced }))
+    expect(d.active).toBe(false)
+    return controls.target.length()
+  }
+
+  it('moves for a short push let go before the next frame was drawn, by one step at most', () => {
+    const { rig, controls } = setup()
+    const d = new SpaceDrive()
+    d.set({ enabled: true })
+    // one longest step at full push: view heights per second over SPACE_MAX_STEP_MS
+    const step = (2 * new Vector3(300, 250, 400).length() * Math.tan((15 * Math.PI) / 180) * SPACE_MAX_STEP_MS) / 1000
+    for (const reduced of [true, false]) {
+      expect(missedPush(480, 20, reduced)).toBeGreaterThan(step * 0.6)
+      expect(missedPush(480, 20, reduced)).toBeLessThan(step * 1.2)
+      // a shorter push moves less
+      expect(missedPush(16, 20, reduced)).toBeLessThan(missedPush(480, 20, reduced) * 0.6)
+      expect(missedPush(16, 20, reduced)).toBeGreaterThan(0)
+    }
+    // a push the frames did see is not added again when it is let go
+    d.input(push({ tx: 350 }), 0)
+    d.step(16, rig, opts({ reduced: true }))
+    const at = controls.target.clone()
+    d.input(ZERO_FRAME, 20)
+    d.step(32, rig, opts({ reduced: true }))
+    expect(controls.target.equals(at)).toBe(true)
+  })
+
+  it('forgets a missed push when no frame comes for a long time, or when it is turned off', () => {
+    expect(missedPush(480, SPACE_STALE_MS + 50)).toBe(0)
+    const { rig, controls } = setup()
+    const d = new SpaceDrive()
+    d.set({ enabled: true })
+    d.input(push({ tx: 350 }), 0)
+    d.input(ZERO_FRAME, 100)
+    d.set({ enabled: false })
+    d.set({ enabled: true })
+    run(d, rig, 100, 5)
+    expect(controls.target.length()).toBe(0)
   })
 
   it('zooms closer on a pull and farther on a push', () => {

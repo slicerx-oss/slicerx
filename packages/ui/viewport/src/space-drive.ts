@@ -24,6 +24,10 @@ export class SpaceDrive {
   private at = 0
   private axes: Record<SpaceAxis, number> = { ...SPACE_REST }
   private lastT = 0
+  /** Whether a drawn frame has used the held frame yet. */
+  private taken = true
+  /** Pushes no drawn frame has used: each axis' counts times the ms it was held, and the ms in all. */
+  private missed: { sum: SpaceFrame; ms: number } | null = null
 
   /** Merges settings in; turning it off stops any motion. */
   set(settings: Partial<SpaceMouseSettings>): void {
@@ -34,13 +38,38 @@ export class SpaceDrive {
   /** The device's latest six axes in raw counts, received at `now` (ms). Ignored while off. Answers whether it was taken. */
   input(frame: SpaceFrame, now: number): boolean {
     if (!this.settings.enabled) return false
+    this.keepMissed(now)
     this.frame = { ...frame }
     this.at = now
+    this.taken = false
     return true
+  }
+
+  /** A push another report replaces before any frame was drawn: kept for the next frame, with how long it was held. */
+  private keepMissed(now: number): void {
+    const ms = now - this.at
+    if (this.taken || !(ms > 0) || axesAtRest(spaceAxes(this.frame, this.settings))) return
+    const was = this.missed ?? { sum: ZERO_FRAME, ms: 0 }
+    const add = (k: keyof SpaceFrame) => was.sum[k] + this.frame[k] * ms
+    this.missed = { sum: { tx: add('tx'), ty: add('ty'), tz: add('tz'), rx: add('rx'), ry: add('ry'), rz: add('rz') }, ms: was.ms + ms }
+  }
+
+  /**
+   * The push that came and went since the last drawn frame, at its average over the time it was held, or null. One let
+   * go too long ago is dropped, so a view that could not draw does not move by itself later.
+   */
+  private takeMissed(now: number): { frame: SpaceFrame; ms: number } | null {
+    const m = this.missed
+    this.missed = null
+    if (!m || now - this.at > SPACE_STALE_MS) return null
+    const mean = (k: keyof SpaceFrame) => m.sum[k] / m.ms
+    return { frame: { tx: mean('tx'), ty: mean('ty'), tz: mean('tz'), rx: mean('rx'), ry: mean('ry'), rz: mean('rz') }, ms: m.ms }
   }
 
   stop(): void {
     this.frame = ZERO_FRAME
+    this.taken = true
+    this.missed = null
     this.axes = { ...SPACE_REST }
     this.lastT = 0
   }
@@ -61,13 +90,18 @@ export class SpaceDrive {
     }
     // a lost release report must not move the view forever
     if (this.frame !== ZERO_FRAME && now - this.at > SPACE_STALE_MS) this.frame = ZERO_FRAME
-    const target = spaceAxes(this.frame, this.settings)
+    let target = spaceAxes(this.frame, this.settings)
+    this.taken = true
     const resting = axesAtRest(this.axes)
+    // a short push from rest, let go before any frame saw it (a slow computer), still moves the view, by one step at most
+    const missed = this.takeMissed(now)
+    const late = resting && axesAtRest(target) ? missed : null
+    if (late) target = spaceAxes(late.frame, this.settings)
     if (resting && axesAtRest(target)) {
       this.lastT = 0
       return false
     }
-    const dt = this.lastT ? Math.min(SPACE_MAX_STEP_MS, Math.max(0, now - this.lastT)) : 1000 / 60
+    const dt = this.lastT ? Math.min(SPACE_MAX_STEP_MS, Math.max(0, now - this.lastT)) : late ? Math.min(SPACE_MAX_STEP_MS, late.ms) : 1000 / 60
     this.lastT = now
     this.axes = smoothAxes(this.axes, target, dt, o.reduced ? 0 : SPACE_SMOOTH_MS)
     const m = spaceMotion(this.axes, this.settings.sensitivity, dt)
