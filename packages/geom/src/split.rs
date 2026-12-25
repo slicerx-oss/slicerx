@@ -5,6 +5,7 @@
 // axis indices are 0, 1 or 2 throughout
 #![allow(clippy::indexing_slicing)]
 
+use crate::convex;
 use crate::cut::{self, ConnectorSpec, CutOptions};
 use crate::error::{Error, Result};
 use crate::mesh::TriMesh;
@@ -131,15 +132,34 @@ pub fn split_to_fit(mesh: &TriMesh, opts: &SplitOptions) -> Result<SplitResult> 
         out.extras.extend(r.extras);
         out.cuts.push(best);
         for piece in [r.below, r.above] {
-            for comp in piece.components() {
-                if comp.volume().abs() > 1e-9 {
-                    queue.push(comp);
-                }
-            }
+            queue.extend(bodies(&piece));
         }
     }
     crate::order::sort_by_key(&mut out.parts, |p| crate::order::f64_key_rev(p.mesh.volume()));
     Ok(out)
+}
+
+/// The separate bodies of `piece`: each closed shell, with the walls of the voids sealed inside it.
+fn bodies(piece: &TriMesh) -> Vec<TriMesh> {
+    let (mut out, voids): (Vec<TriMesh>, Vec<TriMesh>) = piece
+        .components()
+        .into_iter()
+        .filter(|c| c.volume().abs() > 1e-9)
+        .partition(|c| c.volume() > 0.0);
+    let solids = out.len();
+    for void in voids {
+        let holder = void.positions.first().and_then(|&p| {
+            (0..solids)
+                .filter(|&i| convex::point_inside_mesh(&out[i], p))
+                .min_by(|&a, &b| out[a].volume().total_cmp(&out[b].volume()))
+        });
+        match holder {
+            Some(i) => out[i].append(&void),
+            // an inside-out body of its own
+            None => out.push(void),
+        }
+    }
+    out
 }
 
 fn axis_plane(axis: usize, offset: f64) -> Plane {
@@ -291,5 +311,28 @@ mod tests {
             assert!(p.mesh.edge_report().is_watertight());
         }
         assert!(r.parts.len() >= 2);
+    }
+
+    #[test]
+    fn a_sealed_void_stays_in_its_part() {
+        let mut m = build::box_mesh([0.0; 3], [400.0, 40.0, 10.0]);
+        let mut void = build::box_mesh([40.0, 16.0, 3.0], [48.0, 24.0, 6.0]);
+        void.flip();
+        m.append(&void);
+        let r = split_to_fit(&m, &opts([254.0, 254.0, 254.0])).unwrap();
+        let volumes: Vec<f64> = r.parts.iter().map(|p| p.mesh.volume()).collect();
+        assert_eq!(volumes.len(), 2, "{volumes:?}");
+        assert!(volumes.iter().all(|v| *v > 0.0), "{volumes:?}");
+        assert!(
+            (volumes.iter().sum::<f64>() - 159_808.0).abs() < 1e-3,
+            "{volumes:?}"
+        );
+        // the part that reaches over the void has its wall
+        let holder = r
+            .parts
+            .iter()
+            .find(|p| p.mesh.bounds().unwrap().min[0] < 1.0)
+            .unwrap();
+        assert_eq!(holder.mesh.components().len(), 2);
     }
 }
