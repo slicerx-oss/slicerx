@@ -449,7 +449,11 @@ fn objects_of(
         *uses.entry((l.path.clone(), l.id)).or_default() += 1;
     }
     let mut objects = Vec::with_capacity(build.len());
+    let mut seen: HashMap<u32, u32> = HashMap::new();
     for (item, leaves) in build.iter().zip(placed) {
+        let count = seen.entry(item.object).or_default();
+        let instance = *count;
+        *count += 1;
         let own = meta.objects.get(&item.object);
         let (model_name, model_meta) = models
             .get(root)
@@ -506,11 +510,13 @@ fn objects_of(
             }
             parts.push(part);
         }
-        let plate = meta
-            .plates
-            .iter()
-            .find(|p| p.objects.contains(&item.object))
-            .map(|p| p.id);
+        // a file that does not say which instance goes where has them all on the first plate listing the object
+        let plate = meta.instances.get(&(item.object, instance)).copied().or_else(|| {
+            meta.plates
+                .iter()
+                .find(|p| p.objects.contains(&item.object))
+                .map(|p| p.id)
+        });
         objects.push(Object {
             id: item.object,
             name: own
@@ -1130,6 +1136,8 @@ struct ObjectInfo {
 struct Meta {
     objects: HashMap<u32, ObjectInfo>,
     plates: Vec<Plate>,
+    /// the plate of each instance a plate lists, by object id and the instance's place among its object's build items
+    instances: HashMap<(u32, u32), u32>,
 }
 
 /// part metadata that describes the part rather than how it prints
@@ -1182,7 +1190,10 @@ fn slot(v: &str) -> Option<u8> {
 /// bambu studio and orcaslicer: `<object>` with `<metadata>` and `<part id subtype>` (or an older project's
 /// `<volume firstid lastid>`), and `<plate>` with its `<model_instance>`s
 fn bambu_meta(text: &str) -> Meta {
-    let mut out = Meta::default();
+    let mut out = Meta {
+        instances: instance_plates(text),
+        ..Meta::default()
+    };
     let mut object: Option<u32> = None;
     let mut part: Option<(Option<u32>, PartInfo)> = None;
     let mut plate: Option<Plate> = None;
@@ -1268,6 +1279,41 @@ fn bambu_meta(text: &str) -> Meta {
                         k if OBJECT_KEYS.contains(&k) => {}
                         k => obj.settings.push((k.to_owned(), v)),
                     }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    });
+    out
+}
+
+/// the plate of each instance the plates list: `object_id` and `instance_id`, the instance's place among its object's
+/// build items, from 0
+fn instance_plates(text: &str) -> HashMap<(u32, u32), u32> {
+    let mut out = HashMap::new();
+    let mut plate = 0;
+    let mut listed: Vec<(u32, u32)> = Vec::new();
+    let mut instance: Option<(Option<u32>, Option<u32>)> = None;
+    let _ = xml::scan(text, |t: Tag<'_>| -> std::result::Result<(), ()> {
+        match t.name {
+            "plate" if t.closes() => {
+                for i in listed.drain(..) {
+                    out.entry(i).or_insert(plate);
+                }
+                plate = 0;
+            }
+            "model_instance" if t.closes() => {
+                listed.extend(instance.take().and_then(|(object, place)| object.zip(place)));
+            }
+            "model_instance" => instance = Some((None, None)),
+            "metadata" if t.opens() => {
+                let value = t.attr("value").and_then(|v| v.trim().parse().ok());
+                match (t.attr("key"), instance.as_mut()) {
+                    (Some("object_id"), Some(i)) => i.0 = value,
+                    (Some("instance_id"), Some(i)) => i.1 = value,
+                    (Some("plater_id"), None) => plate = value.unwrap_or(0),
+                    _ => {}
                 }
             }
             _ => {}

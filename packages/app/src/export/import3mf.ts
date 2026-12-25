@@ -603,6 +603,8 @@ export async function readProject(bytes: Uint8Array, bed: { widthMm: number; dep
 /** One build item's object as a reader put it together, before it is laid out on its plate. */
 interface Assembled {
   objectId: string
+  /** The plate that lists this instance of the object, by its place in the file; the first that lists the object without. */
+  plate?: number
   name: string
   parts: MeshPart[]
   paint: Record<number, PaintOfPart>
@@ -708,8 +710,10 @@ async function assembleGeom(g: GeomProject, prusaConfig?: Uint8Array): Promise<A
       if (p.slot == null && o.slot == null) noSlot.push(name)
       parts.push(part)
     }
+    const plate = g.plates.findIndex((p) => p.id === o.plate && p.objects.includes(o.id))
     items.push({
       objectId: String(o.id),
+      ...(plate >= 0 ? { plate } : {}),
       name: o.name || parts[0]?.name || 'Part',
       parts,
       paint,
@@ -796,6 +800,8 @@ async function assembleScanned(scanned: ScannedProject): Promise<Assembly> {
   }
   const meta = new Map<string, { name?: string; extruder?: number; raw: Record<string, string>; parts: Map<string, PartInfo> }>()
   const plateCfg: PlateCfg[] = []
+  // The plate of each instance a plate lists: `instance_id` is its place among the object's build items.
+  const plateOfInstance = new Map<string, number>()
   if (settingsText) {
     const cfg = xml(dec.decode(settingsText)).documentElement
     const md = (el: Element) => Object.fromEntries(kids(el, 'metadata').map((m) => [m.getAttribute('key') ?? '', m.getAttribute('value') ?? '']))
@@ -815,7 +821,12 @@ async function assembleScanned(scanned: ScannedProject): Promise<Assembly> {
     }
     for (const p of kids(cfg, 'plate')) {
       const m = md(p)
-      plateCfg.push(plateCfgOf(m['plater_name'] ?? '', plateCfg.length, m, kids(p, 'model_instance').map((i) => md(i)['object_id'] ?? '')))
+      const listed = kids(p, 'model_instance').map(md)
+      for (const i of listed) {
+        const key = `${i['object_id']}/${i['instance_id']}`
+        if (!plateOfInstance.has(key)) plateOfInstance.set(key, plateCfg.length)
+      }
+      plateCfg.push(plateCfgOf(m['plater_name'] ?? '', plateCfg.length, m, listed.map((i) => i['object_id'] ?? '')))
     }
   }
 
@@ -851,7 +862,11 @@ async function assembleScanned(scanned: ScannedProject): Promise<Assembly> {
 
   const items: Assembled[] = []
   const unknownType: string[] = []
+  const placed = new Map<string, number>()
   for (const item of main.items) {
+    const instance = placed.get(item.objectId) ?? 0
+    placed.set(item.objectId, instance + 1)
+    const plate = plateOfInstance.get(`${item.objectId}/${instance}`)
     const obj = main.objects.get(item.objectId)
     if (!obj) continue
     const info = meta.get(item.objectId)
@@ -903,7 +918,7 @@ async function assembleScanned(scanned: ScannedProject): Promise<Assembly> {
         parts.push(baked)
       }
     }
-    items.push({ objectId: item.objectId, name: info?.name ?? pz?.name ?? obj.name ?? parts[0]?.name ?? 'Part', parts, paint: paintByPart, volumes, rawPartSettings, rawObjectSettings: info?.raw ?? pz?.settings ?? {}, noSlot, transform: item.transform, printable: item.printable, placed: sources.some((s) => s.matrix) })
+    items.push({ objectId: item.objectId, ...(plate !== undefined ? { plate } : {}), name: info?.name ?? pz?.name ?? obj.name ?? parts[0]?.name ?? 'Part', parts, paint: paintByPart, volumes, rawPartSettings, rawObjectSettings: info?.raw ?? pz?.settings ?? {}, noSlot, transform: item.transform, printable: item.printable, placed: sources.some((s) => s.matrix) })
   }
   return { plateCfg, items, unknownType, notes: [] }
 }
@@ -939,7 +954,7 @@ export async function projectOf(scanned: ScannedProject, bed: { widthMm: number;
   for (const a of items) {
     const { parts, volumes } = a
     if (parts.length === 0) continue
-    const pIndex = plateOf(a.objectId)
+    const pIndex = a.plate ?? plateOf(a.objectId)
     const [ox, oy] = plateOffset(pIndex, plates.length, layoutBed)
     const t = a.transform ? [...a.transform] : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     t[12] = t[12]! - ox - ax

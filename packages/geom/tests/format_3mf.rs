@@ -468,6 +468,34 @@ fn the_cli_without_an_output_folder_gives_meshes_as_numbers() {
     }
 }
 
+/// Two instances of one object on two plates: each build item is on the plate that lists its instance. Without
+/// instance numbers both are on the first plate that lists the object.
+#[test]
+fn each_instance_of_an_object_is_on_the_plate_that_lists_it() {
+    let main = model(
+        BOX,
+        r#"<item objectid="1"/><item objectid="1" transform="1 0 0 0 1 0 0 0 1 300 0 0"/>"#,
+    );
+    let plates = |cfg: &str| -> Vec<Option<u32>> {
+        let p = read_3mf(&zip_of(&[
+            ("3D/3dmodel.model", main.as_bytes()),
+            ("Metadata/model_settings.config", cfg.as_bytes()),
+        ]))
+        .expect("reads");
+        p.objects.iter().map(|o| o.plate).collect()
+    };
+    let plate = |n: u32, instance: &str| {
+        format!(
+            r#"<plate><metadata key="plater_id" value="{n}"/><model_instance><metadata key="object_id" value="1"/>{instance}</model_instance></plate>"#
+        )
+    };
+    let of = |i: u32| format!(r#"<metadata key="instance_id" value="{i}"/>"#);
+    let cfg = |a: &str, b: &str| format!("<config>{}{}</config>", plate(1, a), plate(2, b));
+    assert_eq!(plates(&cfg(&of(0), &of(1))), [Some(1), Some(2)]);
+    assert_eq!(plates(&cfg(&of(1), &of(0))), [Some(2), Some(1)]);
+    assert_eq!(plates(&cfg("", "")), [Some(1), Some(1)]);
+}
+
 /// Bambu Studio's multi-plate project: plates listed in their own order (not the build's), several objects on one
 /// plate, empty plates between full ones, and each plate's picture named by its number.
 #[test]

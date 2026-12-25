@@ -214,8 +214,15 @@ pub(crate) fn load_plate_objects_legacy(bytes: &[u8], name: &str) -> Result<Vec<
         .unwrap_or_default();
     let numbers = object_numbers(main.build.iter().map(|i| i.object));
     let ones = std::cell::LazyCell::new(|| saved_ones(bytes));
+    let mut placed: HashMap<u32, u32> = HashMap::new();
     for (item_no, item) in main.build.iter().enumerate() {
-        let plate = plate_of.get(&item.object).copied().unwrap_or(1);
+        let instance = placed.entry(item.object).or_default();
+        let plate = plate_of
+            .get(&(item.object, Some(*instance)))
+            .or_else(|| plate_of.get(&(item.object, None)))
+            .copied()
+            .unwrap_or(1);
+        *instance += 1;
         let mut parts = Vec::new();
         let mut volumes = Vec::new();
         let mut filaments = Vec::new();
@@ -1348,25 +1355,33 @@ fn plate_ids(xml: &[u8]) -> Vec<u32> {
     ids
 }
 
-/// Plate number per build object from Bambu and Orca project metadata
-/// (`<plate>` with `plater_id` and `model_instance` / `object_id`).
-fn plate_map(xml: &[u8]) -> HashMap<u32, u32> {
+/// Plate number per instance of a build object from Bambu and Orca project metadata (`<plate>` with `plater_id` and
+/// `model_instance` / `object_id` and `instance_id`, the instance's place among the object's build items, from 0).
+/// Without an instance (`None`) it is the first plate that lists the object.
+fn plate_map(xml: &[u8]) -> HashMap<(u32, Option<u32>), u32> {
     let mut map = HashMap::new();
     let mut plate: Option<u32> = None;
     let mut in_instance = false;
+    let (mut object, mut instance) = (None::<u32>, None::<u32>);
     for t in tags(xml) {
         match (t.name, t.closing) {
             ("plate", _) => plate = None,
-            ("model_instance", c) => in_instance = !c,
+            ("model_instance", closing) => {
+                in_instance = !closing;
+                if closing && let (Some(p), Some(o)) = (plate, object) {
+                    map.entry((o, None)).or_insert(p);
+                    if instance.is_some() {
+                        map.entry((o, instance)).or_insert(p);
+                    }
+                }
+                (object, instance) = (None, None);
+            }
             ("metadata", false) => {
                 let value = t.attr("value").and_then(|v| v.parse::<u32>().ok());
                 match (t.attr("key"), in_instance) {
                     (Some("plater_id"), false) => plate = value,
-                    (Some("object_id"), true) => {
-                        if let (Some(p), Some(o)) = (plate, value) {
-                            map.entry(o).or_insert(p);
-                        }
-                    }
+                    (Some("object_id"), true) => object = value,
+                    (Some("instance_id"), true) => instance = value,
                     _ => {}
                 }
             }
@@ -3328,6 +3343,38 @@ mod tests {
         assert_eq!(plates[1].0, 2);
         assert_eq!(plates[1].1.bounds().unwrap().0[0], 300.0);
         assert_eq!(Mesh::load(&bytes, "p.3mf").unwrap().parts.len(), 1);
+    }
+
+    /// Each plate lists the instances it holds (`object_id` and `instance_id`, the instance's place among the build
+    /// items of its object), so two instances of one object on two plates load one on each.
+    #[test]
+    fn instances_of_one_object_load_on_their_own_plates() {
+        let model = format!(
+            r#"<model unit="millimeter"><resources>{CUBE_OBJECT}</resources><build><item objectid="2"/><item objectid="2" transform="1 0 0 0 1 0 0 0 1 300 0 0"/></build></model>"#
+        );
+        let plate = |id: u32, instance: u32| {
+            format!(
+                r#"<plate><metadata key="plater_id" value="{id}"/><model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="{instance}"/></model_instance></plate>"#
+            )
+        };
+        // where the first and second plate's one object starts, in build order and the other way around
+        for (first, second, want) in [(0, 1, [0.0, 300.0]), (1, 0, [300.0, 0.0])] {
+            let settings = format!("<config>{}{}</config>", plate(1, first), plate(2, second));
+            let bytes = zip(&[
+                ("3D/3dmodel.model", model.as_bytes(), true),
+                ("Metadata/model_settings.config", settings.as_bytes(), false),
+            ]);
+            for plates in [
+                load_plate_objects(&bytes, "p.3mf").unwrap(),
+                load_plate_objects_legacy(&bytes, "p.3mf").unwrap(),
+            ] {
+                let got: Vec<(u32, Vec<f32>)> = plates
+                    .iter()
+                    .map(|(n, items)| (*n, items.iter().map(|m| m.bounds().unwrap().0[0]).collect()))
+                    .collect();
+                assert_eq!(got, [(1, vec![want[0]]), (2, vec![want[1]])]);
+            }
+        }
     }
 
     #[test]

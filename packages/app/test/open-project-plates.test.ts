@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Host, MeshHandle } from '@slicerx/contracts'
 import { appState } from '../src/agent-bridge/page'
+import { readProject } from '../src/export/import3mf'
 import { zip } from '../src/export/zip'
 import { answerOpenProject } from '../src/project/open-ask'
 import { allPlates } from '../src/plate/plates'
@@ -93,6 +94,17 @@ describe('a multi-plate Bambu Studio project', () => {
     expect(plates.map((p) => p.name)).toEqual(PLATES.map(([name]) => name))
     expect(plates.map((p) => p.objects.map((o) => o.name))).toEqual(PLATES.map(([, on]) => on.map((id) => NAMES[id])))
     expect(get().activePlate).toBe(plates[0]!.id)
+  })
+
+  it('puts each instance of an object on the plate that lists it', async () => {
+    // One object placed twice, the second time on the second plate, a bed and a fifth to the right of the first.
+    const main = `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>${cube('2', 'Button')}</resources><build><item objectid="2" transform="1 0 0 0 1 0 0 0 1 40 60 0"/><item objectid="2" transform="1 0 0 0 1 0 0 0 1 407.2 60 0"/></build></model>`
+    const plate = (id: number, instance: number) => `<plate><metadata key="plater_id" value="${id}"/><metadata key="plater_name" value="Plate ${id}"/><model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="${instance}"/></model_instance></plate>`
+    const cfg = `<?xml version="1.0" encoding="UTF-8"?><config><object id="2"><metadata key="name" value="Button"/><metadata key="extruder" value="1"/></object>${plate(1, 0)}${plate(2, 1)}</config>`
+    const bytes = buf(zip([{ name: '3D/3dmodel.model', data: main }, { name: 'Metadata/model_settings.config', data: cfg }, { name: 'Metadata/project_settings.config', data: JSON.stringify({ printer_model: 'Bambu Lab P1S', printable_area: AREA, layer_height: '0.2' }) }]))
+    const read = await readProject(new Uint8Array(bytes), { widthMm: 256, depthMm: 256 })
+    const at = read.plates.map((p) => p.objects.map((o) => o.transform.slice(12, 14).map(Math.round)))
+    expect(at).toEqual([[[40, 60]], [[100, 60]]])
   })
 
   it('reads back the same plates through app_state', async () => {
