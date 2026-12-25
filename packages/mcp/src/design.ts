@@ -224,18 +224,31 @@ function withBroken(s: Step, st: StepStatus | undefined): Step {
 /** An STL's triangles as an indexed mesh, with corners at the same place joined. */
 export function stlMesh(buf: Buffer, name: string): HistoryMesh {
   const pos = readStlPositions(buf)
-  const at = new Map<string, number>()
+  const bits = new Uint32Array(pos.buffer, pos.byteOffset, pos.length)
+  // 0 and minus 0 are one place, and so is any NaN
+  const word = (i: number): number => (pos[i] === 0 ? 0 : Number.isNaN(pos[i]) ? 0x7fc00000 : bits[i]!)
+  const same = (a: number, b: number): boolean => a === b || (Number.isNaN(a) && Number.isNaN(b))
+  // point numbers plus 1 by a hash of the corner, 0 for a free place; twice the corners, so there is always one
+  let size = 1024
+  while (size < (pos.length / 3) * 2) size *= 2
+  const table = new Int32Array(size)
   const positions: number[] = []
   const indices: number[] = []
   for (let i = 0; i + 2 < pos.length; i += 3) {
-    const x = pos[i] ?? 0
-    const y = pos[i + 1] ?? 0
-    const z = pos[i + 2] ?? 0
-    const k = `${x},${y},${z}`
-    let v = at.get(k)
-    if (v === undefined) {
+    const x = pos[i]!
+    const y = pos[i + 1]!
+    const z = pos[i + 2]!
+    let h = Math.imul(word(i), 0x9e3779b1) ^ Math.imul(word(i + 1), 0x85ebca77) ^ Math.imul(word(i + 2), 0xc2b2ae3d)
+    h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d)
+    let at = (h ^ (h >>> 13)) & (size - 1)
+    let v = table[at]! - 1
+    while (v >= 0 && !(same(positions[v * 3]!, x) && same(positions[v * 3 + 1]!, y) && same(positions[v * 3 + 2]!, z))) {
+      at = (at + 1) & (size - 1)
+      v = table[at]! - 1
+    }
+    if (v < 0) {
       v = positions.length / 3
-      at.set(k, v)
+      table[at] = v + 1
       positions.push(x, y, z)
     }
     indices.push(v)
