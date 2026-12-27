@@ -4,6 +4,16 @@ All notable changes to `@slicerx/embed` are listed here. The format follows Keep
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-12-27
+
+### Fixed
+
+- `<sx-viewport>` shows the last `src` set when an earlier model finishes loading after it, and loads a failed `src` again when it is set again. `edition-src` does the same on all three elements.
+- `<sx-viewport>`, `<sx-settings-panel>` and `<sx-agreement>` draw again after they are moved in the page or taken out and put back. Before, they threw and stayed blank.
+- In the settings panel, clicking into Layer height, Infill density or Wall loops and out again changes nothing, so the Easy sliders stay in charge. An emptied field goes back to its old value.
+- A `Viewport` without an `EmbedTheme` keeps the dark tool bar its icons are drawn for.
+- `LocalAiSetup` and `useLocalAi` keep a running model download when the host renders again with a new `hardware` or `net` function.
+
 ## [0.2.8] - 2026-11-08
 
 ### Added

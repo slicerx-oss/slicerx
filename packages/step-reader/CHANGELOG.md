@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.11
+
+- Opens IGES files whose record numbers are padded with spaces. Before, they were refused as not being IGES files.
+
 ## 0.2.8
 
 - An IGES file of loose trimmed surfaces and no solids is sewn into closed solids before it is meshed, so it comes out watertight instead of as open surfaces a mesh repair has to close. The sewing runs in the OpenCASCADE build (`patches/0002-sew-iges-faces.patch`) with a tolerance scaled to the model, a ten thousandth of its box diagonal, from 0.001 mm to 0.1 mm. Each group of surfaces that closes becomes a solid, with the note "The file has surfaces and no solids, so they were sewn into one solid." Surfaces that do not close stay open bodies as before, with the note they had. The wasm is rebuilt with the patch (SOURCE.md); STEP files read exactly as before.

@@ -4,6 +4,24 @@ All notable changes to `@slicerx/viewport` are documented here. The format follo
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-12-27
+
+### Changed
+
+- A new preview shows without a pause: the fan, temperature and marker data are read the first time a color mode or a marker needs them. A preview of 4.8 million segments is taken in about 2 ms, down from 456. The first switch to fan or temperature colors takes that time instead.
+- Clicks and hovers on parts of 20,000 triangles or more, and clicks on toolpaths in long previews, test only the pieces the ray can hit. The first pick on a part or a preview sets that up.
+
+### Fixed
+
+- A paint stroke that runs from one object onto another keeps and reports the marks on both, and keeps its state (paint, block or erase) on the second one. Before, the first object's marks stayed on screen but were never reported.
+- The sphere and circle brushes and gap fill measure on the plate, so on a part scaled unevenly they paint what the cursor shows.
+- A paint stroke and a handle drag follow only the pointer that started them. A second finger or a palm no longer paints, moves or ends them.
+- A click in Preview names the toolpath drawn there on beds whose printable area does not start at 0,0, such as the Snapmaker U1's. The point a pathpick reports is still in bed coordinates.
+- Dark blue and pale yellow filaments are drawn in their hue, not as near black and off-white. Pure black and pure white are drawn as before.
+- Dimming by filament uses a part's new filament after it is reassigned.
+- With Section on in a sketch, the outlines in front of the sketch are cut with the faces.
+- A 3D mouse push shorter than one drawn frame moves the view.
+
 ## [0.2.10] - 2026-11-18
 
 ### Added
